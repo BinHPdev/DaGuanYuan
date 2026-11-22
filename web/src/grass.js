@@ -1,0 +1,205 @@
+// 草地：在相机周围一块随相机平移的方形区域里铺几十万根草叶（GPU 实例化，顶点着色器里摆风）。
+// 每根草叶在世界里的位置是固定的（按瓦片取整平移），走动时不会"游动"。
+// 哪里长草由三张贴图决定：
+//   ground  —— 地形网格的颜色 + 高度（直接取 terrain 几何的顶点数据）
+//   mask    —— 地形的 aMask（石子路、湿岸、苔藓）
+//   occ     —— 从正上方把建筑、铺地、桥、驳岸石正交渲染一次得到的"顶面高度"，有东西压着的地方不长草
+import * as THREE from 'three';
+import L from './layout.json';
+import { floraUniforms } from './flora.js';
+
+const TILE = 76;          // 草地方块边长（米），以相机为中心
+const FADE = [22, 36];    // 草叶在这个距离区间内逐渐变细消失
+const N_BLADE = 300000;
+const N_FLOWER = 12000;
+
+function gridTextures(terrain) {
+  const g = terrain.geometry, p = g.parameters;
+  const nx = p.widthSegments + 1, nz = p.heightSegments + 1;
+  const pos = g.attributes.position, col = g.attributes.color, mask = g.attributes.aMask;
+  const a = new Float32Array(nx * nz * 4), b = new Float32Array(nx * nz * 4);
+  for (let i = 0; i < nx * nz; i++) {
+    a[i * 4] = col.getX(i); a[i * 4 + 1] = col.getY(i); a[i * 4 + 2] = col.getZ(i); a[i * 4 + 3] = pos.getY(i);
+    b[i * 4] = mask.getX(i); b[i * 4 + 1] = mask.getY(i); b[i * 4 + 2] = mask.getZ(i); b[i * 4 + 3] = 1;
+  }
+  const mk = (d) => { const t = new THREE.DataTexture(d, nx, nz, THREE.RGBAFormat, THREE.FloatType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+  return { ground: mk(a), mask: mk(b), W: p.width, D: p.height, nx, nz };
+}
+
+// Top-down orthographic pass: r = world-space height of the highest surface, g = 1 where anything was drawn.
+function occlusionTexture(renderer, occluders, W, D) {
+  const res = 4; // texels per metre
+  const rt = new THREE.WebGLRenderTarget(W * res, D * res, { type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
+  const cam = new THREE.OrthographicCamera(-W / 2, W / 2, D / 2, -D / 2, 1, 400);
+  cam.position.set(0, 200, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
+  const s = new THREE.Scene();
+  s.overrideMaterial = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    vertexShader: `#include <common>
+      varying float vY;
+      void main() {
+        #include <begin_vertex>
+        vec4 wp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          wp = instanceMatrix * wp;
+        #endif
+        wp = modelMatrix * wp; vY = wp.y;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: 'varying float vY; void main() { gl_FragColor = vec4(vY, 1.0, 0.0, 1.0); }',
+  });
+  const parents = occluders.map((o) => [o, o.parent]);
+  for (const o of occluders) s.add(o);
+  const prevTarget = renderer.getRenderTarget(), prevClear = renderer.getClearColor(new THREE.Color()), prevAlpha = renderer.getClearAlpha();
+  const prevShadow = renderer.shadowMap.enabled;
+  renderer.shadowMap.enabled = false;
+  renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear();
+  renderer.render(s, cam);
+  renderer.setRenderTarget(prevTarget); renderer.setClearColor(prevClear, prevAlpha);
+  renderer.shadowMap.enabled = prevShadow;
+  for (const [o, p] of parents) p ? p.add(o) : s.remove(o);
+  return rt.texture;
+}
+
+// One tapered blade: 3 segments + tip, x ∈ [-0.5, 0.5], y ∈ [0, 1].
+function bladeGeometry() {
+  const ys = [0, 0.3, 0.62, 1], ws = [1, 0.85, 0.55, 0];
+  const pos = [], idx = [];
+  for (let i = 0; i < 3; i++) { pos.push(-0.5 * ws[i], ys[i], 0, 0.5 * ws[i], ys[i], 0); }
+  pos.push(0, 1, 0);
+  for (let i = 0; i < 2; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  idx.push(4, 5, 6);
+  return { pos, idx };
+}
+function flowerGeometry() {
+  // thin stem quad + a small upward-facing hexagonal head (centre vertex carries the eye); y ≥ 0.81 marks the head
+  const pos = [-0.12, 0, 0, 0.12, 0, 0, -0.12, 0.8, 0, 0.12, 0.8, 0, 0, 0.95, 0];
+  for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; pos.push(Math.cos(a) * 0.5, 0.88 + Math.sin(a) * 0.025, Math.sin(a) * 0.5); }
+  const idx = [0, 1, 2, 1, 3, 2];
+  for (let k = 0; k < 6; k++) idx.push(4, 5 + k, 5 + (k + 1) % 6);
+  return { pos, idx };
+}
+
+function instanced({ pos, idx }, n, seed) {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+  g.setIndex(idx);
+  let s = seed;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const off = new Float32Array(n * 2), rnd = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { off[i * 2] = r(); off[i * 2 + 1] = r(); for (let k = 0; k < 4; k++) rnd[i * 4 + k] = r(); }
+  g.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 2));
+  g.setAttribute('aRnd', new THREE.InstancedBufferAttribute(rnd, 4));
+  g.instanceCount = n;
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
+  return g;
+}
+
+const COMMON = /* glsl */`
+  uniform sampler2D uGround, uMask, uOcc;
+  uniform vec4 uGrid;   // W, D, nx, nz
+  uniform float uTile, uFade0, uFade1, uTime, uWind;
+  uniform vec4 uBounds; // xmin, xmax, zmin, zmax (garden wall)
+  attribute vec2 aOff; attribute vec4 aRnd;
+  varying vec3 vGCol; varying float vGH;
+  float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }
+  vec2 gridUV(vec2 xz) {
+    vec2 t = (xz + 0.5 * uGrid.xy) / uGrid.xy;
+    return (t * (uGrid.zw - 1.0) + 0.5) / uGrid.zw;
+  }
+`;
+
+function grassMaterial(u, flower) {
+  const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.5 });
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u, floraUniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\n' + COMMON + '\nvec3 gWorld; vec3 gN;')
+      .replace('#include <beginnormal_vertex>', /* glsl */`
+        // ---- place this blade in the world (fixed world spot, wrapped into the tile around the camera)
+        vec2 gP = aOff * uTile;
+        vec2 gC = cameraPosition.xz;
+        gP += uTile * floor((gC - gP) / uTile + 0.5);
+        gP += (vec2(aRnd.z, aRnd.w) - 0.5) * 0.08;
+        vec4 g0 = texture2D(uGround, gridUV(gP));
+        vec4 m0 = texture2D(uMask, gridUV(gP));
+        vec2 ouv = vec2((gP.x + 0.5 * uGrid.x) / uGrid.x, (0.5 * uGrid.y - gP.y) / uGrid.y);
+        vec4 o0 = texture2D(uOcc, ouv);
+        float gy = g0.a;
+        float dist = distance(vec3(gP.x, gy, gP.y), cameraPosition);
+        float keep = 1.0 - smoothstep(uFade0, uFade1, dist);
+        keep *= step(uBounds.x, gP.x) * step(gP.x, uBounds.y) * step(uBounds.z, gP.y) * step(gP.y, uBounds.w);
+        keep *= 1.0 - smoothstep(0.25, 0.55, m0.x);           // stone paths
+        keep *= 1.0 - smoothstep(0.35, 0.7, m0.y);            // wet bank toward water
+        keep *= step(0.55, gy);                               // under water
+        keep *= 1.0 - step(0.5, o0.g) * step(gy + 0.04, o0.r); // buildings, paving, bridges, rocks
+        // patchy meadow: clumps of taller grass, low lawn between, shorter on moss and near paths
+        float patchN = gNoise(gP * 0.35) * 0.65 + gNoise(gP * 1.3) * 0.35;
+        ${flower ? `
+        float fl = 0.08 + smoothstep(0.55, 0.75, gNoise(gP * 0.21 + 7.0));   // flowers come in drifts
+        keep *= step(aRnd.x, fl * 0.9);
+        float gh = (0.2 + 0.22 * aRnd.y) * keep;
+        float gw = 0.07 + 0.04 * aRnd.w;` : `
+        float gh = (0.12 + 0.34 * patchN * patchN + 0.12 * aRnd.y) * (1.0 - 0.45 * m0.z) * (1.0 - 0.6 * smoothstep(0.05, 0.25, m0.x));
+        gh *= keep;
+        float gw = (0.035 + 0.025 * aRnd.w) * (0.6 + 0.4 * keep) * (1.0 + 0.8 * smoothstep(uFade0 * 0.5, uFade1, dist));`}
+        float ang = aRnd.x * 6.2831;
+        vec2 dir = vec2(cos(ang), sin(ang));
+        // wind: slow gusts rolling across the lawn + per-blade flutter
+        float gust = gNoise(gP * 0.08 + vec2(uTime * 0.35, uTime * 0.12));
+        float sway = (0.25 + 0.75 * gust) * (0.12 + 0.05 * sin(uTime * 2.4 + aRnd.y * 6.0)) * uWind;
+        float lean = 0.15 + 0.35 * aRnd.z;
+        float t = position.y;
+        float bend = t * t;
+        vec3 side = vec3(-dir.y, 0.0, dir.x);
+        gWorld = vec3(gP.x, gy, gP.y)
+          + side * position.x * gw
+          + vec3(0.0, t * gh, 0.0)
+          + vec3(dir.x, 0.0, dir.y) * (lean * bend * gh) * ${flower ? '0.25' : '1.0'}
+          + vec3(0.6, 0.0, 0.35) * sway * bend * gh * 2.0
+          + side * position.z * gw;
+        ${flower ? 'gWorld += vec3(dir.x, 0.0, dir.y) * position.z * gw - side * position.z * gw;' : ''}
+        // normals lean toward the sky so a lawn shades like a soft surface, not like a million cards
+        gN = normalize(mix(vec3(dir.x, 0.0, dir.y), vec3(0.0, 1.0, 0.0), 0.72));
+        vec3 base = g0.rgb;
+        ${flower ? `
+        vec3 petal = aRnd.y < 0.45 ? vec3(0.92, 0.9, 0.82) : (aRnd.y < 0.75 ? vec3(0.95, 0.78, 0.22) : vec3(0.62, 0.5, 0.86));
+        vGCol = t > 0.92 ? vec3(0.95, 0.72, 0.15) : (t > 0.85 ? petal : base * 0.55);
+        if (t > 0.85) gN = vec3(0.0, 1.0, 0.0);` : `
+        vec3 root = base * vec3(0.5, 0.58, 0.48);
+        vec3 tip = base * vec3(1.12, 1.12, 0.9) + vec3(0.015, 0.015, 0.0);
+        tip = mix(tip, tip * vec3(1.18, 1.02, 0.7), smoothstep(0.55, 0.9, gNoise(gP * 0.15 + 3.0)) * 0.6); // sun-dried tips
+        vGCol = mix(root, tip, smoothstep(0.0, 1.0, t)) * (0.88 + 0.24 * aRnd.w);`}
+        vGH = t;
+        vec3 objectNormal = gN;
+        #ifdef USE_TANGENT
+          vec3 objectTangent = vec3(1.0, 0.0, 0.0);
+        #endif`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = gWorld;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGCol; varying float vGH;')
+      .replace('#include <color_fragment>', 'diffuseColor.rgb = vGCol;');
+  };
+  mat.customProgramCacheKey = () => 'dgy-grass' + (flower ? '-flower' : '');
+  return mat;
+}
+
+export function buildGrass(renderer, terrain, occluders) {
+  const gt = gridTextures(terrain);
+  const occ = occlusionTexture(renderer, occluders, gt.W, gt.D);
+  const u = {
+    uGround: { value: gt.ground }, uMask: { value: gt.mask }, uOcc: { value: occ },
+    uGrid: { value: new THREE.Vector4(gt.W, gt.D, gt.nx, gt.nz) },
+    uTile: { value: TILE }, uFade0: { value: FADE[0] }, uFade1: { value: FADE[1] },
+    uBounds: { value: new THREE.Vector4(L.bounds.x[0] + 1.5, L.bounds.x[1] - 1.5, L.bounds.z[0] + 1.5, L.bounds.z[1] - 1.5) },
+  };
+  const group = new THREE.Group(); group.name = 'grass';
+  const blades = new THREE.Mesh(instanced(bladeGeometry(), N_BLADE, 7), grassMaterial(u, false));
+  const flowers = new THREE.Mesh(instanced(flowerGeometry(), N_FLOWER, 91), grassMaterial(u, true));
+  for (const m of [blades, flowers]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.userData.noSnow = true; group.add(m); }
+  group.userData.flowers = flowers;
+  return group;
+}

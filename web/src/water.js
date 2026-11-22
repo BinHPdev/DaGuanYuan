@@ -116,6 +116,7 @@ export function buildWater(sunDir) {
         uDeep: { value: new THREE.Color('#2e5a52') },
         uShallow: { value: new THREE.Color('#5f8f78') },
         uSky: { value: new THREE.Color('#b9d0dc') },
+        uSkyTop: { value: new THREE.Color('#4f86c6') }, uSkyHor: { value: new THREE.Color('#d3e1e8') },
         uSnow: { value: 0 },
         uFlow: { value: null },
         uFlowRect: { value: new THREE.Vector4(FX0, FZ0, FW, FD) },
@@ -133,7 +134,7 @@ export function buildWater(sunDir) {
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform float uSnow;
+      uniform float uTime; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uSkyTop; uniform vec3 uSkyHor; uniform float uSnow;
       uniform sampler2D uFlow; uniform vec4 uFlowRect; uniform float uFlowSpeed;
       varying vec3 vWorld;
       #include <fog_pars_fragment>
@@ -178,17 +179,20 @@ export function buildWater(sunDir) {
         float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
         // depth: shallow, warm and clear near the banks; deep green-black in the middle
         float depth = fl.a;
-        vec3 shallowC = vec3(0.36, 0.42, 0.30), midC = uShallow * 0.75, deepC = uDeep * 0.62;
+        vec3 shallowC = vec3(0.24, 0.29, 0.2), midC = uShallow * 0.5, deepC = uDeep * 0.38;
         vec3 base = mix(shallowC, midC, smoothstep(0.0, 0.25, depth));
         base = mix(base, deepC, smoothstep(0.25, 0.9, depth));
         base *= 0.92 + 0.12 * sin(p.x * 0.05) * sin(p.y * 0.04) + 0.1 * speed;
-        vec3 sky = mix(uSky, vec3(0.92), uSnow * 0.5);
+        // reflect the actual sky gradient (same curve as the dome, pre-linearised): blue overhead, pale at the horizon
+        vec3 rv = reflect(-v, n);
+        vec3 skyG = mix(uSkyHor, uSkyTop, pow(clamp(rv.y, 0.0, 1.0), 0.45)); skyG *= skyG;
+        vec3 sky = mix(skyG, vec3(0.92), uSnow * 0.5);
         // fake reflection of the planted banks: the near-shore band mirrors dark foliage
-        vec3 bankRefl = mix(vec3(0.16, 0.22, 0.12), sky * 0.6, smoothstep(0.05, 0.45, depth));
+        vec3 bankRefl = mix(vec3(0.07, 0.1, 0.05), sky * 0.7, smoothstep(0.05, 0.45, depth));
         vec3 refl = mix(bankRefl, sky, smoothstep(0.0, 0.6, v.y * 0.0 + depth));
-        vec3 col = mix(base, refl, 0.06 + 0.62 * fres);
+        vec3 col = mix(base, refl, 0.1 + 0.75 * fres);
         vec3 h = normalize(normalize(uSun) + v);
-        col += vec3(1.0, 0.95, 0.85) * pow(max(dot(n, h), 0.0), 800.0) * 0.35;
+        col += vec3(1.0, 0.95, 0.85) * (pow(max(dot(n, h), 0.0), 900.0) * 1.2 + pow(max(dot(n, h), 0.0), 80.0) * 0.06);
         // wet shoreline band with soft lapping foam
         float shore = 1.0 - smoothstep(0.0, 0.05, depth);
         float lap = smoothstep(0.55, 0.95, hgt(p * 1.3 + vec2(uTime * 0.25, -uTime * 0.18)));

@@ -225,7 +225,8 @@ export function leafTexture(kind) {
       const x = 10 + Math.random() * 108, y = 10 + Math.random() * 108;
       const a = Math.PI * (0.55 + Math.random() * 0.4) * (Math.random() < 0.5 ? 1 : -1) + Math.PI / 2;
       g.save(); g.translate(x, y); g.rotate(a);
-      g.fillStyle = `hsl(${90 + Math.random() * 25},${45 + Math.random() * 20}%,${38 + Math.random() * 18}%)`;
+      // 竹叶: deep, slightly bluish green with the odd yellowing leaf — not neon
+      g.fillStyle = Math.random() < 0.08 ? `hsl(${55 + Math.random() * 12},38%,${48 + Math.random() * 10}%)` : `hsl(${82 + Math.random() * 26},${26 + Math.random() * 18}%,${26 + Math.random() * 20}%)`;
       g.beginPath(); g.ellipse(0, 0, 15, 2.6, 0, 0, Math.PI * 2); g.fill();
       g.restore();
     }

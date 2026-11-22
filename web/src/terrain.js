@@ -74,9 +74,9 @@ export function buildTerrain() {
   const pos = geo.attributes.position;
   const col = new Float32Array(pos.count * 3);
   const mask = new Float32Array(pos.count * 3); // x: stone path, y: wet bank, z: moss
-  const dry = new THREE.Color('#9c9a58'), lush = new THREE.Color('#577a33');
+  const dry = new THREE.Color('#9a9258'), lush = new THREE.Color('#47662c');
   const c = new THREE.Color();
-  const grass = new THREE.Color('#6d8a3e'), grass2 = new THREE.Color('#87a050'), moss = new THREE.Color('#4f6b34');
+  const grass = new THREE.Color('#5c7a36'), grass2 = new THREE.Color('#748c44'), moss = new THREE.Color('#435d2e');
   const path = new THREE.Color('#bdb5a2'), bank = new THREE.Color('#8f8a7b'), rockC = new THREE.Color('#9d998e');
   const field = new THREE.Color('#9fb04a'), field2 = new THREE.Color('#6b5a3a'), outside = new THREE.Color('#7f8a62');
   const village = L.places.find((p) => p.id === 'daoxiang');

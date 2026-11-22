@@ -66,6 +66,28 @@ export function windify(mat, params) {
   return mat;
 }
 
+
+// Crossed planes: normals point away from the plant's axis (and a little up) so clumps shade as volumes.
+function radialNormals(geo, cy) {
+  const pa = geo.attributes.position, na = geo.attributes.normal;
+  for (let k = 0; k < pa.count; k++) {
+    const nx = pa.getX(k), ny = Math.max(pa.getY(k) - cy, 0) * 0.5 + 0.6, nz = pa.getZ(k), l = Math.hypot(nx, ny, nz) || 1;
+    na.setXYZ(k, nx / l, ny / l, nz / l);
+  }
+  return geo;
+}
+// Double-sided foliage keeps one normal for both faces (the crown normal), plus a little light wrap
+// so leaves facing away from the sun read as translucent rather than black.
+export function foliageLit(mat) {
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey?.bind(mat);
+  mat.onBeforeCompile = (sh, r) => {
+    prev?.call(mat, sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;', 'float faceDirection = 1.0;');
+  };
+  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|foliage';
+  return mat;
+}
+
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 // Indexed geometry with a smooth per-position colour variation (keeps foliage soft, not faceted).
@@ -116,6 +138,13 @@ function cards(r, color, x, y, z, sy = 1, n = 34, size = 1.0, hang = false) {
     if (hang) g.translate(0, -s * 0.8, 0), g.rotateY(rnd() * Math.PI);
     else { e.set(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI); g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(e)); }
     g.translate(px, py, pz);
+    { // crown-volume normals: each card is lit as part of the whole canopy, not as a flat plane
+      const pa = g.attributes.position, na = g.attributes.normal;
+      for (let k = 0; k < pa.count; k++) {
+        const nx = pa.getX(k) - x, ny = (pa.getY(k) - y) / sy + r * 0.35, nz = pa.getZ(k) - z, l = Math.hypot(nx, ny, nz) || 1;
+        na.setXYZ(k, nx / l, ny / l, nz / l);
+      }
+    }
     const shade = 0.75 + 0.35 * ((py - (y - r * sy)) / (2 * r * sy)); // lighter toward the top
     const col = new Float32Array(g.attributes.position.count * 3);
     for (let k = 0; k < col.length; k += 3) { const v = shade * (0.9 + rnd() * 0.2); col[k] = c.r * v; col[k + 1] = c.g * v; col[k + 2] = c.b * v; }
@@ -384,9 +413,9 @@ export function buildFlora(requests, exclusions) {
         if (!part.length) continue;
         const tpl = willowTemplate();
         const sm = new THREE.InstancedMesh(tpl.solid, windify(vcBase.clone(), { ...WIND.willow, droop: 0, amp: 0.05 }), part.length);
-        const cm = new THREE.InstancedMesh(tpl.cards, windify(new THREE.MeshStandardMaterial({
+        const cm = new THREE.InstancedMesh(tpl.cards, foliageLit(windify(new THREE.MeshStandardMaterial({
           vertexColors: true, map: strandTexture(), alphaTest: 0.12, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.25,
-        }), { ...WIND.willow, hangAttr: true }), part.length);
+        }), { ...WIND.willow, hangAttr: true })), part.length);
         part.forEach((m, i) => { sm.setMatrixAt(i, m); cm.setMatrixAt(i, m); });
         sm.castShadow = cm.castShadow = true; sm.receiveShadow = cm.receiveShadow = true;
         group.add(sm, cm);
@@ -394,9 +423,9 @@ export function buildFlora(requests, exclusions) {
     } else if (SPEC[type]) {
       const tpl = treeTemplate(SPEC[type]);
       const sm = new THREE.InstancedMesh(tpl.solid, windify(vcBase.clone(), WIND[type]), mats.length);
-      const cm = new THREE.InstancedMesh(tpl.cards, windify(new THREE.MeshStandardMaterial({
+      const cm = new THREE.InstancedMesh(tpl.cards, foliageLit(windify(new THREE.MeshStandardMaterial({
         vertexColors: true, map: (cardTex[tpl.tex] ||= foliageTexture(tpl.tex)), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9,
-      }), WIND[type]), mats.length);
+      }), WIND[type])), mats.length);
       mats.forEach((m, i) => { sm.setMatrixAt(i, m); cm.setMatrixAt(i, m); });
       sm.castShadow = cm.castShadow = true; sm.receiveShadow = cm.receiveShadow = true;
       cm.userData.snowAmt = type === 'plum' ? 0 : 0.55; sm.userData.snowAmt = 0.7;
@@ -421,9 +450,9 @@ export function buildFlora(requests, exclusions) {
 
 function bambooMeshes(mats) {
   const culm = new THREE.CylinderGeometry(0.035, 0.05, 8, 5); culm.translate(0, 4, 0);
-  const cm = new THREE.InstancedMesh(culm, windify(new THREE.MeshStandardMaterial({ color: '#8fae55', roughness: 0.6 }), WIND.bamboo), mats.length);
-  const leafGeo = mergeGeometries([new THREE.PlaneGeometry(1.8, 3.6).translate(0, 6.4, 0), new THREE.PlaneGeometry(1.8, 3.6).rotateY(Math.PI / 2).translate(0, 6.4, 0)]);
-  const lm = new THREE.InstancedMesh(leafGeo, windify(new THREE.MeshStandardMaterial({ map: leafTexture('bamboo'), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.8 }), WIND.bamboo), mats.length);
+  const cm = new THREE.InstancedMesh(culm, windify(new THREE.MeshStandardMaterial({ color: '#7f9a52', roughness: 0.6 }), WIND.bamboo), mats.length);
+  const leafGeo = radialNormals(mergeGeometries([new THREE.PlaneGeometry(1.8, 3.6).translate(0, 6.4, 0), new THREE.PlaneGeometry(1.8, 3.6).rotateY(Math.PI / 2).translate(0, 6.4, 0)]), 5.2);
+  const lm = new THREE.InstancedMesh(leafGeo, foliageLit(windify(new THREE.MeshStandardMaterial({ map: leafTexture('bamboo'), color: '#e2e8d6', alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.8 }), WIND.bamboo)), mats.length);
   const lean = new THREE.Matrix4();
   mats.forEach((m, i) => {
     lean.makeRotationZ((rnd() - 0.5) * 0.12);
@@ -464,9 +493,10 @@ function cardMesh(mats, kind) {
     }
     geo = mergeGeometries(parts);
   } else {
-    geo = mergeGeometries([new THREE.PlaneGeometry(1.4, 2.6).translate(0, 1.3, 0), new THREE.PlaneGeometry(1.4, 2.6).rotateY(Math.PI / 3).translate(0, 1.3, 0), new THREE.PlaneGeometry(1.4, 2.6).rotateY(-Math.PI / 3).translate(0, 1.3, 0)]);
+    geo = radialNormals(mergeGeometries([new THREE.PlaneGeometry(1.4, 2.6).translate(0, 1.3, 0), new THREE.PlaneGeometry(1.4, 2.6).rotateY(Math.PI / 3).translate(0, 1.3, 0), new THREE.PlaneGeometry(1.4, 2.6).rotateY(-Math.PI / 3).translate(0, 1.3, 0)]), 0.6);
   }
-  const im = new THREE.InstancedMesh(geo, windify(new THREE.MeshStandardMaterial({ map: kind === 'banana' ? bananaLeafTexture() : leafTexture(kind), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.65 }), WIND[kind]), mats.length);
+  const leafMat = windify(new THREE.MeshStandardMaterial({ map: kind === 'banana' ? bananaLeafTexture() : leafTexture(kind), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.65 }), WIND[kind]);
+  const im = new THREE.InstancedMesh(geo, kind === 'banana' ? leafMat : foliageLit(leafMat), mats.length);
   mats.forEach((m, i) => im.setMatrixAt(i, m));
   im.castShadow = true;
   return im;
