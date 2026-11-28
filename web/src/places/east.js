@@ -1,0 +1,161 @@
+// Builders for the east district (moved verbatim from places.js).
+/* eslint-disable no-unused-vars */
+import * as THREE from 'three';
+import L from '../layout.json';
+import * as A from '../arch.js';
+import { MAT } from '../arch.js';
+import { heightAt, addFlat, GROUND } from '../terrain.js';
+import * as T from '../textures.js';
+import { furnish } from '../interiors.js';
+import { taihuRock, rockMaterial, rockVariants, massifGeometry, mirrorStoneGeometry } from '../rocks.js';
+import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { stoneArchBridge, masonry, oldWoodMat } from '../details.js';
+import {
+  B, BAMBOO, P, addFlora, addProp, animatedTextures, bambooTexture, carvedText, collide, colliderOwners, crawlVines, flora, inscription, label, labels, lateFlora, levels, place, props, rockery, sdfGrad, sdfTop, toWorld, tuftGeometry, vineLeafTexture, wineFlag,
+} from './_kit.js';
+
+
+B.qinfangzha = (p, g) => {
+  // 第十七回：至一大桥前，见水如晶帘一般奔入。原来这桥便是通外河之闸，引泉而入者。
+  // A dressed-stone arch bridge over the sluice: the channel is lined with coursed 条石 walls (压顶 on top),
+  // and on the upstream (+z, outer-river) side a pair of grooved 闸槽 posts each bank hold the old timber
+  // 闸板 (raised, the spring pouring over the weir below), with 绞关石 for the windlass on both banks.
+  const br = stoneArchBridge({ span: 11, w: 4.6, rise: 2.6, ext: 2 });
+  br.position.y = 0.2; g.add(br);
+  const half = 3.7; // channel half-width under the arch
+  const W = masonry();
+  for (const sx of [-1, 1]) {
+    // channel walls (along z) from below the water up to the bank, under the arch and past the 闸槽
+    const wallG = (() => { const k = masonry(); k.wall(-4.4, 3.6, -1.2, 0.62, 0, 0.9, { course: 0.4 }); const m = k.build(); m.rotation.y = Math.PI / 2; m.position.x = sx * (half + 1.05); return m; })();
+    g.add(wallG);
+    // 闸槽: two posts each bank with the slot between them, on the outer-river side of the arch
+    for (const dz of [-0.17, 0.17]) W.block(sx * (half + 0.35), 0.85, 3.2 + dz, 0.5, 3.3, 0.24);
+    W.block(sx * (half + 0.35), 2.6, 3.2, 0.62, 0.22, 0.7);
+    // 绞关石: squat blocks on the bank holding the windlass drum, a dark socket in each
+    for (const dz of [2.55, 3.85]) W.block(sx * (half + 1.6), 1.15, dz, 0.62, 0.62, 0.5);
+  }
+  g.add(W.build());
+  // windlass drums and the timber gate boards (闸板), raised clear of the weir
+  const wood = oldWoodMat();
+  for (const sx of [-1, 1]) {
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.6, 10), wood); drum.rotation.x = Math.PI / 2; drum.position.set(sx * (half + 1.6), 1.25, 3.2); g.add(drum);
+    for (const dz of [2.55, 3.85]) { const hole = new THREE.Mesh(new THREE.CircleGeometry(0.1, 10), MAT.dark); hole.position.set(sx * (half + 1.6) - sx * 0.315, 1.2, dz); hole.rotation.y = -sx * Math.PI / 2; g.add(hole); }
+  }
+  for (let k = 0; k < 4; k++) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(2 * half + 0.75, 0.26, 0.1), wood);
+    b.position.set(0, 1.45 + k * 0.27, 3.2 + (k % 2 ? 0.015 : -0.015)); b.rotation.z = (Math.random() - 0.5) * 0.01; g.add(b);
+  }
+  // inscription cut into the arch's spandrel (no separate white tablet)
+  const s = carvedText(p.plaque, 2.2, '#2c2a26'); s.position.set(0, 3.15, 2.31); g.add(s);
+  const s2 = carvedText(p.plaque, 2.2, '#2c2a26'); s2.position.set(0, 3.15, -2.31); s2.rotation.y = Math.PI; g.add(s2);
+  flora.push({ type: 'peach', x: p.x - 26, z: p.z + 12, n: 7, r: 6 });
+  flora.push({ type: 'petals', x: p.x - 18, z: p.z + 6, n: 120, r: 9 });
+  label(p, 10);
+};
+
+B.yihong = (p, g) => {
+  const { w, d } = p;
+  // 粉墙环护
+  collide(g.add(A.enclosure(w, d, { h: 3.4, gateW: 3.6 })) && g.children.at(-1));
+  const gh = A.gateHouse({ w: 3.6, d: 2.6, plaque: '怡紅院' }); gh.position.z = d / 2; g.add(gh);
+  // 竹篱花障编就的月洞门 outside, among 碧桃
+  const mg = A.moonGate({ w: 6, h: 3, r: 1.35, t: 0.35, mat: BAMBOO.fence }); mg.position.z = d / 2 + 8; g.add(mg);
+  addProp(p, 'yahuan_tray', 3.2, d / 2 + 4.5, 1.55, 0.3); // a maid bringing tea to 怡红院
+  addFlora(p, 'peach', -6, d / 2 + 10, 6, 5);
+  addFlora(p, 'peach', 7, d / 2 + 10, 6, 5);
+  // 两边都是游廊相接
+  g.add(A.corridor([[-2.4, d / 2 - 1.5], [-w / 2 + 2, d / 2 - 1.5], [-w / 2 + 2, -2]]));
+  g.add(A.corridor([[2.4, d / 2 - 1.5], [w / 2 - 2, d / 2 - 1.5], [w / 2 - 2, -2]]));
+  // main hall with 抱厦
+  const yard = A.pavement(w - 6, 12, MAT.paving); yard.position.z = 6; g.add(yard);
+  const main = A.hall({ w: 17, d: 8, h: 3.8, bays: 5, roofType: 'xieshan', lanterns: 'palace', paint: 'su', lattice: 'guibei' });
+  furnish('yihong', main, { w: 17, d: 8, h: 3.8, platform: 0.6 });
+  main.position.z = -6; g.add(collide(main));
+  // the 抱厦 is the facade one sees, so the '怡紅快綠' board hangs on its 额枋
+  const baosha = A.hall({ w: 7, d: 3.4, h: 3.3, bays: 3, roofType: 'juanpeng', frontOpen: true, backWall: false, sideWalls: false, platform: 0.6, lanterns: false, paint: 'su', plaque: p.plaque });
+  baosha.position.z = -6 + 4 + 1.6; g.add(baosha);
+  // 一边种着数本芭蕉，那一边乃是一棵西府海棠
+  addFlora(p, 'banana', -5.5, 4, 6, 2.2);
+  addFlora(p, 'haitang', 5.5, 4.5, 1, 0.1);
+  addProp(p, 'shizu', -1.5, 6.5, 1.8, 0.4);
+  addProp(p, 'shizu', 2.5, 8.5, 1.3, 2.2);
+  // 后院满架蔷薇、宝相
+  // 院中满架蔷薇、宝相: two bamboo trellises in the back court, roses climbing over them
+  for (const tz of [-d / 2 + 3, -d / 2 + 6]) {
+    const tr = new THREE.Group();
+    const len = w - 8;
+    for (let i = 0; i <= len / 2; i++) for (const sz of [-0.8, 0.8]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6), BAMBOO.live); post.position.set(-len / 2 + i * 2, 1.2, sz); tr.add(post);
+    }
+    for (let i = 0; i <= len / 0.5; i++) { const sl = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 1.9), BAMBOO.live); sl.position.set(-len / 2 + i * 0.5, 2.42, 0); tr.add(sl); }
+    for (const sz of [-0.8, 0.8]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), BAMBOO.live); rail.position.set(0, 2.38, sz); tr.add(rail); }
+    tr.position.z = tz; g.add(tr);
+    for (let i = 0; i < 14; i++) {
+      const [x, z] = toWorld(p, -len / 2 + (i + 0.5) * (len / 14), tz);
+      flora.push({ type: 'rose', x, z, n: 1, r: 0.2, onTop: 2.0 });       // over the top
+      flora.push({ type: 'rose', x, z, n: 2, r: 0.9 });                   // climbing at the base
+    }
+  }
+  addFlora(p, 'willow', -w / 2 - 4, 0, 4, 6); // 绿柳周垂
+  addFlora(p, 'willow', w / 2 + 4, 0, 4, 6);
+  label(p, 12);
+};
+
+B.qiushuang = (p, g) => {
+  const { w, d } = p;
+  collide(g.add(A.enclosure(w, d, { h: 3.2, gateW: 3.2 })) && g.children.at(-1));
+  const gh = A.gateHouse({ w: 3.2, d: 2.4, plaque: '秋爽齋' }); gh.position.z = d / 2; g.add(gh);
+  const main = A.hall({ w: 12, d: 7, h: 3.8, bays: 3, roofType: 'xieshan', plaque: '曉翠堂', couplet: p.couplet, paint: 'su', lattice: 'denglong' }); furnish('qiushuang', main, { w: 12, d: 7, h: 3.8, platform: 0.6 });
+  main.position.z = -5; g.add(collide(main));
+  A.addPlaque(gh, '桐剪秋風', { y: 2.2, z: -1.35, width: 2.2 }).rotation.y = Math.PI; // 第十八回四字匾之一，梧桐所在（位置为推测）
+  const yard = A.pavement(w - 2, d - 10, MAT.paving); yard.position.z = 4; g.add(yard);
+  addFlora(p, 'wutong', -8, 3, 3, 3);
+  addFlora(p, 'banana', 8, 4, 4, 2);
+  label(p, 11);
+};
+
+B.longcui = (p, g) => {
+  collide(g.add(A.enclosure(22, 20, { h: 3.2, gateW: 3 })) && g.children.at(-1));
+  const gh = A.gateHouse({ w: 3, d: 2.2, plaque: p.plaque }); gh.position.z = 10; g.add(gh);
+  const hall = A.hall({ w: 11, d: 7, h: 3.6, bays: 3, roofType: 'xieshan', plaque: '佛殿', lanterns: 'palace', paint: 'xuanzi', lattice: 'wanzi' }); hall.position.z = -4; g.add(collide(hall));
+  const yard = A.pavement(18, 8, MAT.paving); yard.position.z = 5; g.add(yard);
+  addFlora(p, 'plum', 0, 4, 14, 7); // 十数株红梅
+  label(p, 11);
+};
+
+B.xingye = (p, g) => {
+  const jetty = new THREE.Group();
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(4, 0.3, 14), MAT.wood); deck.position.set(0, 0.6, 5); jetty.add(deck);
+  for (let z = -1; z <= 11; z += 3) for (const x of [-1.8, 1.8]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 2.4, 6), MAT.dark); c.position.set(x, -0.4, z); jetty.add(c); }
+  g.add(jetty);
+  const pav = A.pavilion({ n: 4, r: 2, h: 2.8, plaque: p.plaque, seat: false }); pav.position.set(0, GROUND - 0.2, -4); g.add(pav);
+  // 两只棠木舫
+  const [ax, az] = toWorld(p, -4, 9); props.push({ model: 'fang', x: ax, z: az, y: 0, rot: (p.rot || 0) + Math.PI / 2, height: 3.4, place: p.id, floating: true });
+  const [bx, bz] = toWorld(p, 4.5, 12); props.push({ model: 'fang', x: bx, z: bz, y: 0, rot: (p.rot || 0) + Math.PI / 2 + 0.2, height: 3.4, place: p.id, floating: true });
+  label(p, 8);
+};
+
+B.gongdu = (p, g) => {
+  // 沁芳闸桥边桃花底下一块石上: 宝玉 reads 会真记, 黛玉 joins him with her flower hoe set aside
+  addProp(p, 'shizu', 0, -1.2, 1.1, 0.5);
+  addProp(p, 'baoyu_read', -0.9, 0.3, 1.25, 0.5);
+  addProp(p, 'daiyu_read', 0.9, 0.2, 1.3, -0.5);
+  addFlora(p, 'peach', -2, -7, 3, 2.5);
+  addFlora(p, 'peach', 5, -4, 2, 1.5);
+  label(p, 6);
+};
+
+B.huazhong = (p, g) => {
+  // 花冢: a small earth mound strewn with petals at the corner of the garden
+  const mound = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#7a6248', roughness: 1 }));
+  mound.scale.y = 0.45; g.add(mound);
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * Math.PI * 2, r = Math.random() * 1.3;
+    const pet = new THREE.Mesh(new THREE.CircleGeometry(0.05, 5), new THREE.MeshStandardMaterial({ color: i % 3 ? '#f0a3b5' : '#e3485f', side: THREE.DoubleSide }));
+    pet.rotation.x = -Math.PI / 2; pet.position.set(Math.cos(a) * r, 0.62 * Math.sqrt(Math.max(0, 1 - (r / 1.4) ** 2)) + 0.02, Math.sin(a) * r); g.add(pet);
+  }
+  addProp(p, 'daiyu_burial', 1.8, 1.4, 1.65, -2.3);
+  addFlora(p, 'peach', -3, -6, 3, 2.5);
+  label(p, 5);
+};
