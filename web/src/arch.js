@@ -83,12 +83,29 @@ const roofScan = texSet('arch/grey_roof_tiles_02');
 function tileWeather(mat, glaze = 0) {
   mat.defines = { ...(mat.defines || {}), WET_RMIN: '0.3' };
   return shade(mat, 'tile' + glaze, { uRoofScan: { value: roofScan.map }, uRoofScanO: { value: roofScan.orm } }, {
-    common: 'uniform sampler2D uRoofScan, uRoofScanO; float awGully;',
+    common: 'uniform sampler2D uRoofScan, uRoofScanO; float awGully, awTube, awRingD;',
     map: `{
       vec2 tu = vMapUv * 4.0, tid = floor(tu);
       float cx = fract(tu.x) - 0.5;
       float tube = 1.0 - smoothstep(0.2, 0.27, abs(cx)), gully = 1.0 - tube;
-      awGully = gully;
+      awGully = gully; awTube = tube;
+      // 瓦节: each 筒瓦 (one course, ~25 cm) laps onto the next. The joints are re-drawn here per tube row
+      // with a random offset (rows are laid independently), and the baked, row-aligned course step is
+      // flattened in the normal below. A lime 捉节 bead and a shadow groove; every tile its own value.
+      float rowO = awH(vec2(tid.x, 3.7));
+      float cv = tu.y + rowO, cj = fract(cv);
+      float tileId = floor(cv);
+      float fw = fwidth(cv), near = 1.0 - smoothstep(0.05, 0.14, fw);   // fade out once a course is < ~10 px
+      float groove = (1.0 - smoothstep(0.0, 0.06, cj)) * (0.6 + 0.4 * (1.0 - smoothstep(0.0, 0.02, cj))) * near;            // shadow under the lap
+      float bead = smoothstep(0.06, 0.075, cj) * (1.0 - smoothstep(0.085, 0.11, cj)) * near;
+      awRingD = (smoothstep(0.0, 0.04, cj) - smoothstep(0.05, 0.11, cj)) * near;
+      vec2 tk = vec2(tid.x, tileId);
+      float tv = awH(tk + 0.37);
+      diffuseColor.rgb *= mix(vec3(1.0), (0.8 + 0.36 * tv) * mix(vec3(1.0), vec3(0.97, 1.0, 1.04), awH(tk + 5.1)), tube); // fired-clay batches
+      diffuseColor.rgb *= 1.0 - tube * (groove * 0.6);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.24, 0.23), tube * bead * 0.2);
+      // 板瓦 courses show between the tubes too: a faint value step per pan tile
+      diffuseColor.rgb *= mix(1.0, 0.92 + 0.14 * awH(vec2(tid.x + 0.5, floor(tu.y * 1.0 + 0.5)) + 9.0), gully * near);
       // long, row-correlated value strips (±6 %) and a faint warm/cool drift between rows
       float strip = awN(vec2(tid.x * 1.37 + 3.0, tu.y * 0.11)) * 0.7 + awN(vec2(tid.x * 0.61, tu.y * 0.35 + 9.0)) * 0.3;
       diffuseColor.rgb *= (0.94 + 0.12 * strip) * mix(vec3(1.0), vec3(1.025, 1.0, 0.965), awN(vec2(tid.x * 0.23, tu.y * 0.05)));
@@ -123,7 +140,9 @@ function tileWeather(mat, glaze = 0) {
     #ifdef USE_NORMALMAP_TANGENTSPACE
     {
       vec3 mN2 = mapN;
-      mN2.y *= mix(1.0, 0.12, clamp(uWet * 1.5, 0.0, 1.0)); // course steps (v) go flat in the wet; tube curvature (u) stays
+      float wetK = clamp(uWet * 1.5, 0.0, 1.0);
+      mN2.y *= mix(mix(1.0, 0.25, awTube), 0.12, wetK);                  // baked (row-aligned) course steps: off on the tubes, flat in the wet
+      mN2.y += awTube * awRingD * 1.4 * (1.0 - 0.85 * wetK);             // staggered 瓦节 laps instead
       mN2.xy *= 1.0 - 0.55 * awGully * clamp(uWet, 0.0, 1.0); // water films fill the gullies
       normal = normalize(tbn * mN2);
     }
