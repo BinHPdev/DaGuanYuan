@@ -4,7 +4,7 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import L from './layout.json';
 import { heightAt, waterDepthMetric, polyDist, groundHeight, groundUniforms, CANOPY_GRID } from './terrain.js';
 import { leafTexture, foliageTexture } from './textures.js';
-import { triplanarPBR } from './pbr.js';
+import { triplanarPBR, wettable } from './pbr.js';
 
 let seed = 12345;
 
@@ -167,19 +167,19 @@ const LODS = [];
 let lodCam = null;
 function lodSet(mats, near, far, dist, jit = []) {
   const P = mats.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
-  const cols = jit.map(([dv, dh]) => mats.map(() => { const v = 1 + (rnd() * 2 - 1) * dv, h = (rnd() * 2 - 1) * dh; return new THREE.Color(v * (1 + h), v * (1 + h * 0.25), v * (1 - h)); }));
+  const cols = jit.map(([dv, dh]) => mats.map(() => { if (!dv && !dh) return new THREE.Color(1, 1, 1); const v = 1 + (rnd() * 2 - 1) * dv, h = (rnd() * 2 - 1) * dh; return new THREE.Color(v * (1 + h), v * (1 + h * 0.25), v * (1 - h)); }));
   const last = new THREE.Vector3(1e9, 0, 0), d2 = dist * dist;
   const all = [...near, ...far];
   const capture = (im) => { const prev = im.onBeforeRender; im.onBeforeRender = function (r, sc, cam, geo, mat, grp) {
     if (mat === im.material && cam.isPerspectiveCamera && cam.position.y > 0) lodCam = cam; prev.call(this, r, sc, cam, geo, mat, grp); }; };
-  all.forEach((im) => { im.frustumCulled = false; capture(im); if (jit.length) im.setColorAt(0, new THREE.Color(1, 1, 1)); });
+  all.forEach((im) => { im.frustumCulled = !!im.userData.cull; capture(im); if (jit.length) im.setColorAt(0, new THREE.Color(1, 1, 1)); });
   const put = (list, idx, i) => list.forEach((im, k) => { im.setMatrixAt(idx, mats[i]); if (cols[k % cols.length]) im.setColorAt(idx, cols[k % cols.length][i]); });
   const update = (p) => {
     if (last.distanceToSquared(p) < 9) return;
     last.copy(p);
     let a = 0, b = 0;
     for (let i = 0; i < mats.length; i++) { if (P[i].distanceToSquared(p) < d2) put(near, a++, i); else put(far, b++, i); }
-    near.forEach((im) => (im.count = a)); far.forEach((im) => (im.count = b));
+    near.forEach((im) => { im.count = a; im.visible = a > 0; }); far.forEach((im) => { im.count = b; im.visible = b > 0; });
     all.forEach((im) => { im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; });
   };
   // until the first camera is seen, everything is near
@@ -495,6 +495,20 @@ function trunk(h, r, color = '#cfc6b8', lean = 0) {
     const bump = 1 + 0.08 * Math.sin(ang * 3 + y * 2.3 + salt);
     x *= flare * bump; z *= flare * bump;
     x += lean * Math.max(0, y) ** 2 / h;
+    p.setXYZ(i, x, y, z);
+  }
+  g.computeVertexNormals();
+  return barkTint(g, color);
+}
+// far trunk: 5 sides, 2 rings plus a flared foot (same silhouette at ≥ 55 m, a tenth of the triangles)
+function farTrunk(h, r, color, lean = 0) {
+  const sink = 0.4, H = h + sink, g = new THREE.CylinderGeometry(r * 0.66, r, H, 5, 2, true);
+  g.translate(0, H / 2 - sink, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const fl = 1 + 0.5 * Math.exp(-Math.max(0, y) / 0.35);
+    x *= fl; z *= fl; x += lean * Math.max(0, y) ** 2 / h;
     p.setXYZ(i, x, y, z);
   }
   g.computeVertexNormals();
@@ -826,7 +840,7 @@ function willowTemplate() {
   const V3 = THREE.Vector3;
   const H = 2.6 + rnd() * 0.6, lean = 0.3 + rnd() * 0.25, rT = 0.26;
   const bark = '#b4aea4';   // grey-brown, furrowed (the bark scan carries the colour; keep it from going orange)
-  const solid = [gnarledTrunk(H, rT, bark, lean)];
+  const solid = [gnarledTrunk(H, rT, bark, lean)], solidFar = [farTrunk(H, rT * 1.15, bark, lean)]; // far: trunk + limbs only, 3-sided
   const top = new V3(lean * H, H, 0);
   // 柳绿: a yellowish, low-saturation green
   const base = desat('#86984c', 0.32);
@@ -848,12 +862,14 @@ function willowTemplate() {
     const el0 = (52 + rnd() * 20) * Math.PI / 180, len = 2.9 + rnd() * 1.0;
     const lower = bend(top.clone().add(new V3(-Math.cos(az) * 0.05, -0.35, -Math.sin(az) * 0.05)), az, el0, len * 0.45, 2, 0.05);
     solid.push(tubeAlong(lower, rT * 0.55, rT * 0.36, 6, bark, 1.3));
+    solidFar.push(tubeAlong([lower[0], lower[lower.length - 1]], rT * 0.55, rT * 0.36, 3, bark, 1.3));
     const fork = lower[lower.length - 1];
     const kids = [];
     for (const sgn of [-1, 1]) {
       const kaz = az + sgn * (0.25 + rnd() * 0.3), kel = el0 - 0.1 + (rnd() - 0.5) * 0.25;
       const kp = bend(fork, kaz, kel, len * (0.5 + rnd() * 0.25), 3, 0.12);
       solid.push(tubeAlong(kp, rT * 0.3, 0.03, 5, bark, 1.3));
+      solidFar.push(tubeAlong([kp[0], kp[1], kp[kp.length - 1]], rT * 0.3, 0.03, 3, bark, 1.3));
       kids.push([kp, kaz]);
     }
     // secondary branches from the upper limbs: arch outward, then bend down
@@ -934,7 +950,7 @@ function willowTemplate() {
     }
     return strandGeometry(strands, C);
   };
-  return { solid: mergeGeometries(solid), cards: make(false), cardsFar: make(true), strand: true };
+  return { solid: mergeGeometries(solid), solidFar: mergeGeometries(solidFar), cards: make(false), cardsFar: make(true), strand: true };
 }
 
 const LAND_TREE = new Set(['willow', 'pear', 'haitang', 'peach', 'apricot', 'plum', 'pine', 'wutong', 'mulberry', 'osmanthus', 'generic', 'outer', 'outerPine']);
@@ -1137,18 +1153,44 @@ export function buildFlora(requests, exclusions) {
   const vcBase = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   const barkMat = (type, wind) => windify(triplanarPBR(new THREE.MeshStandardMaterial({ vertexColors: true }), BARK[type] || 'nature/bark_brown_02',
     { scale: type === 'willow' ? 0.9 : 1.1, rough: 1, normalScale: 0.9, key: 'bark' }), wind);
+  // far bark (≥ 55–60 m, a few pixels wide): no triplanar scan — a flat colour equal to the scan's
+  // mean linear albedo (× its mean AO on the sky light), same vertex tint, wetness and wind
+  const BARK_MEAN = { 'nature/bark_brown_02': [0.1278, 0.105, 0.0639, 0.902, 0.84], 'nature/bark_willow': [0.0563, 0.0374, 0.025, 0.761, 0.9] };
+  const farBarkMat = (type, wind) => {
+    const [r, g, b, rough, ao] = BARK_MEAN[BARK[type] || 'nature/bark_brown_02'];
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough });
+    m.color.setRGB(r * ao, g * ao, b * ao);
+    return windify(wettable(m), wind);
+  };
   const cardMat = (map, wind, extra = {}) => foliageLit(windify(a2c(new THREE.MeshStandardMaterial({
     vertexColors: true, map, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.85, envMapIntensity: 0.6, ...extra,
   })), wind));
   const cardTex = {};
   const texFor = (kind) => (cardTex[kind] ||= kind === 'needle' || kind === 'blossom' ? foliageTexture(kind) : broadleafTexture(kind));
-  const add = (geo, mat, mats, { shadow = true, jitter = 0, snow, name = '' } = {}) => {
+  // Spatial chunks: the big LOD'd species are split into ~110 m tiles, each tile its own set of
+  // instanced meshes with a fixed bounding sphere, so tiles behind or beside the camera are culled
+  // (at eye level that is half or more of the garden's trees) instead of every instance being drawn.
+  const CHUNK = 110;
+  const chunked = (mats) => {
+    const m = new Map(), p = new THREE.Vector3();
+    for (const M of mats) { p.setFromMatrixPosition(M); const k = Math.floor(p.x / CHUNK) + ',' + Math.floor(p.z / CHUNK); if (!m.has(k)) m.set(k, []); m.get(k).push(M); }
+    return [...m.values()].map((list) => {
+      const b = new THREE.Box3(); for (const M of list) b.expandByPoint(p.setFromMatrixPosition(M));
+      return { list, sphere: b.getBoundingSphere(new THREE.Sphere()) };
+    });
+  };
+  const add = (geo, mat, mats, { shadow = true, jitter = 0, snow, name = '', cull = null } = {}) => {
     const im = new THREE.InstancedMesh(geo, mat, mats.length);
     mats.forEach((m, i) => im.setMatrixAt(i, m));
     im.castShadow = shadow; im.receiveShadow = true;
     if (jitter) jitterInstances(im, mats.length, jitter);
     if (snow !== undefined) im.userData.snowAmt = snow;
-    if (mat.alphaTest > 0 || /-core$/.test(name)) skipOverridePasses(im);
+    if (mat.alphaTest > 0 || /-core$|-wood-far$/.test(name)) skipOverridePasses(im); // far wood: its AO is sub-pixel
+    if (cull) { // spatial chunk: a fixed bounding sphere so the chunk is frustum-culled (view and shadow cameras)
+      geo.boundingSphere || geo.computeBoundingSphere();
+      im.boundingSphere = new THREE.Sphere(cull.center.clone(), cull.radius + (geo.boundingSphere.center.length() + geo.boundingSphere.radius) * 1.35);
+      im.userData.cull = true;
+    }
     im.name = name;
     group.add(im);
     return im;
@@ -1159,13 +1201,15 @@ export function buildFlora(requests, exclusions) {
       const NV = 3, parts = Array.from({ length: NV }, (_, v) => mats.filter((_, i) => i % NV === v));
       const smat = foliageLit(windify(strandMaterial(), { ...WIND.willow, hangAttr: true }), { trans: 0.3 });
       const fmat = foliageLit(windify(strandMaterial(true), { ...WIND.willow, hangAttr: true }), { trans: 0.3 });
-      const wmat = barkMat('willow', { ...WIND.willow, droop: 0, amp: 0.05 });
+      const wmat = barkMat('willow', { ...WIND.willow, droop: 0, amp: 0.05 }), wfar = farBarkMat('willow', { ...WIND.willow, droop: 0, amp: 0.05 });
       for (const part of parts) {
         if (!part.length) continue;
         const tpl = willowTemplate();
-        add(tpl.solid, wmat, part, { snow: 0.7, name: 'willow-wood' });
-        const sn = add(tpl.cards, smat, part, { name: 'willow-strands' }), sf = add(tpl.cardsFar, fmat, part, { name: 'willow-strands-far' });
-        lodSet(part, [sn], [sf], 55, [[0.08, 0.05]]);
+        for (const { list, sphere: cull } of chunked(part)) {
+          const wn = add(tpl.solid, wmat, list, { snow: 0.7, name: 'willow-wood', cull }), wf = add(tpl.solidFar, wfar, list, { snow: 0.7, name: 'willow-wood-far', cull });
+          const sn = add(tpl.cards, smat, list, { name: 'willow-strands', cull }), sf = add(tpl.cardsFar, fmat, list, { name: 'willow-strands-far', cull });
+          lodSet(list, [sn, wn], [sf, wf], 55, [[0.08, 0.05], [0, 0]]);
+        }
       }
     } else if (SPEC[type]) {
       const sp = SPEC[type], tpl = treeTemplate(sp);
