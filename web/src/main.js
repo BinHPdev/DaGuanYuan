@@ -131,14 +131,14 @@ const TIMES = [
     fogD: 0.0013, fogH: 9, fogS: 120, bd: 0.0015, env: 0.6, fill: ['#7f97c4', 0.22], fogCool: 0.45, wk: 0.25,
     water: ['#26363a', '#46585a'], grade: { sat: 0.95, vig: 0.13, grain: 0.02 } },
   { name: '元宵', hdri: 'night', elev: 30, az: 60, sun: '#a9bde6', int: 0.22, sky: 0.016, exp: 2.6, sat: 0.45, haze: 0.7, ground: '#3a3a38', night: true, yuanxiao: true, stars: 0.5, tint: '#b8c6ff',
-    fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#04070a', '#0a0f12'], grade: { sat: 0.9, vig: 0.12, grain: 0.03 } },
+    fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#04070a', '#0a0f12'], grade: { sat: 0.9, satLo: 0.7, redKeep: 0.8, cool: 0.25, vig: 0.12, grain: 0.03 } },
   { name: '雪', hdri: 'overcast', elev: 22, az: 200, sun: '#fff0e0', int: 1.8, tint: '#dfe8ff', sky: 0.7, exp: 0.85, sat: 0.35, haze: 0.7, ground: '#c8ccd0', snow: true, cloud: 0.85,
     fogD: 0.0045, fogH: 10, fogS: 25, bd: 0.0028, water: ['#2a3438', '#4a565a'], grade: { sat: 0.95, vig: 0.1, grain: 0.02 } },
   // 第四十五回「秋窗风雨夕」: 黄昏后连绵秋雨，满园湿透，各处掌灯 — the overcast HDRI at dusk level
   { name: '雨', hdri: 'overcast', elev: 9, az: 230, sun: '#8d96a2', int: 0.05, sky: 0.05, exp: 2.3, sat: 0.4, haze: 0.85, ground: '#4a4a46', rain: true, cloud: 1.0, tint: '#d4e0f0',
-    fogD: 0.011, fogH: 7, fogS: 0, bd: 0.004, fill: ['#5f7aa6', 0.06], water: ['#05090a', '#0c1213'], grade: { sat: 0.9, vig: 0.12, grain: 0.03 } },
+    fogD: 0.011, fogH: 7, fogS: 0, bd: 0.004, fill: ['#5f7aa6', 0.06], water: ['#05090a', '#0c1213'], grade: { sat: 0.9, satLo: 0.5, redKeep: 0.8, cool: 0.75, vig: 0.12, grain: 0.03 } },
   { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.014, exp: 2.6, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, tint: '#b8c6ff',
-    fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#03060a', '#080d11'], grade: { sat: 0.9, vig: 0.12, grain: 0.03 } },
+    fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#03060a', '#080d11'], grade: { sat: 0.9, satLo: 0.65, redKeep: 0.8, cool: 0.35, vig: 0.12, grain: 0.03 } },
 ];
 let timeIdx = 0, skyReady = null;
 let bloomPass = null, gradePass = null;
@@ -195,7 +195,7 @@ function applyTime(i) {
   // lamps: building lanterns + doorway spill (rain / nights); 元宵 brightest
   lanternLights.setLevel(t.rain ? 1.0 : t.yuanxiao ? 1.3 : t.night ? 0.8 : 0, t.rain ? 1.0 : t.yuanxiao ? 1.2 : t.night ? 0.7 : 0);
   lanternLights.update(0, camera, true);
-  if (gradePass) { const u = gradePass.uniforms, g = t.grade; u.uGrain.value = g.grain; u.uVig.value = g.vig; u.uSat.value = g.sat; }
+  if (gradePass) { const u = gradePass.uniforms, g = t.grade; u.uGrain.value = g.grain; u.uVig.value = g.vig; u.uSat.value = g.sat; u.uSatLo.value = g.satLo ?? 1; u.uRedKeep.value = g.redKeep ?? 0; u.uCool.value = g.cool ?? 0; }
   renderer.toneMappingExposure = t.exp;
   // the water's sun glint has a fixed strength: point it away when there is no sun (overcast / night)
   water.material.uniforms.uSun.value.copy(t.night || t.rain ? new THREE.Vector3(0, -1, 0) : dir);
@@ -646,16 +646,22 @@ composer.addPass(new OutputPass());
 // Final grade (display space): a gentle S-curve, warm highlights / cool shadows, a faint vignette and
 // fine grain. No chromatic aberration (it reads as a cheap lens filter, not a camera).
 gradePass = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSat: { value: 1.0 }, uContrast: { value: 0.18 }, uToe: { value: 0.05 }, uVig: { value: 0.1 }, uWarm: { value: 0.025 }, uGrain: { value: 0.015 }, uCA: { value: 0.0 }, uT: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, uSat: { value: 1.0 }, uSatLo: { value: 1.0 }, uRedKeep: { value: 0.0 }, uCool: { value: 0.0 }, uContrast: { value: 0.18 }, uToe: { value: 0.05 }, uVig: { value: 0.1 }, uWarm: { value: 0.025 }, uGrain: { value: 0.015 }, uCA: { value: 0.0 }, uT: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat, uContrast, uToe, uVig, uWarm, uGrain, uCA, uT; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat, uSatLo, uRedKeep, uCool, uContrast, uToe, uVig, uWarm, uGrain, uCA, uT; varying vec2 vUv;
     float gh(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       vec2 q0 = vUv - 0.5; float e = dot(q0, q0);
       vec4 t = texture2D(tDiffuse, vUv); vec3 c = t.rgb;
       if (uCA > 0.0) { c.r = texture2D(tDiffuse, vUv - q0 * uCA * e * 8.0).r; c.b = texture2D(tDiffuse, vUv + q0 * uCA * e * 8.0).b; }
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(l), c, uSat);
+      // selective saturation: darks and mid-tones take uSatLo (rain / night foliage and paving go grey),
+      // lamp-lit highlights keep their colour, and red hues (朱红 lacquer, lantern gauze) are protected
+      float redness = smoothstep(0.1, 0.35, (c.r - max(c.g, c.b)) / max(c.r, 1e-3));
+      float sk = uSat * mix(mix(uSatLo, 1.0, smoothstep(0.35, 0.85, l)), 1.0, redness * uRedKeep);
+      c = mix(vec3(l), c, sk);
+      // cool cast in the unlit greys (blue hour), fading out toward the lamp-lit highlights
+      c = mix(c, l * vec3(0.86, 0.97, 1.2), uCool * (1.0 - smoothstep(0.15, 0.6, l)) * (1.0 - redness));
       c = mix(c, c * c * (3.0 - 2.0 * c), uContrast);
       // toe: the darkest values sink a little further (deep shadow under eaves reads as shadow, not grey)
       c -= uToe * c * (1.0 - smoothstep(0.0, 0.32, c));
