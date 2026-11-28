@@ -7,6 +7,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import L from './layout.json';
 import { buildTerrain, heightAt, GROUND } from './terrain.js';
@@ -135,8 +136,8 @@ const TIMES = [
   { name: '雪', hdri: 'overcast', elev: 22, az: 200, sun: '#fff0e0', int: 1.8, tint: '#dfe8ff', sky: 0.7, exp: 0.85, sat: 0.35, haze: 0.7, ground: '#c8ccd0', snow: true, cloud: 0.85,
     fogD: 0.0045, fogH: 10, fogS: 25, bd: 0.0028, water: ['#2a3438', '#4a565a'], grade: { sat: 0.95, vig: 0.1, grain: 0.02 } },
   // 第四十五回「秋窗风雨夕」: 黄昏后连绵秋雨，满园湿透，各处掌灯 — the overcast HDRI at dusk level
-  { name: '雨', hdri: 'overcast', elev: 9, az: 230, sun: '#8d96a2', int: 0.05, sky: 0.05, exp: 2.3, sat: 0.4, haze: 0.85, ground: '#4a4a46', rain: true, cloud: 1.0, tint: '#d4e0f0',
-    fogD: 0.011, fogH: 7, fogS: 0, bd: 0.004, fill: ['#5f7aa6', 0.06], water: ['#05090a', '#0c1213'], grade: { sat: 0.9, satLo: 0.5, redKeep: 0.8, cool: 0.75, vig: 0.12, grain: 0.03 } },
+  { name: '雨', hdri: 'overcast', elev: 9, az: 230, sun: '#8d96a2', int: 0.05, sky: 0.075, exp: 2.3, sat: 0.4, haze: 0.85, ground: '#4a4a46', rain: true, cloud: 1.0, tint: '#d4e0f0',
+    fogD: 0.011, fogH: 7, fogS: 0, bd: 0.004, fill: ['#5f7aa6', 0.12], water: ['#05090a', '#0c1213'], grade: { sat: 0.9, satLo: 0.5, redKeep: 0.8, cool: 0.75, vig: 0.12, grain: 0.03 } },
   { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.014, exp: 2.6, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, tint: '#b8c6ff',
     fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#03060a', '#080d11'], grade: { sat: 0.9, satLo: 0.65, redKeep: 0.8, cool: 0.35, vig: 0.12, grain: 0.03 } },
 ];
@@ -195,7 +196,7 @@ function applyTime(i) {
   wetUniform.value = t.rain ? 1 : 0;
   if (rain) { rain.visible = !!t.rain; rain.material.uniforms.uBright.value = 0.11 / t.exp * 1.4; }
   // lamps: building lanterns + doorway spill (rain / nights); 元宵 brightest
-  lanternLights.setLevel(t.rain ? 1.0 : t.yuanxiao ? 1.3 : t.night ? 0.8 : 0, t.rain ? 1.0 : t.yuanxiao ? 1.2 : t.night ? 0.7 : 0);
+  lanternLights.setLevel(t.rain ? 0.45 : t.yuanxiao ? 1.3 : t.night ? 0.8 : 0, t.rain ? 0.8 : t.yuanxiao ? 1.2 : t.night ? 0.7 : 0);
   lanternLights.update(0, camera, true);
   if (gradePass) { const u = gradePass.uniforms, g = t.grade; u.uGrain.value = g.grain; u.uVig.value = g.vig; u.uSat.value = g.sat; u.uSatLo.value = g.satLo ?? 1; u.uRedKeep.value = g.redKeep ?? 0; u.uCool.value = g.cool ?? 0; }
   renderer.toneMappingExposure = t.exp;
@@ -229,7 +230,7 @@ function applyTime(i) {
   if (festival) festival.visible = !!t.yuanxiao;
   $('b-time').textContent = '时辰：' + t.name;
   updateShadowFrustum(true);
-  if (bloomPass) { bloomPass.enabled = !!(t.night || t.rain); bloomPass.strength = t.yuanxiao ? 0.55 : t.rain ? 0.35 : 0.3; bloomPass.threshold = t.yuanxiao ? 0.95 : 1.5; bloomPass.radius = 0.45; }
+  if (bloomPass) { bloomPass.enabled = !!(t.night || t.rain); bloomPass.strength = t.yuanxiao ? 0.55 : t.rain ? 0.25 : 0.3; bloomPass.threshold = t.yuanxiao ? 0.95 : t.rain ? 2.4 : 1.5; bloomPass.radius = 0.45; }
   waterSky.base[0].set(t.water[0]); waterSky.base[1].set(t.water[1]);
   sunFar.shadow.needsUpdate = true;
 }
@@ -754,6 +755,30 @@ const reflector = new Reflector(new THREE.PlaneGeometry(1, 1), { textureWidth: i
 reflector.rotateX(-Math.PI / 2); reflector.position.y = 0.02; reflector.updateMatrixWorld();
 water.material.uniforms.uRefl.value = reflector.getRenderTarget().texture;
 const reflInv = new THREE.Matrix4().copy(reflector.matrixWorld).invert();
+// Wet paving does not mirror a lamp as a sharp disc: the micro-relief of the wet stone smears it along
+// the view direction into a long vertical streak. The wet materials get a copy of the mirror image
+// smeared vertically (in the mirror camera's screen space, i.e. toward / away from the viewer), the
+// pond keeps the sharp one.
+const streakRT = new THREE.WebGLRenderTarget(Math.round(innerWidth * 0.3), Math.round(innerHeight * 0.3), { type: THREE.HalfFloatType });
+const streakQuad = new FullScreenQuad(new THREE.ShaderMaterial({
+  uniforms: { tSrc: { value: null }, uLen: { value: 0.16 }, uGain: { value: 1.0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform sampler2D tSrc; uniform float uLen, uGain; varying vec2 vUv;
+    void main(){
+      vec3 acc = vec3(0.0); float wsum = 0.0;
+      for (int i = -20; i <= 20; i++) {
+        float t = float(i) / 20.0;
+        float w = exp(-abs(t) * 3.0);
+        vec2 uv = vUv + vec2(0.0, t * uLen);
+        acc += texture2D(tSrc, uv).rgb * w; wsum += w;
+      }
+      vec3 smear = acc / wsum;
+      vec3 c = texture2D(tSrc, vUv).rgb;
+      // keep the broad mirror image (sky sheen, lit windows) and add the smeared lamps on top of a dimmed sharp core
+      gl_FragColor = vec4(max(c * 0.35, smear * uGain * 2.4) + smear * 0.0, 1.0);
+    }`,
+  depthTest: false, depthWrite: false,
+}));
 const reflBg = new THREE.Color();
 // Water sample points (pond rim + interior, streams every 4 m): the mirror is only rendered when some
 // water is actually in view and near enough to show it.
@@ -800,7 +825,17 @@ function renderReflection() {
   scene.background = bg;
   hide.forEach((o) => (o.visible = true));
   water.material.uniforms.uReflMat.value.copy(reflector.material.uniforms.textureMatrix.value).multiply(reflInv);
-  if (wr) { wr.tex.value = reflector.getRenderTarget().texture; wr.mat.value.copy(water.material.uniforms.uReflMat.value); wr.k.value = wetOn ? 1 : 0; }
+  if (wr) {
+    let tex = reflector.getRenderTarget().texture;
+    if (wetOn) {
+      const src = reflector.getRenderTarget();
+      if (streakRT.width !== src.width || streakRT.height !== src.height) streakRT.setSize(src.width, src.height);
+      streakQuad.material.uniforms.tSrc.value = tex;
+      const prev = renderer.getRenderTarget(); renderer.setRenderTarget(streakRT); streakQuad.render(renderer); renderer.setRenderTarget(prev);
+      tex = streakRT.texture;
+    }
+    wr.tex.value = tex; wr.mat.value.copy(water.material.uniforms.uReflMat.value); wr.k.value = wetOn ? 1 : 0;
+  }
 }
 let quality = (() => { try { return localStorage.getItem('dgy-quality') || 'high'; } catch { return 'high'; } })();
 function setQuality(q) {
