@@ -61,6 +61,47 @@ export const PAVE = [
   ...['yihong', 'hengwu', 'qiushuang', 'liaofeng'].map((id) => footRect(id)).filter(Boolean),
 ];
 export const PAVE_N = 12;
+
+// 潇湘馆院内 (第四十回): 進門便是兩邊翠竹夾路，土地下蒼苔布滿，中間羊腸一條石子漫的路.
+// Moss over the whole walled yard (no grass), and a narrow winding pebble path in the yard's local
+// frame (x east, z toward the gate): gate → the laid pebble walk → hall steps, with a branch west to
+// the 游廊 and one east over the spring channel, past the bamboo, to the back rooms.
+const XX = L.places.find((q) => q.id === 'xiaoxiang');
+export const MOSS = [XX.x, XX.z, XX.w / 2 - 0.25, XX.d / 2 - 0.25];
+const XX_PATHS = [
+  [[0, 17.4], [0.9, 16.3], [1.5, 15.2], [1.5, 3.8], [0.5, 2.4], [0, 0.6]],
+  [[1.5, 10.5], [-0.6, 9.6], [-2.4, 7.6], [-4.0, 7.1], [-5.6, 6.3]],
+  [[2.4, 7.2], [4.2, 6.1], [6.6, 4.8], [7.8, 1.8], [7.5, -2.2], [7.3, -6.4], [6.4, -9.8]],
+];
+const glslPts = (pts) => pts.map(([x, z]) => `vec2(${(XX.x + x).toFixed(2)}, ${(XX.z + z).toFixed(2)})`).join(', ');
+const XX_GLSL = /* glsl */`
+  float xxSeg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
+  ${XX_PATHS.map((pts, k) => `const vec2 XXP${k}[${pts.length}] = vec2[](${glslPts(pts)});`).join('\n  ')}
+  float xxPathD(vec2 p) {
+    float d = 1e4;
+    ${XX_PATHS.map((pts, k) => `for (int i = 0; i < ${pts.length - 1}; i++) d = min(d, xxSeg(p, XXP${k}[i], XXP${k}[i + 1]));`).join('\n    ')}
+    return d;
+  }
+  // 石子漫: small rounded river pebbles (≈ 5–8 cm) set in packed earth; under minification they fade to
+  // their average so the path never sparkles
+  vec3 xxPebbles(vec2 p) {
+    vec2 q = p / 0.065, i = floor(q), f = fract(q);
+    float d1 = 9.0, d2 = 9.0; vec2 id = vec2(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y)), c = o + vec2(pvH(i + o), pvH(i + o + 5.3)) * 0.8 + 0.1;
+      float d = length(c - f);
+      if (d < d1) { d2 = d1; d1 = d; id = i + o; } else if (d < d2) d2 = d;
+    }
+    float e = d2 - d1, aa = max(fwidth(q.x) + fwidth(q.y), 1e-3);
+    float stone = smoothstep(0.1, 0.1 + aa * 1.5, e) * (0.55 + 0.45 * smoothstep(0.0, 0.45, e));
+    float h = pvH(id + 1.7);
+    vec3 pc = h < 0.45 ? vec3(0.21, 0.205, 0.19) : (h < 0.75 ? vec3(0.15, 0.14, 0.12) : (h < 0.9 ? vec3(0.27, 0.25, 0.21) : vec3(0.09, 0.09, 0.085)));
+    pc *= 0.8 + 0.4 * pvH(id + 9.1);
+    vec3 earthC = vec3(0.04, 0.036, 0.028);
+    float far = clamp(aa * 0.7 - 0.6, 0.0, 1.0);
+    return mix(mix(earthC, pc, stone), vec3(0.12, 0.114, 0.1), far);
+  }
+`;
 export const paveUniform = { value: Array.from({ length: PAVE_N }, (_, i) => new THREE.Vector4(...(PAVE[i] || [0, 0, -1, -1]))) };
 // GLSL: signed distance to the nearest paved rectangle (< 0 inside).
 export const PAVE_GLSL = /* glsl */`
@@ -252,7 +293,7 @@ export function buildTerrain() {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uLitN, uSlab, uSlabN, uSlabO, uMud, uMudN, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
         // rain: only the stone paths take a sheen / mirror; grass and soil just darken (pbr.js multiplies its wet sheen by this)
-        + '#define WET_SHEEN_K (0.1 + 0.9 * max(smoothstep(0.15, 0.85, vMask.x), vPaveK))\n' + WET_GLSL + PAVE_STONE)
+        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(smoothstep(0.15, 0.85, vMask.x) * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + XX_GLSL)
       .replace('#include <map_fragment>', `
         vec2 tw = wpW.xz;
         // anti-tiling: rotated, differently scaled lookups blended by a low-frequency noise
@@ -301,8 +342,25 @@ export function buildTerrain() {
           g = mix(g, stone, paveK);
           pathK = max(pathK, paveK);
         }
+        // 潇湘馆: moss carpet with a winding pebble path (the slab path of layout.json stops at its wall)
+        vec2 xq = abs(tw - vec2(${MOSS[0].toFixed(2)}, ${MOSS[1].toFixed(2)})) - vec2(${MOSS[2].toFixed(2)}, ${MOSS[3].toFixed(2)});
+        if (max(xq.x, xq.y) < 0.0) {
+          vMossK = 1.0;
+          float mv = wtNoise(tw * 0.45) * 0.55 + wtNoise(tw * 1.9 + 4.0) * 0.3 + wtNoise(tw * 7.0) * 0.15;
+          vec3 mossC = mix(vec3(0.02, 0.03, 0.011), vec3(0.05, 0.066, 0.024), smoothstep(0.2, 0.8, mv));            // 苍苔: dark, cushiony green
+          mossC = mix(mossC, mossC * vec3(1.25, 1.12, 0.8), smoothstep(0.62, 0.8, wtNoise(tw * 0.8 + 9.0)) * 0.6); // drier, yellower cushions
+          mossC *= mix(1.0, clamp(tfL / 0.3, 0.45, 1.6), 0.8) * mix(1.0, litL, 0.35);           // scans for cushion structure and leaf debris
+          mossC *= 0.72 + 0.4 * wtNoise(tw * 13.0) + 0.16 * wtNoise(tw * 37.0);                 // fine cushion-and-crevice mottle
+          mossC = mix(mossC, mudC * vec3(0.42, 0.42, 0.38), smoothstep(0.6, 0.82, wtNoise(tw * 0.6 - 3.0)) * 0.6); // a few bare, leaf-strewn spots
+          float pd = xxPathD(tw) + (wtNoise(tw * 2.3) - 0.5) * 0.12;
+          vPebK = 1.0 - smoothstep(0.5, 0.58, pd);
+          vec3 peb = xxPebbles(tw);
+          peb = mix(peb, mossC, smoothstep(0.38, 0.56, pd) * 0.7);                         // moss creeping in from the edges
+          g = mix(mossC * mix(1.0, 0.8, under), peb, vPebK);
+          pathK = 0.0;
+        }
         g = mix(g, g * vec3(0.5, 0.52, 0.46), vMask.y * 0.85);  // damp, dark mud toward the water
-        g = mix(g, litC * vec3(0.5, 0.62, 0.38), vMask.z * 0.5);  // moss under the walls
+        g = mix(g, litC * vec3(0.5, 0.62, 0.38), vMask.z * 0.5 * (1.0 - vMossK));  // moss under the walls
         // snow (第四十九回): settles on up-facing ground, thinner on paths and under the trees, with soft drifts
         float sv = wtNoise(tw * 0.05) * 0.5 + wtNoise(tw * 0.35 + 3.0) * 0.3 + wtNoise(tw * 2.1) * 0.2;
         float snowK = uTSnow * smoothstep(0.5, 0.85, wnW.y);
@@ -313,14 +371,16 @@ export function buildTerrain() {
         diffuseColor.rgb = g;`)
       .replace('#include <color_fragment>', '')
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(0.95, 0.55 + 0.4 * texture2D(uSlabO, tw * 0.45).g, smoothstep(0.15, 0.85, vMask.x));
+        roughnessFactor = mix(0.95, 0.55 + 0.4 * texture2D(uSlabO, tw * 0.45).g, smoothstep(0.15, 0.85, vMask.x) * (1.0 - vMossK));
+        roughnessFactor = mix(roughnessFactor, 0.7, vPebK);
         roughnessFactor = mix(roughnessFactor, 0.78 + 0.15 * pJoint, vPaveK);
         roughnessFactor = mix(roughnessFactor, 0.32, vMask.y * 0.9);
         roughnessFactor = mix(roughnessFactor, 0.8, snowK);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (detK < 0.995) { vec3 tn = mix(texture2D(uTurfN, tw * 0.33).xyz, texture2D(uSoilN, tw * 0.28).xyz, max(bare * 0.6, trod));
           tn = mix(tn, texture2D(uMudN, mat2(0.8, -0.6, 0.6, 0.8) * tw * 0.16).xyz, under * 0.8);
-          tn = mix(tn, texture2D(uSlabN, tw * 0.45).xyz, smoothstep(0.15, 0.85, vMask.x));
+          tn = mix(tn, texture2D(uMudN, tw * 0.5).xyz, vMossK * 0.7);
+          tn = mix(tn, texture2D(uSlabN, tw * 0.45).xyz, smoothstep(0.15, 0.85, vMask.x) * (1.0 - vMossK));
           tn = mix(tn, mix(texture2D(uSoilN, tw * 0.37).xyz, vec3(0.5, 0.5, 1.0), 0.75), vPaveK) * 2.0 - 1.0;  // slabs: nearly flat, a faint pitting
           tn.xy *= 1.0 - snowK * 0.85;
           tn.xy *= 1.0 - detK;

@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import L from './layout.json';
 import { floraUniforms } from './flora.js';
-import { groundUniforms, PAVE } from './terrain.js';
+import { groundUniforms, PAVE, MOSS } from './terrain.js';
 import { snowUniform } from './snow.js';
 import { wetUniform } from './pbr.js';
 
@@ -208,11 +208,11 @@ function grassMaterial(u, flower) {
   return mat;
 }
 
-// The paved yards of terrain.js baked at 2 texels per metre (one lookup per vertex instead of a loop
+// The paved yards (and the moss yard) of terrain.js baked at 2 texels per metre (one lookup per vertex instead of a loop
 // over every rectangle for each of the ~2M blade vertices).
 function paveTexture(W, D) {
   const R = 2, nx = W * R, nz = D * R, d = new Uint8Array(nx * nz);
-  for (const [cx, cz, hw, hd] of PAVE) {
+  for (const [cx, cz, hw, hd] of [...PAVE, MOSS]) {   // + 潇湘馆's moss yard: no grass blades there
     const i0 = Math.max(0, Math.ceil((cx - hw + W / 2) * R - 0.5)), i1 = Math.min(nx - 1, Math.floor((cx + hw + W / 2) * R - 0.5));
     const j0 = Math.max(0, Math.ceil((cz - hd + D / 2) * R - 0.5)), j1 = Math.min(nz - 1, Math.floor((cz + hd + D / 2) * R - 0.5));
     for (let j = j0; j <= j1; j++) d.fill(255, j * nx + i0, j * nx + i1 + 1);
