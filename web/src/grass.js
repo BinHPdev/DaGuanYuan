@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import L from './layout.json';
 import { floraUniforms } from './flora.js';
-import { groundUniforms } from './terrain.js';
+import { groundUniforms, PAVE } from './terrain.js';
 import { snowUniform } from './snow.js';
 import { wetUniform } from './pbr.js';
 
@@ -106,6 +106,7 @@ const COMMON = /* glsl */`
   uniform float uTile, uFade0, uFade1, uTime, uWind;
   uniform vec4 uBounds; // xmin, xmax, zmin, zmax (garden wall)
   attribute vec2 aOff; attribute vec4 aRnd;
+  uniform sampler2D uPaveT;
   varying vec3 vGCol; varying float vGH;
   float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -138,6 +139,7 @@ function grassMaterial(u, flower) {
         float keep = 1.0 - smoothstep(uFade0, uFade1, dist);
         keep *= step(uBounds.x, gP.x) * step(gP.x, uBounds.y) * step(uBounds.z, gP.y) * step(gP.y, uBounds.w);
         keep *= 1.0 - smoothstep(0.25, 0.55, m0.x);           // stone paths
+        keep *= 1.0 - step(0.5, texture2D(uPaveT, (gP + 0.5 * uGrid.xy) / uGrid.xy).r) * (1.0 - smoothstep(0.36, 0.44, m0.y)); // paved yards (same rectangles and water fade as terrain.js)
         float bankK = smoothstep(0.3, 0.75, m0.y);            // wet bank toward water: sedge-like, taller and darker
         keep *= 1.0 - smoothstep(0.92, 1.0, m0.y) * 0.8;
         keep *= step(0.55, gy);                               // under water
@@ -206,6 +208,20 @@ function grassMaterial(u, flower) {
   return mat;
 }
 
+// The paved yards of terrain.js baked at 2 texels per metre (one lookup per vertex instead of a loop
+// over every rectangle for each of the ~2M blade vertices).
+function paveTexture(W, D) {
+  const R = 2, nx = W * R, nz = D * R, d = new Uint8Array(nx * nz);
+  for (const [cx, cz, hw, hd] of PAVE) {
+    const i0 = Math.max(0, Math.ceil((cx - hw + W / 2) * R - 0.5)), i1 = Math.min(nx - 1, Math.floor((cx + hw + W / 2) * R - 0.5));
+    const j0 = Math.max(0, Math.ceil((cz - hd + D / 2) * R - 0.5)), j1 = Math.min(nz - 1, Math.floor((cz + hd + D / 2) * R - 0.5));
+    for (let j = j0; j <= j1; j++) d.fill(255, j * nx + i0, j * nx + i1 + 1);
+  }
+  const t = new THREE.DataTexture(d, nx, nz, THREE.RedFormat, THREE.UnsignedByteType);
+  t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+}
+
 export function buildGrass(renderer, terrain, occluders) {
   const gt = gridTextures(terrain);
   const occ = occlusionTexture(renderer, occluders, gt.W, gt.D);
@@ -213,7 +229,7 @@ export function buildGrass(renderer, terrain, occluders) {
     uGround: { value: gt.ground }, uMask: { value: gt.mask }, uOcc: { value: occ },
     uGrid: { value: new THREE.Vector4(gt.W, gt.D, gt.nx, gt.nz) },
     uTile: { value: TILE }, uFade0: { value: FADE[0] }, uFade1: { value: FADE[1] },
-    uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
+    uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
     uBounds: { value: new THREE.Vector4(L.bounds.x[0] + 1.5, L.bounds.x[1] - 1.5, L.bounds.z[0] + 1.5, L.bounds.z[1] - 1.5) },
   };
   const group = new THREE.Group(); group.name = 'grass';

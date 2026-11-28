@@ -41,6 +41,42 @@ export function addFlat(x, z, hw, hd, rot = 0, level = null) {
   return lv;
 }
 
+// ---------------------------------------------------------------- 铺地 (paved yards)
+// 院心是大块灰石或方砖铺地，不长草 (LOOK.md §3). Axis-aligned rectangles [cx, cz, halfW, halfD] in world
+// metres; the terrain shader lays 错缝 stone slabs inside them and grass.js keeps its blades out of the
+// same rectangles. Courtyards come from layout.json footprints (w/d, rotated by multiples of 90°);
+// 潇湘馆 (moss + pebble path, 第四十回) and 稻香村 (fields) are left out on purpose.
+function footRect(id, inset = 1.6) {
+  const p = L.places.find((q) => q.id === id);
+  if (!p || !p.w) return null;
+  const sw = Math.abs(Math.sin(p.rot || 0)) > 0.7;
+  const hw = (sw ? p.d : p.w) / 2 - inset, hd = (sw ? p.w : p.d) / 2 - inset;
+  return [p.x, p.z, hw, hd];
+}
+export const PAVE = [
+  [10, -117, 33, 24],     // 省亲别墅: the whole palace court (main.js exclusions: zhengdian 34 × 26)
+  [10, -76.5, 16, 16.5],  // 玉石牌坊 plaza, in front of and behind the arch, joining the palace court
+  [-25, -69, 12, 14],     // 嘉荫堂: stone forecourt before the 月台, out to the rockwork
+  [42, 32, 10.4, 9.4],    // 栊翠庵 (enclosure 22 × 20)
+  ...['yihong', 'hengwu', 'qiushuang', 'liaofeng'].map((id) => footRect(id)).filter(Boolean),
+];
+export const PAVE_N = 12;
+export const paveUniform = { value: Array.from({ length: PAVE_N }, (_, i) => new THREE.Vector4(...(PAVE[i] || [0, 0, -1, -1]))) };
+// GLSL: signed distance to the nearest paved rectangle (< 0 inside).
+export const PAVE_GLSL = /* glsl */`
+  uniform vec4 uPave[${PAVE_N}];
+  float paveSd(vec2 p) {
+    float d = 1e4;
+    for (int i = 0; i < ${PAVE_N}; i++) {
+      vec4 r = uPave[i];
+      if (r.z < 0.0) continue;
+      vec2 q = abs(p - r.xy) - r.zw;
+      d = min(d, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0));
+    }
+    return d;
+  }
+`;
+
 function rawHeight(x, z) {
   let h = GROUND + noise(x, z) * 0.25;
   for (const hl of L.hills) {
@@ -117,6 +153,51 @@ function outsideColor(c, x, z) {
   return desat(c, 0.14);
 }
 
+// 大方石错缝铺地: courses 0.8 m deep, slabs 0.9–1.5 m long with jittered ends, so each course is offset
+// from the next. Per-slab tone and a little warm/cool drift, a scanned worn-concrete surface for the grain,
+// slightly darker worn edges, dust (and in damp corners moss) packed into the joints, grime toward the
+// walls of the yard. Joints are energy-conserving under minification so far yards don't shimmer.
+const PAVE_STONE = /* glsl */`
+  float pvH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float pvB(float k, float r) { return k * 1.2 + (pvH(vec2(k, r)) - 0.5) * 0.5; }
+  vec3 paveStone(vec2 p, float sd, out float joint, out float edgeK) {
+    float rowH = 0.8;
+    float r = floor(p.y / rowH);
+    float x = p.x + pvH(vec2(r, 3.7)) * 1.7;
+    float k = floor(x / 1.2), b0 = pvB(k, r), b1 = pvB(k + 1.0, r), cell = k;
+    if (x < b0) { cell = k - 1.0; b1 = b0; b0 = pvB(k - 1.0, r); }
+    else if (x > b1) { cell = k + 1.0; b0 = b1; b1 = pvB(k + 2.0, r); }
+    float d = min(min(x - b0, b1 - x), min(p.y - r * rowH, (r + 1.0) * rowH - p.y));
+    float aa = max(fwidth(d), 1e-4), jw = 0.016;
+    joint = (1.0 - smoothstep(jw - aa, jw + aa, d)) * clamp(2.5 * jw / (2.0 * jw + aa), 0.0, 1.0);
+    edgeK = smoothstep(0.0, 0.07, d);
+    vec2 id = vec2(cell, r);
+    float h1 = pvH(id + 0.31), h2 = pvH(id + 7.7);
+    // grain from a scan, normalised by its own mean (the 1×1 mip) so only the texture survives
+    // (the terrain shader is at the 16-sampler limit, so the soil scan's luminance stands in for stone grain)
+    float sc = dot(texture2D(uSoil, p * 0.53 + vec2(h1, h2) * 9.0).rgb, vec3(0.333));
+    float scM = dot(texture2D(uSoil, vec2(0.5), 14.0).rgb, vec3(0.333));
+    float sc2 = dot(texture2D(uLit, p * 0.17 + vec2(h2, h1) * 5.0).rgb, vec3(0.333));
+    float scM2 = dot(texture2D(uLit, vec2(0.5), 14.0).rgb, vec3(0.333));
+    vec3 grain = vec3(clamp(mix(1.0, sc / max(scM, 0.02), 0.75) * mix(1.0, sc2 / max(scM2, 0.02), 0.3), 0.6, 1.35));
+    vec3 base = vec3(0.2, 0.203, 0.208);                         // weathered grey slab (sun-lit it reads ≈ 石 #a1a2a4)
+    base *= 0.78 + 0.36 * h1 * h1 + 0.1 * pvH(id + 3.1);        // each slab its own tone, a few clearly darker
+    base *= mix(vec3(1.03, 1.0, 0.95), vec3(0.97, 1.0, 1.04), h2);
+    vec3 c = base * mix(vec3(1.0), grain, 0.75);
+    c *= 0.82 + 0.18 * edgeK;                                     // worn, slightly darker arrises
+    // grime: big soft stains, darker toward the edge of the yard (walls, steps, drip lines)
+    float st = wtNoise(p * 0.23) * 0.6 + wtNoise(p * 0.9 + 3.0) * 0.4;
+    c *= 1.0 - 0.2 * smoothstep(0.5, 0.85, st);
+    c *= 1.0 + 0.1 * smoothstep(0.6, 0.9, wtNoise(p * 0.5 + 21.0)) * (1.0 - joint);   // a few slabs scrubbed paler by feet
+    c *= 1.0 - 0.16 * smoothstep(-1.4, -0.05, sd);
+    // dust and, where it stays damp, moss packed into the joints
+    float damp = smoothstep(0.55, 0.8, wtNoise(p * 0.4 + 11.0)) + 0.6 * smoothstep(-1.2, -0.1, sd);
+    vec3 jc = mix(vec3(0.1, 0.092, 0.075), vec3(0.045, 0.058, 0.03), clamp(damp, 0.0, 1.0) * 0.7);
+    c = mix(c, jc, joint * 0.9);
+    return c;
+  }
+`;
+
 export function buildTerrain() {
   const W = 420, D = 360, NX = 336, NZ = 288;
   const geo = new THREE.PlaneGeometry(W, D, NX, NZ);
@@ -163,14 +244,15 @@ export function buildTerrain() {
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uSoil: { value: soil.map }, uSoilN: { value: soil.normal }, uLit: { value: litter.map }, uLitN: { value: litter.normal },
       uSlab: { value: slab.map }, uSlabN: { value: slab.normal }, uSlabO: { value: slab.orm }, uMud: { value: mud.map }, uMudN: { value: mud.normal }, uTurf: { value: turf.map }, uTurfN: { value: turf.normal },
+      uPave: paveUniform,
       uWet: wetUniform, uTSnow: snowUniform, uCanopy: groundUniforms.uCanopy });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aMask; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMask = aMask; wpW = (modelMatrix * vec4(transformed, 1.0)).xyz; wnW = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uLitN, uSlab, uSlabN, uSlabO, uMud, uMudN, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n'
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uLitN, uSlab, uSlabN, uSlabO, uMud, uMudN, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
         // rain: only the stone paths take a sheen / mirror; grass and soil just darken (pbr.js multiplies its wet sheen by this)
-        + '#define WET_SHEEN_K (0.1 + 0.9 * smoothstep(0.15, 0.85, vMask.x))\n' + WET_GLSL)
+        + '#define WET_SHEEN_K (0.1 + 0.9 * max(smoothstep(0.15, 0.85, vMask.x), vPaveK))\n' + WET_GLSL + PAVE_STONE)
       .replace('#include <map_fragment>', `
         vec2 tw = wpW.xz;
         // anti-tiling: rotated, differently scaled lookups blended by a low-frequency noise
@@ -207,8 +289,18 @@ export function buildTerrain() {
         g = mix(g, soilC * vec3(1.05, 1.0, 0.92), vMask.w * 0.8 * (0.45 + 0.55 * wtNoise(tw * 0.7)));
         g = mix(g, dot(soilC, vec3(0.333)) * vec3(1.5, 1.4, 1.22), road * 0.85);   // dusty, pale cart tracks
         vec3 slabC = texture2D(uSlab, tw * 0.45, mb * 0.6).rgb * 0.92;
-        float pathK = smoothstep(0.15, 0.85, vMask.x);
+        float pathK = smoothstep(0.15, 0.85, vMask.x);  // widened to the paved yards below
         g = mix(g, slabC, pathK);
+        // 铺地: big grey stone slabs in staggered courses, dust packed into the joints
+        float pSd = paveSd(tw);
+        float paveK = (1.0 - smoothstep(-0.04, 0.04, pSd)) * (1.0 - smoothstep(0.36, 0.44, vMask.y));
+        vPaveK = paveK;
+        float pJoint = 0.0, pEdge = 1.0;
+        if (paveK > 0.0) {
+          vec3 stone = paveStone(tw, pSd, pJoint, pEdge);
+          g = mix(g, stone, paveK);
+          pathK = max(pathK, paveK);
+        }
         g = mix(g, g * vec3(0.5, 0.52, 0.46), vMask.y * 0.85);  // damp, dark mud toward the water
         g = mix(g, litC * vec3(0.5, 0.62, 0.38), vMask.z * 0.5);  // moss under the walls
         // snow (第四十九回): settles on up-facing ground, thinner on paths and under the trees, with soft drifts
@@ -221,13 +313,15 @@ export function buildTerrain() {
         diffuseColor.rgb = g;`)
       .replace('#include <color_fragment>', '')
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(0.95, 0.55 + 0.4 * texture2D(uSlabO, tw * 0.45).g, pathK);
+        roughnessFactor = mix(0.95, 0.55 + 0.4 * texture2D(uSlabO, tw * 0.45).g, smoothstep(0.15, 0.85, vMask.x));
+        roughnessFactor = mix(roughnessFactor, 0.78 + 0.15 * pJoint, vPaveK);
         roughnessFactor = mix(roughnessFactor, 0.32, vMask.y * 0.9);
         roughnessFactor = mix(roughnessFactor, 0.8, snowK);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (detK < 0.995) { vec3 tn = mix(texture2D(uTurfN, tw * 0.33).xyz, texture2D(uSoilN, tw * 0.28).xyz, max(bare * 0.6, trod));
           tn = mix(tn, texture2D(uMudN, mat2(0.8, -0.6, 0.6, 0.8) * tw * 0.16).xyz, under * 0.8);
-          tn = mix(tn, texture2D(uSlabN, tw * 0.45).xyz, pathK) * 2.0 - 1.0;
+          tn = mix(tn, texture2D(uSlabN, tw * 0.45).xyz, smoothstep(0.15, 0.85, vMask.x));
+          tn = mix(tn, mix(texture2D(uSoilN, tw * 0.37).xyz, vec3(0.5, 0.5, 1.0), 0.75), vPaveK) * 2.0 - 1.0;  // slabs: nearly flat, a faint pitting
           tn.xy *= 1.0 - snowK * 0.85;
           tn.xy *= 1.0 - detK;
           vec3 wN = normalize(wnW + vec3(tn.x, 0.0, -tn.y) * 0.9);
