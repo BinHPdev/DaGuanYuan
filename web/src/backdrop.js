@@ -77,33 +77,35 @@ function stripMaterial(shared, { kind, dark, h0, amp, fine, soft }) {
 }
 
 // ---------------------------------------------------------------- near: the city outside the wall
-// Low-poly 硬山 house: rectangular body + gable roof, unit size (x = length, z = depth, y = height),
-// walls grey brick, roof dark tile (vertex colours), so one InstancedMesh draws every house.
+// Low-poly 硬山 house: rectangular body + gable roof with a ridge, unit size (x = length, z = depth,
+// y = height). Vertex colours: grey-white plastered walls over a darker brick foot, dark grey tile, a
+// darker ridge. One InstancedMesh draws every house. `aLit` per instance: a lamp-lit paper window at
+// night (main.js drives uWin).
 function houseGeometry() {
-  const wall = 0.58; // eave height as a fraction of the total height
-  const body = new THREE.BoxGeometry(1, wall, 1).translate(0, wall / 2, 0).toNonIndexed();
-  const o = 0.06; // roof overhang
-  const ry = wall, top = 1;
+  const wall = 0.56; // eave height as a fraction of the total height
+  const body = new THREE.BoxGeometry(1, wall, 1, 1, 2, 1).translate(0, wall / 2, 0).toNonIndexed();
+  const o = 0.07, og = 0.04; // eave overhang, gable overhang
+  const ry = wall - 0.03, top = 1;
   const v = [
     // two roof slopes
-    -0.5 - o, ry, 0.5 + o, 0.5 + o, ry, 0.5 + o, 0.5 + o, top, 0, -0.5 - o, ry, 0.5 + o, 0.5 + o, top, 0, -0.5 - o, top, 0,
-    0.5 + o, ry, -0.5 - o, -0.5 - o, ry, -0.5 - o, -0.5 - o, top, 0, 0.5 + o, ry, -0.5 - o, -0.5 - o, top, 0, 0.5 + o, top, 0,
-    // gable triangles
-    0.5, ry, 0.5, 0.5, ry, -0.5, 0.5, top, 0, -0.5, ry, -0.5, -0.5, ry, 0.5, -0.5, top, 0,
+    -0.5 - og, ry, 0.5 + o, 0.5 + og, ry, 0.5 + o, 0.5 + og, top, 0, -0.5 - og, ry, 0.5 + o, 0.5 + og, top, 0, -0.5 - og, top, 0,
+    0.5 + og, ry, -0.5 - o, -0.5 - og, ry, -0.5 - o, -0.5 - og, top, 0, 0.5 + og, ry, -0.5 - o, -0.5 - og, top, 0, 0.5 + og, top, 0,
+    // gable triangles (wall colour)
+    0.5, wall, 0.5, 0.5, wall, -0.5, 0.5, top - 0.02, 0, -0.5, wall, -0.5, -0.5, wall, 0.5, -0.5, top - 0.02, 0,
   ];
   const roof = new THREE.BufferGeometry();
   roof.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   roof.computeVertexNormals();
-  const col = (g, r, gg, b, gableFrom = Infinity) => {
-    const n = g.attributes.position.count, c = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { const wallC = i >= gableFrom; c.set(wallC ? [0.1, 0.1, 0.095] : [r, gg, b], i * 3); }
-    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
-  };
-  col(body, 0.11, 0.105, 0.1); col(roof, 0.035, 0.037, 0.04, 12); // linear albedos: grey brick, dark tile
-  body.deleteAttribute('uv');
+  const ridge = new THREE.BoxGeometry(1 + 2 * og + 0.02, 0.07, 0.07).translate(0, top, 0).toNonIndexed();
+  // linear albedos: grey plaster ≈ #8f8e8c, brick foot ≈ #605f5e, tile ≈ #3c3d42, ridge darker
+  const PL = [0.27, 0.265, 0.26], BR = [0.115, 0.112, 0.11], TL = [0.044, 0.046, 0.054], RG = [0.025, 0.026, 0.03];
+  const paint = (g, f) => { const n = g.attributes.position.count, c = new Float32Array(n * 3), P = g.attributes.position.array; for (let i = 0; i < n; i++) c.set(f(P[i * 3 + 1], i), i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); };
+  paint(body, (y) => (y < wall * 0.3 ? BR : PL));
+  paint(roof, (y, i) => (i >= 12 ? PL : TL));
+  paint(ridge, () => RG);
   const out = new THREE.BufferGeometry();
   const P = [], N = [], C = [];
-  for (const g of [body, roof]) { P.push(...g.attributes.position.array); N.push(...g.attributes.normal.array); C.push(...g.attributes.color.array); }
+  for (const g of [body, roof, ridge]) { P.push(...g.attributes.position.array); N.push(...g.attributes.normal.array); C.push(...g.attributes.color.array); }
   out.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
   out.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
   out.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
@@ -127,45 +129,79 @@ function treeCardGeometry() {
   return g;
 }
 
-// procedural crown silhouettes: 'huai' (round 槐 / 榆 crown on a short trunk) and 'liu' (drooping 柳)
-function treeTexture(kind) {
-  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+// procedural crown silhouettes in a 2×2 atlas: 0 槐 (broad round crown on a short trunk), 1 柳
+// (drooping), 2 杨 (tall narrow poplar), 3 柏 (dark conical cypress)
+const TREE_KINDS = ['huai', 'liu', 'yang', 'bai'];
+function treeAtlas() {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S * 2;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, S, S);
-  seed = kind === 'liu' ? 911 : 577;
-  g.fillStyle = '#2a2418';
-  g.beginPath(); g.moveTo(S * 0.47, S); g.lineTo(S * 0.53, S); g.lineTo(S * 0.52, S * 0.55); g.lineTo(S * 0.48, S * 0.55); g.fill();
-  const leaf = (x, y, r, l) => { g.fillStyle = `rgb(${Math.round(40 * l)},${Math.round(54 * l)},${Math.round(32 * l)})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
-  if (kind === 'liu') {
-    for (let i = 0; i < 90; i++) { const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * S * 0.3; leaf(S / 2 + Math.cos(a) * rr, S * 0.36 + Math.sin(a) * rr * 0.6, S * (0.03 + rnd() * 0.04), 0.75 + rnd() * 0.5); }
-    // hanging strands
-    for (let i = 0; i < 70; i++) {
-      const x = S * (0.16 + rnd() * 0.68), y0 = S * (0.3 + rnd() * 0.15), len = S * (0.25 + rnd() * 0.3);
-      g.strokeStyle = `rgba(46,60,34,${0.7 + rnd() * 0.3})`; g.lineWidth = 2 + rnd() * 3;
-      g.beginPath(); g.moveTo(x, y0); g.quadraticCurveTo(x + (rnd() - 0.5) * 10, y0 + len * 0.5, x + (rnd() - 0.5) * 14, y0 + len); g.stroke();
+  g.clearRect(0, 0, S * 2, S * 2);
+  TREE_KINDS.forEach((kind, k) => {
+    g.save(); g.translate((k % 2) * S, (1 - (k >> 1)) * S); // canvas y down; atlas row 0 is the top half → v 0.5..1
+    g.beginPath(); g.rect(0, 0, S, S); g.clip();
+    seed = [577, 911, 333, 1777][k];
+    const leaf = (x, y, r, l, tint = [40, 54, 32]) => { g.fillStyle = `rgb(${Math.round(tint[0] * l)},${Math.round(tint[1] * l)},${Math.round(tint[2] * l)})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    g.fillStyle = '#2a2418';
+    if (kind === 'huai') {
+      g.beginPath(); g.moveTo(S * 0.47, S); g.lineTo(S * 0.53, S); g.lineTo(S * 0.52, S * 0.55); g.lineTo(S * 0.48, S * 0.55); g.fill();
+      // several sub-crowns, not one ball
+      for (const [cx, cy, rr] of [[0.5, 0.36, 0.3], [0.3, 0.46, 0.18], [0.7, 0.44, 0.2], [0.42, 0.22, 0.16], [0.62, 0.26, 0.17]])
+        for (let i = 0; i < 45; i++) { const a = rnd() * 7, r = Math.sqrt(rnd()) * S * rr; leaf(S * cx + Math.cos(a) * r, S * cy + Math.sin(a) * r * 0.72, S * (0.022 + rnd() * 0.04), 0.65 + rnd() * 0.65); }
+    } else if (kind === 'liu') {
+      g.beginPath(); g.moveTo(S * 0.46, S); g.lineTo(S * 0.54, S); g.lineTo(S * 0.56, S * 0.5); g.lineTo(S * 0.5, S * 0.5); g.fill();
+      for (let i = 0; i < 90; i++) { const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * S * 0.3; leaf(S / 2 + Math.cos(a) * rr, S * 0.34 + Math.sin(a) * rr * 0.55, S * (0.03 + rnd() * 0.035), 0.8 + rnd() * 0.5, [50, 62, 34]); }
+      for (let i = 0; i < 90; i++) {
+        const x = S * (0.14 + rnd() * 0.72), y0 = S * (0.26 + rnd() * 0.15), len = S * (0.22 + rnd() * 0.35);
+        g.strokeStyle = `rgba(52,64,36,${0.6 + rnd() * 0.4})`; g.lineWidth = 1.5 + rnd() * 3;
+        g.beginPath(); g.moveTo(x, y0); g.quadraticCurveTo(x + (rnd() - 0.5) * 8, y0 + len * 0.5, x + (rnd() - 0.5) * 12, y0 + len); g.stroke();
+      }
+    } else if (kind === 'yang') {
+      g.beginPath(); g.moveTo(S * 0.48, S); g.lineTo(S * 0.52, S); g.lineTo(S * 0.51, S * 0.7); g.lineTo(S * 0.49, S * 0.7); g.fill();
+      for (let i = 0; i < 170; i++) { const y = S * (0.04 + rnd() * 0.74), w = S * 0.15 * Math.sin(Math.PI * Math.min(1, (y / S - 0.02) / 0.78)) + S * 0.02; leaf(S / 2 + (rnd() - 0.5) * 2 * w, y, S * (0.014 + rnd() * 0.022), 0.7 + rnd() * 0.6, [46, 58, 34]); }
+    } else {
+      g.beginPath(); g.moveTo(S * 0.48, S); g.lineTo(S * 0.52, S); g.lineTo(S * 0.51, S * 0.85); g.lineTo(S * 0.49, S * 0.85); g.fill();
+      for (let i = 0; i < 160; i++) { const t = rnd(), y = S * (0.08 + t * 0.8), w = S * (0.03 + 0.2 * t); leaf(S / 2 + (rnd() - 0.5) * 2 * w, y, S * (0.02 + rnd() * 0.025), 0.55 + rnd() * 0.45, [28, 40, 30]); }
     }
-  } else {
-    for (let i = 0; i < 140; i++) { const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * S * 0.36; leaf(S / 2 + Math.cos(a) * rr, S * 0.38 + Math.sin(a) * rr * 0.75, S * (0.025 + rnd() * 0.05), 0.7 + rnd() * 0.6); }
-  }
-  // punch small holes so the crown edge is broken, not a blob
-  g.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 160; i++) { const x = rnd() * S, y = rnd() * S * 0.8; g.beginPath(); g.arc(x, y, 1 + rnd() * 3.5, 0, 7); g.fill(); }
-  g.globalCompositeOperation = 'source-over';
+    // punch small holes so the crown edge is broken, not a blob
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 140; i++) { const x = rnd() * S, y = rnd() * S * 0.8; g.beginPath(); g.arc(x, y, 1 + rnd() * 3, 0, 7); g.fill(); }
+    g.globalCompositeOperation = 'source-over';
+    g.restore();
+  });
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
 
 // extra aerial perspective for the city (it stands outside the clear-air radius of the garden fog
-// only when seen from the ground; from the air it needs its own distance haze)
-function hazeify(mat, shared) {
+// only when seen from the ground; from the air it needs its own distance haze). opts.tile: per-instance
+// atlas tile (trees); opts.win: lamp-lit windows at night (houses)
+function hazeify(mat, shared, opts = {}) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDens = shared.uDens; sh.uniforms.uFogB = shared.uFog;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW;')
+    let vs = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvBW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW; uniform float uDens; uniform vec3 uFogB;')
+    let fs = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW; uniform float uDens; uniform vec3 uFogB;')
       .replace('#include <fog_fragment>', '#include <fog_fragment>\n{ float kb = 1.0 - exp(-max(length(vBW - cameraPosition) - 300.0, 0.0) * uDens * 0.12); gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogB, kb); }');
+    if (opts.tile) {
+      vs = vs.replace('#include <common>', '#include <common>\nattribute float aTile;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = (vMapUv + vec2(mod(aTile, 2.0), floor(aTile / 2.0))) * 0.5;');
+    }
+    if (opts.win) {
+      sh.uniforms.uWin = shared.uWin;
+      vs = vs.replace('#include <common>', '#include <common>\nattribute float aLit; varying float vLit; varying vec3 vLP; varying vec3 vLN;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit; vLP = position; vLN = normal;');
+      fs = fs.replace('#include <common>', '#include <common>\nuniform float uWin; varying float vLit; varying vec3 vLP; varying vec3 vLN;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          if (uWin > 0.0 && vLit > 0.0 && abs(vLN.z) > 0.6 && vLP.y > 0.2 && vLP.y < 0.46) {
+            float cell = fract((vLP.x + 0.5) * 3.0 + vLit * 0.37);
+            float w = step(0.3, cell) * step(cell, 0.7);
+            totalEmissiveRadiance += vec3(1.0, 0.52, 0.2) * uWin * w;
+          }`);
+    }
+    sh.vertexShader = vs; sh.fragmentShader = fs;
   };
+  mat.customProgramCacheKey = () => 'bdhaze' + (opts.tile ? 't' : '') + (opts.win ? 'w' : '');
 }
 
 function inGardenBand(x, z) {
@@ -175,52 +211,82 @@ function inGardenBand(x, z) {
   return d > 72 && d < 255;
 }
 
+// 京城 outside the wall: courtyard houses (正房 + 东西厢房 + 倒座) lining a few meandering lanes (胡同)
+// that run round the garden at 95 / 150 / 205 m from the wall, with a cross lane now and then; dense
+// near the wall, thinning out towards the fields. Every courtyard faces its lane at a small random angle.
 function buildCity(shared) {
   const grp = new THREE.Group(); grp.name = 'city';
   seed = 4242;
   const houses = [], trees = [];
-  // courtyard grid (cells 36 × 44 m incl. a 6 m 胡同), a little rotated per district
-  const CW = 36, CD = 44;
-  for (let gx = -460; gx <= 460; gx += CW) for (let gz = -430; gz <= 430; gz += CD) {
-    const cx = gx + (rnd() - 0.5) * 3, cz = gz + (rnd() - 0.5) * 3;
-    if (!inGardenBand(cx, cz)) continue;
-    if (Math.abs(cx) < 16 && cz > 0) continue;              // the street up to 大观园正门
-    if (rnd() < 0.08) { for (let k = 0; k < 4; k++) trees.push([cx + (rnd() - 0.5) * 26, cz + (rnd() - 0.5) * 30, 1]); continue; } // a lot of trees / open ground
-    const big = rnd() < 0.12;                                // a 府 with a bigger hall
-    const y0 = groundAt(cx, cz);
-    const H = (w, d) => (d * 0.5 + 2.4) * (0.95 + rnd() * 0.12);
-    const add = (x, z, w, d, rot) => houses.push({ x: cx + x, z: cz + z, y: y0 - 0.3, w, d, h: H(w, d) + 2.4, rot });
-    const mw = big ? 18 : 12 + rnd() * 3, md = big ? 9 : 7;
-    add(0, -CD / 2 + 6 + md / 2 - 3, mw, md, 0);                            // 正房 (north, facing south)
-    if (rnd() < 0.9) { add(-CW / 2 + 6.5, 1, 13, 5.5, Math.PI / 2); add(CW / 2 - 6.5, 1, 13, 5.5, Math.PI / 2); } // 东西厢房
-    if (rnd() < 0.75) add(0, CD / 2 - 8, mw + 4, 5.5, 0);                    // 倒座房 on the lane
-    // courtyard tree (most Beijing courtyards had one: 槐、枣、海棠)
-    if (rnd() < 0.7) trees.push([cx + (rnd() - 0.5) * 8, cz + 2 + (rnd() - 0.5) * 6, rnd() < 0.8 ? 1 : 0]);
-    // street trees along the lanes
-    if (rnd() < 0.45) trees.push([cx + CW / 2 + 0.5, cz + (rnd() - 0.5) * CD, rnd() < 0.5 ? 0 : 1]);
+  const occ = new Set(); const key = (x, z) => `${Math.round(x / 9)},${Math.round(z / 9)}`;
+  const free = (x, z, r) => { for (let dx = -r; dx <= r; dx += 9) for (let dz = -r; dz <= r; dz += 9) if (occ.has(key(x + dx, z + dz))) return false; return true; };
+  const mark = (x, z, r) => { for (let dx = -r; dx <= r; dx += 9) for (let dz = -r; dz <= r; dz += 9) occ.add(key(x + dx, z + dz)); };
+  // the four sides of the garden: lane runs along u, out-of-garden direction n
+  const sides = [
+    { o: [0, 150], u: [1, 0], n: [0, 1], half: 180 }, { o: [0, -150], u: [-1, 0], n: [0, -1], half: 180 },
+    { o: [180, 0], u: [0, -1], n: [1, 0], half: 150 }, { o: [-180, 0], u: [0, 1], n: [-1, 0], half: 150 },
+  ];
+  const lanes = [{ d: 98, dens: 1.0 }, { d: 152, dens: 0.9 }, { d: 206, dens: 0.7 }];
+  const placeCourt = (cx, cz, ang, facing) => {
+    // facing: +1 the gate (倒座) is on the local +z side
+    const big = rnd() < 0.1, CW = big ? 30 : 20 + rnd() * 8, CD = big ? 28 : 20 + rnd() * 5;
+    if (!inGardenBand(cx, cz) || (Math.abs(cx) < 18 && cz > 0) || !free(cx, cz, 4.5)) return;
+    mark(cx, cz, 4.5);
+    const y0 = groundAt(cx, cz), cs = Math.cos(ang), sn = Math.sin(ang);
+    const W = (lx, lz) => [cx + lx * cs + lz * sn, cz - lx * sn + lz * cs];
+    const add = (lx, lz, w, d, rot) => { const [x, z] = W(lx, lz * facing); houses.push({ x, z, y: y0 - 0.3, w, d, h: (d * 0.5 + 2.4) * (0.95 + rnd() * 0.12) + 2.4, rot: ang + rot }); };
+    const mw = big ? CW - 6 : CW - 6 - rnd() * 3, md = big ? 9 : 6.5 + rnd();
+    add(0, -CD / 2 + md / 2, mw, md, 0);                                                    // 正房
+    if (rnd() < 0.88) { add(-CW / 2 + 3, 1, CD * 0.45, 5, Math.PI / 2); add(CW / 2 - 3, 1, CD * 0.45, 5, Math.PI / 2); } // 东西厢房
+    else if (rnd() < 0.6) add(CW / 2 - 3, 1, CD * 0.45, 5, Math.PI / 2);
+    if (rnd() < 0.8) add(-1.5, CD / 2 - 2.8, CW - 6, 5, 0);                                  // 倒座房 on the lane
+    if (rnd() < 0.7) { const [x, z] = W((rnd() - 0.5) * 6, 1 + (rnd() - 0.5) * 4); trees.push([x, z, rnd() < 0.75 ? 0 : rnd() < 0.5 ? 2 : 3]); } // 院中槐 / 枣
+  };
+  for (const S of sides) for (const [li, L] of lanes.entries()) {
+    const ph = rnd() * 9, ph2 = rnd() * 9, ext = S.half + L.d + 40;
+    const lane = (t) => {
+      const off = L.d + 9 * Math.sin(t / 75 + ph) + 4 * Math.sin(t / 27 + ph2);
+      return [S.o[0] + S.u[0] * t + S.n[0] * off, S.o[1] + S.u[1] * t + S.n[1] * off];
+    };
+    for (let t = -ext; t < ext;) {
+      const [x, z] = lane(t), [x2, z2] = lane(t + 1);
+      const ang = Math.atan2(x2 - x, z2 - z) - Math.PI / 2; // local +x along the lane
+      for (const sd of [1, -1]) {
+        if (rnd() > L.dens) continue;
+        const dep = 13 + rnd() * 2;
+        // courtyard centre: off the lane on side sd, gate toward the lane
+        const nx = Math.cos(ang) * 0 + Math.sin(ang) * 1, nz = Math.cos(ang); // local +z in world
+        placeCourt(x + nx * dep * sd, z + nz * dep * sd, ang + (rnd() - 0.5) * 0.12, -sd);
+      }
+      // lane trees
+      if (rnd() < 0.35) trees.push([x + (rnd() - 0.5) * 4, z + (rnd() - 0.5) * 4, rnd() < 0.4 ? 1 : rnd() < 0.6 ? 2 : 0]);
+      t += 23 + rnd() * 8;
+      // every so often a cross lane: leave a gap
+      if (rnd() < 0.12) t += 10;
+    }
   }
-  // a belt of willows and elms right outside the wall, before the houses start
+  // a belt of willows, poplars and elms right outside the wall, before the houses start
   for (let i = 0; i < 260; i++) {
-    const side = Math.floor(rnd() * 4), t = rnd() * 2 - 1, off = 76 + rnd() * 30;
+    const side = Math.floor(rnd() * 4), t = rnd() * 2 - 1, off = 76 + rnd() * 12;
     const x = side < 2 ? (side ? 1 : -1) * (180 + off) : t * (180 + off), z = side < 2 ? t * (150 + off) : (side === 2 ? 1 : -1) * (150 + off);
     if (Math.abs(x) < 16 && z > 0) continue;
-    trees.push([x, z, rnd() < 0.4 ? 0 : 1]);
+    trees.push([x, z, rnd() < 0.4 ? 1 : rnd() < 0.6 ? 0 : 2]);
   }
-
   // groves and village trees further out (250–560 m beyond the wall): clumps of big crowns that thicken
   // into the tree line where the strips take over
-  const far = [];
   for (let i = 0; i < 70; i++) {
     const a = rnd() * Math.PI * 2, r = 470 + rnd() * 300;
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
     if (Math.abs(cx) < 30 && cz > 0) continue;
     const n = 3 + Math.floor(rnd() * 5);
-    for (let k = 0; k < n; k++) far.push([cx + (rnd() - 0.5) * 40, cz + (rnd() - 0.5) * 40, 1, 1.4]);
+    for (let k = 0; k < n; k++) trees.push([cx + (rnd() - 0.5) * 40, cz + (rnd() - 0.5) * 40, rnd() < 0.7 ? 0 : 2, 1.4]);
   }
-  trees.push(...far);
-  const maxH = 1000; const hs = houses.slice(0, maxH);
-  const hm = new THREE.InstancedMesh(houseGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }), hs.length);
-  hazeify(hm.material, shared);
+  const hs = houses.slice(0, 2400);
+  const hg = houseGeometry();
+  const lit = new Float32Array(hs.length); for (let i = 0; i < hs.length; i++) lit[i] = rnd() < 0.18 ? 0.2 + rnd() * 0.8 : 0;
+  hg.setAttribute('aLit', new THREE.InstancedBufferAttribute(lit, 1));
+  const hm = new THREE.InstancedMesh(hg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }), hs.length);
+  hazeify(hm.material, shared, { win: true });
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
   hs.forEach((h, i) => {
     m4.compose(p.set(h.x, h.y, h.z), q.setFromAxisAngle(up, h.rot), s.set(h.w, h.h * 0.62, h.d));
@@ -230,21 +296,23 @@ function buildCity(shared) {
   hm.frustumCulled = false; hm.userData.noSnow = false; hm.name = 'cityHouses';
   grp.add(hm);
 
+  // all four tree kinds in one InstancedMesh (atlas tile per instance)
+  const list = trees.slice(0, 1100);
   const card = treeCardGeometry();
-  for (const kind of [0, 1]) {
-    const list = trees.filter((t) => t[2] === kind).slice(0, kind ? 660 : 300);
-    const mat = new THREE.MeshStandardMaterial({ map: treeTexture(kind ? 'huai' : 'liu'), alphaTest: 0.45, roughness: 0.95, metalness: 0 });
-    hazeify(mat, shared);
-    const tm = new THREE.InstancedMesh(card, mat, list.length);
-    list.forEach(([x, z], i) => {
-      const hh = ((kind ? 10 : 9) + rnd() * 6) * (list[i][3] || 1);
-      m4.compose(p.set(x, groundAt(x, z) - 0.2, z), q.setFromAxisAngle(up, rnd() * Math.PI), s.set(hh * (kind ? 1.0 : 0.95), hh, hh));
-      tm.setMatrixAt(i, m4);
-      const v = 0.75 + rnd() * 0.45; tm.setColorAt(i, c.setRGB(v, v, v * 0.95));
-    });
-    tm.frustumCulled = false; tm.userData.snowAmt = 0.3; tm.name = kind ? 'cityTreesHuai' : 'cityTreesLiu';
-    grp.add(tm);
-  }
+  const tile = new Float32Array(list.length);
+  const mat = new THREE.MeshStandardMaterial({ map: treeAtlas(), alphaTest: 0.45, roughness: 0.95, metalness: 0 });
+  hazeify(mat, shared, { tile: true });
+  card.setAttribute('aTile', new THREE.InstancedBufferAttribute(tile, 1));
+  const tm = new THREE.InstancedMesh(card, mat, list.length);
+  list.forEach(([x, z, kind, sc], i) => {
+    tile[i] = kind;
+    const base = [11, 10, 15, 8][kind] + rnd() * 6, hh = base * (sc || 1), wk = [1.0, 0.95, 0.45, 0.5][kind];
+    m4.compose(p.set(x, groundAt(x, z) - 0.2, z), q.setFromAxisAngle(up, rnd() * Math.PI), s.set(hh * wk, hh, hh * wk));
+    tm.setMatrixAt(i, m4);
+    const v = 0.75 + rnd() * 0.45; tm.setColorAt(i, c.setRGB(v, v, v * 0.95));
+  });
+  tm.frustumCulled = false; tm.userData.snowAmt = 0.3; tm.name = 'cityTrees';
+  grp.add(tm);
   grp.userData.count = grp.children.reduce((a, m) => a + m.count, 0);
   return grp;
 }
@@ -255,7 +323,7 @@ function buildCity(shared) {
 export function buildBackdrop(fog) {
   const group = new THREE.Group(); group.name = 'backdrop';
   // uDens: haze per metre for the distant layers (main.js sets it per time of day)
-  const shared = { uFog: { value: fog.color }, uTint: { value: new THREE.Color(0.9, 1.0, 0.94) }, uDens: { value: 0.0016 } };
+  const shared = { uFog: { value: fog.color }, uTint: { value: new THREE.Color(0.9, 1.0, 0.94) }, uDens: { value: 0.0016 }, uWin: { value: 0 } };
   const layers = [
     { r: 1420, top: 110, segs: 256, kind: 1, dark: 0.82, h0: 6, amp: 0, fine: 0, soft: 6.0, order: -0.9 },
     { r: 1180, top: 44, segs: 512, kind: 0, dark: 0.55, h0: 10, amp: 12, fine: 5, soft: 2.2, order: -0.8 },

@@ -169,6 +169,8 @@ function applyTime(i) {
   const groundL = _c.set(t.ground).multiplyScalar(t.int * Math.sin(THREE.MathUtils.degToRad(t.elev)) / Math.PI + t.sky);
   setFog(scene.fog, t.fogD, t.fogH ?? 8, t.fogS ?? 0);
   if (backdrop.userData.uniforms?.uDens) backdrop.userData.uniforms.uDens.value = t.bd ?? 0.0016;
+  // lamp-lit paper windows in the city outside the wall (backdrop.js), a few per lane at night
+  if (backdrop.userData.uniforms?.uWin) backdrop.userData.uniforms.uWin.value = t.yuanxiao ? 0.7 : t.night ? 0.35 : t.rain ? 0.4 : i === 1 ? 0.05 : 0;
   scene.environmentIntensity = t.env ?? 1;
   // cool sky fill: shadows lit by the blue sky, not by the warm sun (dusk), and a faint cold ambient in the rain
   if (t.fill) { hemi.color.set(t.fill[0]); hemi.groundColor.set(t.fill[2] || '#2c2a26'); }
