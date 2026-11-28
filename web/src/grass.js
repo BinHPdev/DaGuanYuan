@@ -11,9 +11,14 @@ import { groundUniforms, PAVE, MOSS } from './terrain.js';
 import { snowUniform } from './snow.js';
 import { wetUniform } from './pbr.js';
 
-const TILE = 76;          // 草地方块边长（米），以相机为中心
-const FADE = [22, 34];    // 草叶在这个距离区间内逐渐变细消失
-const N_BLADE = 230000;
+const TILE = 76;          // 野花方块边长（米），以相机为中心
+const FADE = [22, 34];    // 野花在这个距离区间内逐渐变小消失
+// 草：每个实例是一丛 3–5 片弯叶（几何里 5 片，按实例随机收掉 0–2 片）。两层：
+//   near —— 26 m 方块、0–12 m 高密度细叶；far —— 56 m 方块、12–30 m 稀一些但更宽的叶补覆盖率，远端向地表色收敛。
+// 草叶总数上限：(N_NEAR + N_FAR) × 5 ≤ 230k。
+const BLADES_PER_CLUMP = 5;
+const NEAR = { tile: 26, fade: [10, 13], n: 18000 };
+const FAR = { tile: 56, fade: [23, 29], n: 28000 };
 const N_FLOWER = 12000;
 
 function gridTextures(terrain) {
@@ -64,14 +69,18 @@ function occlusionTexture(renderer, occluders, W, D) {
   return rt.texture;
 }
 
-// One tapered blade: 3 segments + tip, x ∈ [-0.5, 0.5], y ∈ [0, 1].
-function bladeGeometry() {
-  const ys = [0, 0.3, 0.62, 1], ws = [1, 0.85, 0.55, 0];
+// One clump: BLADES_PER_CLUMP tapered blades, each 3 segments + tip, x ∈ [-0.5, 0.5], y ∈ [0, 1];
+// position.z carries the blade index (the vertex shader fans, bends and sizes each blade).
+function clumpGeometry() {
+  const ys = [0, 0.32, 0.66, 1], ws = [0.9, 1, 0.62, 0];
   const pos = [], idx = [];
-  for (let i = 0; i < 3; i++) { pos.push(-0.5 * ws[i], ys[i], 0, 0.5 * ws[i], ys[i], 0); }
-  pos.push(0, 1, 0);
-  for (let i = 0; i < 2; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-  idx.push(4, 5, 6);
+  for (let b = 0; b < BLADES_PER_CLUMP; b++) {
+    const o = pos.length / 3;
+    for (let i = 0; i < 3; i++) pos.push(-0.5 * ws[i], ys[i], b, 0.5 * ws[i], ys[i], b);
+    pos.push(0, 1, b);
+    for (let i = 0; i < 2; i++) { const a = o + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    idx.push(o + 4, o + 5, o + 6);
+  }
   return { pos, idx };
 }
 function flowerGeometry() {
@@ -117,7 +126,8 @@ const COMMON = /* glsl */`
   }
 `;
 
-function grassMaterial(u, flower) {
+function grassMaterial(u, mode) {
+  const flower = mode === 'flower', far = mode === 'far';
   const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.5 });
   // grass blades are never wet-aware (no fog-coloured sheen in rain): they only darken via uGWet
   mat.onBeforeCompile = (sh) => {
@@ -154,15 +164,24 @@ function grassMaterial(u, flower) {
         keep *= step(aRnd.x, fl * 0.45) * (1.0 - step(0.02, uGSnow));
         float gh = (0.14 + 0.14 * aRnd.y) * keep;
         float gw = 0.045 + 0.025 * aRnd.w;` : `
-        keep *= step(0.2 + 0.3 * (aRnd.y - 0.5), clump);     // a continuous sward, thicker in tussocks
-        float gh = (0.1 + 0.26 * patchN * patchN + 0.1 * aRnd.y) * (0.8 + 0.5 * smoothstep(0.45, 0.8, clump)) * (1.0 - 0.45 * m0.z) * (1.0 - 0.6 * smoothstep(0.05, 0.25, m0.x));
+        // ---- one clump of 3–5 blades: which blade this vertex belongs to, and that blade's own randoms
+        float bi = position.z;
+        float bh1 = gHash(aRnd.xy * 91.7 + bi * 1.37), bh2 = gHash(aRnd.zw * 53.1 + bi * 2.91), bh3 = gHash(aRnd.yz * 17.3 + bi * 4.13);
+        keep *= step(bi, 2.0 + floor(aRnd.w * 2.999));            // 3, 4 or 5 blades
+        keep *= step(0.06 + 0.3 * (aRnd.y - 0.5), clump);         // tussocks and drifts, gaps between them
+        ${far ? `
+        float nearIn = smoothstep(10.0, 13.0, dist);  // hand over from the near layer (10–13 m)
+        keep *= nearIn;` : ''}
+        float gh = (0.24 + 0.34 * patchN * patchN + 0.16 * aRnd.y) * (0.8 + 0.5 * smoothstep(0.45, 0.8, clump)) * (1.0 - 0.45 * m0.z) * (1.0 - 0.6 * smoothstep(0.05, 0.25, m0.x));
+        gh *= 0.55 + 0.6 * bh1;                                   // blades of one clump differ in length
         gh *= 1.0 + bankK * (1.2 + 0.8 * aRnd.z);
         gh *= 1.0 - 0.75 * uGSnow;   // buried in snow
         gh *= keep;
-        float gw = (0.04 + 0.024 * aRnd.w) * (0.6 + 0.4 * keep) * (1.0 + 0.9 * smoothstep(uFade0 * 0.4, uFade1, dist));`}
+        float gw = ${far ? '(0.09 + 0.05 * bh2) * (0.7 + 0.3 * keep)' : '(0.04 + 0.022 * bh2) * (0.6 + 0.4 * keep)'};
+        `}
+        ${flower ? `
         float ang = aRnd.x * 6.2831;
         vec2 dir = vec2(cos(ang), sin(ang));
-        // wind: slow gusts rolling across the lawn + per-blade flutter
         float gust = gNoise(gP * 0.08 + vec2(uTime * 0.35, uTime * 0.12));
         float sway = (0.25 + 0.75 * gust) * (0.12 + 0.05 * sin(uTime * 2.4 + aRnd.y * 6.0)) * uWind;
         float lean = 0.15 + 0.35 * aRnd.z;
@@ -172,26 +191,46 @@ function grassMaterial(u, flower) {
         gWorld = vec3(gP.x, gy, gP.y)
           + side * position.x * gw
           + vec3(0.0, t * gh, 0.0)
-          + vec3(dir.x, 0.0, dir.y) * (lean * bend * gh) * ${flower ? '0.25' : '1.0'}
+          + vec3(dir.x, 0.0, dir.y) * (lean * bend * gh) * 0.25
           + vec3(0.6, 0.0, 0.35) * sway * bend * gh * 2.0
           + side * position.z * gw;
-        ${flower ? 'gWorld += vec3(dir.x, 0.0, dir.y) * position.z * gw - side * position.z * gw;' : ''}
-        // normals lean toward the sky so a lawn shades like a soft surface, not like a million cards
+        gWorld += vec3(dir.x, 0.0, dir.y) * position.z * gw - side * position.z * gw;
         gN = normalize(mix(vec3(dir.x, 0.0, dir.y), vec3(0.0, 1.0, 0.0), 0.72));
         vec3 base = g0.rgb;
-        ${flower ? `
         vec3 petal = aRnd.y < 0.45 ? vec3(0.92, 0.9, 0.82) : (aRnd.y < 0.75 ? vec3(0.95, 0.78, 0.22) : vec3(0.62, 0.5, 0.86));
         vGCol = t > 0.92 ? vec3(0.95, 0.72, 0.15) : (t > 0.85 ? petal : base * 0.55);
         if (t > 0.85) gN = vec3(0.0, 1.0, 0.0);` : `
-        // root shaded but never black (it is what the far ground colour averages to), tip lit and a little yellower
-        vec3 root = base * vec3(0.7, 0.76, 0.66);
-        vec3 tip = base * vec3(1.15, 1.14, 0.95) + vec3(0.01, 0.012, 0.0);
+        // blades fan out from the clump centre and arch over (倒伏): rise, then the tip droops outward
+        float ang = aRnd.x * 6.2831 + bi * 2.399 + (bh3 - 0.5) * 0.9;
+        vec2 dir = vec2(cos(ang), sin(ang));
+        vec3 out3 = vec3(dir.x, 0.0, dir.y), side = vec3(-dir.y, 0.0, dir.x);
+        float gust = gNoise(gP * 0.08 + vec2(uTime * 0.35, uTime * 0.12));
+        float sway = (0.25 + 0.75 * gust) * (0.12 + 0.05 * sin(uTime * 2.4 + aRnd.y * 6.0 + bi)) * uWind;
+        float flop = 0.4 + 0.6 * bh3;                              // how far this blade has fallen over
+        float dead = step(0.9, bh1 * 0.6 + bh3 * 0.4);              // a few withered blades lie almost flat
+        flop = mix(flop, 1.1, dead);
+        float t = position.y;
+        float a = t * flop * 1.45;                                  // the blade's angle from vertical grows along it
+        float rise = gh * (1.0 - cos(a)) / max(flop * 1.45, 1e-3);
+        float up = gh * sin(a) / max(flop * 1.45, 1e-3);
+        gWorld = vec3(gP.x, gy, gP.y)
+          + out3 * (0.07 * bh2 + rise)
+          + vec3(0.0, up, 0.0)
+          + side * position.x * gw * (1.0 + 0.3 * t * flop)         // the blade twists flatter as it falls
+          + vec3(0.6, 0.0, 0.35) * sway * t * t * gh * 2.0;
+        // normals mostly to the sky (a meadow shades as a soft surface), a little along the blade's facing
+        gN = normalize(mix(side * 0.25 + out3 * 0.2, vec3(0.0, 1.0, 0.0), 0.8));
+        vec3 base = g0.rgb;
+        // root: the ground's own colour a little darker (never below 60 % of it); tip lit and yellower
+        vec3 root = base * vec3(0.86, 0.9, 0.8);
+        vec3 tip = base * vec3(1.38, 1.34, 0.98) + vec3(0.014, 0.014, 0.0);
         tip = mix(tip, tip * vec3(1.12, 1.03, 0.8), smoothstep(0.6, 0.9, gNoise(gP * 0.15 + 3.0)) * 0.45); // sun-dried patches
-        // a few withered straw-coloured ends
-        vec3 straw = base * vec3(1.45, 1.25, 0.9);
-        float dryTip = smoothstep(0.6, 1.0, t) * step(0.72, aRnd.z) * (0.5 + 0.5 * aRnd.w);
-        vGCol = mix(mix(root, tip, smoothstep(0.0, 1.0, t)), straw, dryTip * 0.5) * (0.9 + 0.2 * aRnd.w);
+        vec3 straw = base * vec3(1.5, 1.28, 0.88);                  // withered blades and ends
+        float dryTip = smoothstep(0.55, 1.0, t) * step(0.75, bh2) * (0.5 + 0.5 * aRnd.w);
+        vGCol = mix(root, tip, smoothstep(0.0, 0.9, t));
+        vGCol = mix(vGCol, straw, max(dryTip * 0.5, dead * 0.85)) * (0.92 + 0.16 * bh1);
         vGCol = mix(vGCol, vGCol * vec3(0.72, 0.8, 0.72), bankK * 0.7);
+        ${far ? 'vGCol = mix(vGCol, base * vec3(0.95, 0.97, 0.92), smoothstep(uFade0 * 0.85, uFade1, dist) * 0.8);   // far blades melt into the ground colour' : ''}
         vGCol *= 1.0 - 0.22 * uGWet;   // rain: darker, no sheen
         vGCol = mix(vGCol, vec3(0.8, 0.82, 0.86), uGSnow * smoothstep(0.2, 1.0, t) * 0.8);`}
         vGH = t;
@@ -202,9 +241,17 @@ function grassMaterial(u, flower) {
       .replace('#include <begin_vertex>', 'vec3 transformed = gWorld;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGCol; varying float vGH;')
-      .replace('#include <color_fragment>', 'diffuseColor.rgb = vGCol;');
+      .replace('#include <color_fragment>', 'diffuseColor.rgb = vGCol;')
+      // a blade seen from behind must not take a downward normal (that is what made them read as black spikes)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
+      // light shining through a blade when looking toward the sun (tips more than roots)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+          float gBl = pow(clamp(dot(normalize(-vViewPosition), directionalLights[0].direction), 0.0, 1.0), 3.0);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1.0, 1.05, 0.7) * directionalLights[0].color * gBl * ${flower ? '0.0' : '0.3'} * vGH;
+        #endif`);
   };
-  mat.customProgramCacheKey = () => 'dgy-grass' + (flower ? '-flower' : '');
+  mat.customProgramCacheKey = () => 'dgy-grass-' + mode;
   return mat;
 }
 
@@ -233,9 +280,11 @@ export function buildGrass(renderer, terrain, occluders) {
     uBounds: { value: new THREE.Vector4(L.bounds.x[0] + 1.5, L.bounds.x[1] - 1.5, L.bounds.z[0] + 1.5, L.bounds.z[1] - 1.5) },
   };
   const group = new THREE.Group(); group.name = 'grass';
-  const blades = new THREE.Mesh(instanced(bladeGeometry(), N_BLADE, 7), grassMaterial(u, false));
-  const flowers = new THREE.Mesh(instanced(flowerGeometry(), N_FLOWER, 91), grassMaterial(u, true));
-  for (const m of [blades, flowers]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.userData.noSnow = true; group.add(m); }
+  const layer = (L0, seed, mode) => new THREE.Mesh(instanced(clumpGeometry(), L0.n, seed),
+    grassMaterial({ ...u, uTile: { value: L0.tile }, uFade0: { value: L0.fade[0] }, uFade1: { value: L0.fade[1] } }, mode));
+  const near = layer(NEAR, 7, 'near'), far = layer(FAR, 13, 'far');
+  const flowers = new THREE.Mesh(instanced(flowerGeometry(), N_FLOWER, 91), grassMaterial(u, 'flower'));
+  for (const m of [near, far, flowers]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.userData.noSnow = true; group.add(m); }
   group.userData.flowers = flowers;
   return group;
 }
