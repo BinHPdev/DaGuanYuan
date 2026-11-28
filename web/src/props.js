@@ -3,19 +3,31 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { rock } from './arch.js';
+import { rockMaterial, prepareRockGeometry } from './rocks.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 const cache = {};
-const BRIGHT = new Set(['paifang', 'shishi']); // white marble/jade pieces come out too grey
+// Stone props wear the shared scanned-stone shader instead of their baked (bone-white, blotchy) texture.
+const ROCK = new Set(['linglong', 'shizu']);
+// Stylised big-head figures read as toys next to the buildings: only loaded with ?figures=1.
+export const FIGURES = new Set(['baoyu_read', 'daiyu_read', 'daiyu_burial', 'baochai_fan', 'jiamu', 'liulaolao', 'yahuan_sweep', 'yahuan_tray']);
+const SHOW_FIGURES = typeof location !== 'undefined' && new URLSearchParams(location.search).get('figures') === '1';
+// Carved marble pieces: the generated albedo is close to right once it is not brightened; make the
+// surface matte stone (no plastic sheen) and slightly warm/aged.
+const MARBLE = new Set(['paifang', 'shishi', 'bei', 'ding']);
 
 function load(name) {
   return (cache[name] ||= loader.loadAsync(`./models/${name}.json`).then((g) => {
     const s = g.scene;
     s.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = o.receiveShadow = true;
-        if (o.material) { o.material.roughness = Math.max(o.material.roughness ?? 1, 0.7); o.material.metalness = 0; o.material.metalnessMap = null; if (BRIGHT.has(name)) o.material.color.multiplyScalar(1.5); }
+      if (!o.isMesh) return;
+      o.castShadow = o.receiveShadow = true;
+      if (ROCK.has(name)) { o.geometry = prepareRockGeometry(o.geometry); o.material = rockMaterial(); return; }
+      if (o.material) {
+        o.material.roughness = Math.max(o.material.roughness ?? 1, MARBLE.has(name) ? 0.86 : 0.7);
+        o.material.metalness = 0; o.material.metalnessMap = null;
+        if (MARBLE.has(name)) o.material.color.multiply(new THREE.Color(0.96, 0.94, 0.9));
       }
     });
     const box = new THREE.Box3().setFromObject(s);
@@ -24,12 +36,14 @@ function load(name) {
 }
 
 // Per-model footprint tweaks: some generated meshes need to be wider than tall.
-const FIT = { cuizhang: { widthOverHeight: 3.3 }, paifang: { }, fang: { byLength: 9 } };
+const FIT = { paifang: { }, fang: { byLength: 9 } };
+// How far each model's base is sunk into the ground (m) so nothing appears to hover.
+const SINK = { linglong: 0.3, shizu: 0.15 }; // others: 0.1 m (≥ the 2–3 cm needed on sloping ground)
 
 export async function placeProps(slots, parent) {
   const group = new THREE.Group(); group.name = 'props';
   parent.add(group);
-  await Promise.all(slots.map(async (s) => {
+  await Promise.all(slots.filter((s) => SHOW_FIGURES || !FIGURES.has(s.model)).map(async (s) => {
     const res = await load(s.model);
     let obj;
     if (res) {
@@ -46,7 +60,7 @@ export async function placeProps(slots, parent) {
     } else {
       obj = rock(s.height / 2, 7);
     }
-    obj.position.set(s.x, s.y - (s.floating ? 0 : 0.1), s.z);
+    obj.position.set(s.x, s.y - (s.floating ? 0 : (SINK[s.model] ?? 0.1)), s.z);
     obj.rotation.y = (s.rot || 0) - Math.PI / 2; // Tripo meshes face +x; turn them to face +z
     obj.userData.place = s.place;
     obj.userData.model = s.model;

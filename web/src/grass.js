@@ -7,10 +7,13 @@
 import * as THREE from 'three';
 import L from './layout.json';
 import { floraUniforms } from './flora.js';
+import { groundUniforms } from './terrain.js';
+import { snowUniform } from './snow.js';
+import { wetUniform } from './pbr.js';
 
 const TILE = 76;          // 草地方块边长（米），以相机为中心
-const FADE = [22, 36];    // 草叶在这个距离区间内逐渐变细消失
-const N_BLADE = 300000;
+const FADE = [22, 34];    // 草叶在这个距离区间内逐渐变细消失
+const N_BLADE = 230000;
 const N_FLOWER = 12000;
 
 function gridTextures(terrain) {
@@ -97,7 +100,8 @@ function instanced({ pos, idx }, n, seed) {
 }
 
 const COMMON = /* glsl */`
-  uniform sampler2D uGround, uMask, uOcc;
+  uniform sampler2D uGround, uMask, uOcc, uCanopy;
+  uniform float uGSnow, uGWet;
   uniform vec4 uGrid;   // W, D, nx, nz
   uniform float uTile, uFade0, uFade1, uTime, uWind;
   uniform vec4 uBounds; // xmin, xmax, zmin, zmax (garden wall)
@@ -114,6 +118,7 @@ const COMMON = /* glsl */`
 
 function grassMaterial(u, flower) {
   const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 1, metalness: 0, envMapIntensity: 0.5 });
+  // grass blades are never wet-aware (no fog-coloured sheen in rain): they only darken via uGWet
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, floraUniforms);
     sh.vertexShader = sh.vertexShader
@@ -133,19 +138,26 @@ function grassMaterial(u, flower) {
         float keep = 1.0 - smoothstep(uFade0, uFade1, dist);
         keep *= step(uBounds.x, gP.x) * step(gP.x, uBounds.y) * step(uBounds.z, gP.y) * step(gP.y, uBounds.w);
         keep *= 1.0 - smoothstep(0.25, 0.55, m0.x);           // stone paths
-        keep *= 1.0 - smoothstep(0.35, 0.7, m0.y);            // wet bank toward water
+        float bankK = smoothstep(0.3, 0.75, m0.y);            // wet bank toward water: sedge-like, taller and darker
+        keep *= 1.0 - smoothstep(0.92, 1.0, m0.y) * 0.8;
         keep *= step(0.55, gy);                               // under water
         keep *= 1.0 - step(0.5, o0.g) * step(gy + 0.04, o0.r); // buildings, paving, bridges, rocks
-        // patchy meadow: clumps of taller grass, low lawn between, shorter on moss and near paths
+        // ground cover, not a carpet: grass grows in tussocks and drifts, thins out under tree canopies
+        float can = texture2D(uCanopy, (gP + 0.5 * uGrid.xy) / uGrid.xy).r;
+        keep *= 1.0 - smoothstep(0.2, 0.7, can) * 0.85;
         float patchN = gNoise(gP * 0.35) * 0.65 + gNoise(gP * 1.3) * 0.35;
+        float clump = gNoise(gP * 0.55 + 11.0) * 0.55 + gNoise(gP * 2.3) * 0.45;
         ${flower ? `
         float fl = 0.08 + smoothstep(0.55, 0.75, gNoise(gP * 0.21 + 7.0));   // flowers come in drifts
-        keep *= step(aRnd.x, fl * 0.9);
-        float gh = (0.2 + 0.22 * aRnd.y) * keep;
-        float gw = 0.07 + 0.04 * aRnd.w;` : `
-        float gh = (0.12 + 0.34 * patchN * patchN + 0.12 * aRnd.y) * (1.0 - 0.45 * m0.z) * (1.0 - 0.6 * smoothstep(0.05, 0.25, m0.x));
+        keep *= step(aRnd.x, fl * 0.45) * (1.0 - step(0.02, uGSnow));
+        float gh = (0.14 + 0.14 * aRnd.y) * keep;
+        float gw = 0.045 + 0.025 * aRnd.w;` : `
+        keep *= step(0.2 + 0.3 * (aRnd.y - 0.5), clump);     // a continuous sward, thicker in tussocks
+        float gh = (0.1 + 0.26 * patchN * patchN + 0.1 * aRnd.y) * (0.8 + 0.5 * smoothstep(0.45, 0.8, clump)) * (1.0 - 0.45 * m0.z) * (1.0 - 0.6 * smoothstep(0.05, 0.25, m0.x));
+        gh *= 1.0 + bankK * (1.2 + 0.8 * aRnd.z);
+        gh *= 1.0 - 0.75 * uGSnow;   // buried in snow
         gh *= keep;
-        float gw = (0.035 + 0.025 * aRnd.w) * (0.6 + 0.4 * keep) * (1.0 + 0.8 * smoothstep(uFade0 * 0.5, uFade1, dist));`}
+        float gw = (0.04 + 0.024 * aRnd.w) * (0.6 + 0.4 * keep) * (1.0 + 0.9 * smoothstep(uFade0 * 0.4, uFade1, dist));`}
         float ang = aRnd.x * 6.2831;
         vec2 dir = vec2(cos(ang), sin(ang));
         // wind: slow gusts rolling across the lawn + per-blade flutter
@@ -169,10 +181,17 @@ function grassMaterial(u, flower) {
         vec3 petal = aRnd.y < 0.45 ? vec3(0.92, 0.9, 0.82) : (aRnd.y < 0.75 ? vec3(0.95, 0.78, 0.22) : vec3(0.62, 0.5, 0.86));
         vGCol = t > 0.92 ? vec3(0.95, 0.72, 0.15) : (t > 0.85 ? petal : base * 0.55);
         if (t > 0.85) gN = vec3(0.0, 1.0, 0.0);` : `
-        vec3 root = base * vec3(0.5, 0.58, 0.48);
-        vec3 tip = base * vec3(1.12, 1.12, 0.9) + vec3(0.015, 0.015, 0.0);
-        tip = mix(tip, tip * vec3(1.18, 1.02, 0.7), smoothstep(0.55, 0.9, gNoise(gP * 0.15 + 3.0)) * 0.6); // sun-dried tips
-        vGCol = mix(root, tip, smoothstep(0.0, 1.0, t)) * (0.88 + 0.24 * aRnd.w);`}
+        // root shaded but never black (it is what the far ground colour averages to), tip lit and a little yellower
+        vec3 root = base * vec3(0.7, 0.76, 0.66);
+        vec3 tip = base * vec3(1.15, 1.14, 0.95) + vec3(0.01, 0.012, 0.0);
+        tip = mix(tip, tip * vec3(1.12, 1.03, 0.8), smoothstep(0.6, 0.9, gNoise(gP * 0.15 + 3.0)) * 0.45); // sun-dried patches
+        // a few withered straw-coloured ends
+        vec3 straw = base * vec3(1.45, 1.25, 0.9);
+        float dryTip = smoothstep(0.6, 1.0, t) * step(0.72, aRnd.z) * (0.5 + 0.5 * aRnd.w);
+        vGCol = mix(mix(root, tip, smoothstep(0.0, 1.0, t)), straw, dryTip * 0.5) * (0.9 + 0.2 * aRnd.w);
+        vGCol = mix(vGCol, vGCol * vec3(0.72, 0.8, 0.72), bankK * 0.7);
+        vGCol *= 1.0 - 0.22 * uGWet;   // rain: darker, no sheen
+        vGCol = mix(vGCol, vec3(0.8, 0.82, 0.86), uGSnow * smoothstep(0.2, 1.0, t) * 0.8);`}
         vGH = t;
         vec3 objectNormal = gN;
         #ifdef USE_TANGENT
@@ -194,6 +213,7 @@ export function buildGrass(renderer, terrain, occluders) {
     uGround: { value: gt.ground }, uMask: { value: gt.mask }, uOcc: { value: occ },
     uGrid: { value: new THREE.Vector4(gt.W, gt.D, gt.nx, gt.nz) },
     uTile: { value: TILE }, uFade0: { value: FADE[0] }, uFade1: { value: FADE[1] },
+    uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
     uBounds: { value: new THREE.Vector4(L.bounds.x[0] + 1.5, L.bounds.x[1] - 1.5, L.bounds.z[0] + 1.5, L.bounds.z[1] - 1.5) },
   };
   const group = new THREE.Group(); group.name = 'grass';

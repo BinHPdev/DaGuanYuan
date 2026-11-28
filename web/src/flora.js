@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import L from './layout.json';
-import { heightAt, waterDepthMetric, polyDist } from './terrain.js';
+import { heightAt, waterDepthMetric, polyDist, groundHeight, groundUniforms, CANOPY_GRID } from './terrain.js';
 import { leafTexture, foliageTexture } from './textures.js';
+import { triplanarPBR } from './pbr.js';
 
 let seed = 12345;
 
@@ -14,6 +15,7 @@ export const floraUniforms = { uTime: { value: 0 }, uWind: { value: 1 } };
 export const floraInfo = { blossoms: [], flowerSpots: [] };
 
 const WIND = {
+  outer: { amp: 0.1, h: 6, freq: 0.9 }, outerPine: { amp: 0.06, h: 8, freq: 0.75 },
   willow: { amp: 0.22, h: 6, freq: 1.25, droop: 0.38 },
   pine: { amp: 0.07, h: 8, freq: 0.75 },
   generic: { amp: 0.13, h: 6, freq: 1.0 }, wutong: { amp: 0.13, h: 7, freq: 0.9 }, mulberry: { amp: 0.12, h: 4.5, freq: 1.1 },
@@ -23,21 +25,28 @@ const WIND = {
   vines: { amp: 0.05, h: 0.8, freq: 2.0 }, crops: { amp: 0.07, h: 0.5, freq: 2.2 },
   tumi: { amp: 0.03, h: 0.5, freq: 2.0 }, muxiang: { amp: 0.03, h: 0.5, freq: 2.0 },
   peony: { amp: 0.06, h: 0.8, freq: 1.8 }, shaoyao: { amp: 0.06, h: 0.7, freq: 1.9 }, rose: { amp: 0.06, h: 1.0, freq: 1.8 },
-  bamboo: { amp: 0.55, h: 8, freq: 0.85 }, banana: { amp: 0.16, h: 3.2, freq: 1.5, droop: 0.12 }, reed: { amp: 0.3, h: 2.4, freq: 1.7 },
+  // bamboo: culms sway slowly and far; the leaf clusters add a fast, small flutter on top
+  bamboo: { amp: 0.5, h: 8, freq: 0.6 }, banana: { amp: 0.16, h: 3.2, freq: 1.5, droop: 0.12 }, reed: { amp: 0.3, h: 2.4, freq: 1.7 },
   lotus: { amp: 0.0, h: 1, freq: 1, bob: 0.035 }, petals: { amp: 0.0, h: 1, freq: 1, bob: 0.02 },
 };
+const LEAF_FLUTTER = { flutter: 0.035, flutterFreq: 6.5 };
 
 // Vertex-shader sway: grows with height above the template origin; phase from the instance position.
+// Chains any onBeforeCompile already on the material (its vertex code runs before the sway).
 export function windify(mat, params) {
   const u = {
     uAmp: { value: params.amp }, uH: { value: params.h }, uFreq: { value: params.freq },
     uDroop: { value: params.droop || 0 }, uBob: { value: params.bob || 0 },
+    uFlut: { value: params.flutter || 0 }, uFlutF: { value: params.flutterFreq || 6 },
   };
-  const hang = !!params.hangAttr;
-  mat.onBeforeCompile = (sh) => {
+  const hang = !!params.hangAttr, flut = !!params.flutter;
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey?.bind(mat);
+  // pbr.js routes onBeforeCompile through a prototype accessor (stored in __obc), so check both
+  const hasPrev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') || typeof mat.__obc === 'function';
+  mat.onBeforeCompile = (sh, r) => {
     Object.assign(sh.uniforms, floraUniforms, u);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime, uWind, uAmp, uH, uFreq, uDroop, uBob;' + (hang ? '\nattribute float aHang;' : ''))
+      .replace('#include <common>', '#include <common>\nuniform float uTime, uWind, uAmp, uH, uFreq, uDroop, uBob, uFlut, uFlutF;' + (hang ? '\nattribute float aHang; varying float vHang;' : ''))
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 wIp = instanceMatrix[3].xyz;
@@ -54,18 +63,30 @@ export function windify(mat, params) {
         float wHang = smoothstep(uH * 0.85, uH * 0.25, transformed.y) * step(0.001, uDroop);
         transformed.x += uDroop * wHang * sin(uTime * uFreq * 1.4 + wPh + transformed.y * 0.9) * wGust * uWind;
         transformed.z += uDroop * 0.6 * wHang * cos(uTime * uFreq * 1.1 + wPh + transformed.y * 0.7) * wGust * uWind;
-        transformed.y += uBob * sin(uTime * 1.1 + wPh * 3.0);` + (hang ? `
+        transformed.y += uBob * sin(uTime * 1.1 + wPh * 3.0);` + (flut ? `
+        // leaf flutter: fast, small, per-vertex phase so neighbouring leaves move independently
+        { float fp = dot(position, vec3(7.1, 3.3, 5.7)) + wPh * 2.0;
+          transformed += vec3(sin(uTime * uFlutF + fp), sin(uTime * uFlutF * 1.3 + fp * 1.7) * 0.6, cos(uTime * uFlutF * 0.9 + fp)) * uFlut * (0.5 + 0.5 * wGust) * uWind * clamp(transformed.y / uH, 0.2, 1.0); }` : '') + (hang ? `
         // 柳条: each strand swings like a pendulum chain — amplitude and lag grow toward its tip
+        vHang = aHang;
         float hk = aHang * aHang;
         float hw = sin(uTime * uFreq * 1.3 + wPh + aHang * 1.8 + position.x * 0.7) * 0.75 + sin(uTime * uFreq * 2.7 + wPh * 1.3 + aHang * 3.1) * 0.25;
         transformed.x += uDroop * 1.6 * hk * hw * wGust * uWind;
         transformed.z += uDroop * 1.1 * hk * cos(uTime * uFreq * 1.05 + wPh + aHang * 2.2 + position.z * 0.6) * wGust * uWind;
         transformed.y += uDroop * 0.25 * hk * abs(hw) * wGust;` : ''));
+    if (hang) {
+      // strands thin out toward their tips: leaves drop out in rows as aHang → 1
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vHang;')
+        .replace('#include <alphatest_fragment>', `{ float hr = fract(sin(floor(vMapUv.y * 46.0) * 91.7 + floor(vMapUv.x * 2.0) * 13.1) * 43758.5);
+          diffuseColor.a *= step(vHang * vHang * vHang * 0.55, hr); }
+        #include <alphatest_fragment>`);
+    }
+    if (hasPrev) prev.call(mat, sh, r);
   };
-  mat.customProgramCacheKey = () => 'flora-wind' + (hang ? '-hang' : '');
+  mat.customProgramCacheKey = () => (prevKey && hasPrev ? prevKey() : '') + '|flora-wind' + (hang ? '-hang' : '') + (flut ? '-flut' : '');
   return mat;
 }
-
 
 // Crossed planes: normals point away from the plant's axis (and a little up) so clumps shade as volumes.
 function radialNormals(geo, cy) {
@@ -76,24 +97,325 @@ function radialNormals(geo, cy) {
   }
   return geo;
 }
-// Double-sided foliage keeps one normal for both faces (the crown normal), plus a little light wrap
-// so leaves facing away from the sun read as translucent rather than black.
-export function foliageLit(mat) {
+// Double-sided foliage keeps one normal for both faces (the crown normal), plus light that passes
+// through thin leaves: looking toward the sun, the canopy glows a translucent yellow-green
+// (a cheap subsurface term on -L·V), strongest on the outer, lit leaves (vertex AO in vColor).
+export function foliageLit(mat, { keepFaces = false, trans = 0.45 } = {}) {
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey?.bind(mat);
   mat.onBeforeCompile = (sh, r) => {
     prev?.call(mat, sh, r);
-    sh.fragmentShader = sh.fragmentShader.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;', 'float faceDirection = 1.0;');
+    if (!keepFaces) sh.fragmentShader = sh.fragmentShader.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;', 'float faceDirection = 1.0;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      #if NUM_DIR_LIGHTS > 0
+      {
+        vec3 fV = normalize(vViewPosition);
+        float fT = pow(max(dot(-fV, directionalLights[0].direction), 0.0), 3.0);
+        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.2, 0.55) * directionalLights[0].color * (fT * ${trans.toFixed(3)} + 0.06);
+      }
+      #endif`);
   };
-  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|foliage';
+  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|foliage' + (keepFaces ? 'k' : '') + trans;
   return mat;
 }
 
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const sstep = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
 
+// Real foliage is far less saturated than paint-box green.
+function desat(color, k = 0.3) {
+  const c = new THREE.Color(color), l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+  c.r += (l - c.r) * k; c.g += (l - c.g) * k; c.b += (l - c.b) * k;
+  return c;
+}
+
+// Per-instance tint so neighbouring trees of one species differ (±8 % value, ≈ ±4° hue).
+function jitterInstances(im, n, dv = 0.08, dh = 0.05) {
+  const c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const v = 1 + (rnd() * 2 - 1) * dv, h = (rnd() * 2 - 1) * dh;
+    c.setRGB(v * (1 + h), v * (1 + h * 0.25), v * (1 - h));
+    im.setColorAt(i, c);
+  }
+  if (im.instanceColor) im.instanceColor.needsUpdate = true;
+}
+
+// Alpha-tested cards are drawn as whole quads by override-material passes (GTAO's normal/depth
+// pre-pass), which stamps rectangular AO ghosts over the sky. Skip those passes for card meshes;
+// the cards carry their own crown occlusion in vertex colour.
+// Alpha-to-coverage cards also keep the destination alpha: coverage comes from the fragment alpha,
+// but writing that alpha (< 1) would let the page show through the leaves as a pale veil. Masking
+// the alpha channel for these draws is free (unlike blending, which costs ~10 ms on wide views).
+function skipOverridePasses(im) {
+  let n = -1, masked = false;
+  im.onBeforeRender = (r, sc, cam, geo, mat) => {
+    if (mat !== im.material && !mat.isShaderMaterial) { n = im.count; im.count = 0; return; }
+    if (mat.alphaToCoverage) { r.state.buffers.color.setMask(true); r.getContext().colorMask(true, true, true, false); masked = true; }
+  };
+  im.onAfterRender = (r) => {
+    if (n >= 0) { im.count = n; n = -1; }
+    if (masked) { r.getContext().colorMask(true, true, true, true); masked = false; }
+  };
+  return im;
+}
+
+function a2c(mat) { mat.alphaToCoverage = true; return mat; }
+
+// Two-level instance LOD: each instance is drawn either by its near meshes (full detail) or its far
+// meshes (few, larger cards / fewer rings). The split is redone before the scene's matrices update
+// whenever the viewer has moved a few metres, so the new instance buffers upload in the same frame.
+const LODS = [];
+let lodCam = null;
+function lodSet(mats, near, far, dist, jit = []) {
+  const P = mats.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
+  const cols = jit.map(([dv, dh]) => mats.map(() => { const v = 1 + (rnd() * 2 - 1) * dv, h = (rnd() * 2 - 1) * dh; return new THREE.Color(v * (1 + h), v * (1 + h * 0.25), v * (1 - h)); }));
+  const last = new THREE.Vector3(1e9, 0, 0), d2 = dist * dist;
+  const all = [...near, ...far];
+  const capture = (im) => { const prev = im.onBeforeRender; im.onBeforeRender = function (r, sc, cam, geo, mat, grp) {
+    if (mat === im.material && cam.isPerspectiveCamera && cam.position.y > 0) lodCam = cam; prev.call(this, r, sc, cam, geo, mat, grp); }; };
+  all.forEach((im) => { im.frustumCulled = false; capture(im); if (jit.length) im.setColorAt(0, new THREE.Color(1, 1, 1)); });
+  const put = (list, idx, i) => list.forEach((im, k) => { im.setMatrixAt(idx, mats[i]); if (cols[k % cols.length]) im.setColorAt(idx, cols[k % cols.length][i]); });
+  const update = (p) => {
+    if (last.distanceToSquared(p) < 9) return;
+    last.copy(p);
+    let a = 0, b = 0;
+    for (let i = 0; i < mats.length; i++) { if (P[i].distanceToSquared(p) < d2) put(near, a++, i); else put(far, b++, i); }
+    near.forEach((im) => (im.count = a)); far.forEach((im) => (im.count = b));
+    all.forEach((im) => { im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; });
+  };
+  // until the first camera is seen, everything is near
+  for (let i = 0; i < mats.length; i++) put(near, i, i);
+  near.forEach((im) => (im.count = mats.length)); far.forEach((im) => (im.count = 0));
+  LODS.push(update);
+}
+
+// ---------------------------------------------------------------- cluster textures
+// Canvas → RGBA DataTexture with the colour of transparent texels bled from the opaque ones, so
+// mip-mapped (alpha-to-coverage) edges don't pick up a dark fringe.
+function bledTexture(canvas, { srgb = true, repeat = false, cutoff = 0.3 } = {}) {
+  const w = canvas.width, h = canvas.height, src = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+  let sr = 0, sg = 0, sb = 0, sn = 0;
+  for (let i = 0; i < src.length; i += 4) if (src[i + 3] > 128) { sr += src[i]; sg += src[i + 1]; sb += src[i + 2]; sn++; }
+  sn = sn || 1;
+  const d = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, o = ((h - 1 - y) * w + x) * 4; // flip: canvas top = v 1
+    const a = src[i + 3];
+    if (a < 8) { d[o] = sr / sn; d[o + 1] = sg / sn; d[o + 2] = sb / sn; d[o + 3] = a; }
+    else { d[o] = src[i]; d[o + 1] = src[i + 1]; d[o + 2] = src[i + 2]; d[o + 3] = a; }
+  }
+  const t = new THREE.DataTexture(d, w, h, THREE.RGBAFormat);
+  t.mipmaps = coverageMips(d, w, h, cutoff);
+  t.generateMipmaps = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+// Mip chain whose alpha is rescaled per level so the share of texels passing the alpha cut stays
+// what it is at full resolution: distant foliage keeps its density instead of dissolving into
+// sparkles (colour is alpha-weighted so leaves don't pick up the transparent texels' colour).
+function coverageMips(d0, w0, h0, cutoff) {
+  const cut = cutoff * 255;
+  const cov = (d) => { let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > cut) n++; return n / (d.length / 4); };
+  const target = cov(d0);
+  const levels = [{ data: d0, width: w0, height: h0 }];
+  let d = d0, w = w0, h = h0;
+  while (w > 1 || h > 1) {
+    const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), o = new Uint8Array(nw * nh * 4);
+    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+      let r = 0, g = 0, b = 0, a = 0, wa = 0, r0 = 0, g0 = 0, b0 = 0;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        const i = ((Math.min(h - 1, y * 2 + dy)) * w + Math.min(w - 1, x * 2 + dx)) * 4, al = d[i + 3];
+        r += d[i] * al; g += d[i + 1] * al; b += d[i + 2] * al; wa += al; a += al; r0 += d[i]; g0 += d[i + 1]; b0 += d[i + 2];
+      }
+      const k = (y * nw + x) * 4;
+      if (wa > 0) { o[k] = r / wa; o[k + 1] = g / wa; o[k + 2] = b / wa; } else { o[k] = r0 / 4; o[k + 1] = g0 / 4; o[k + 2] = b0 / 4; }
+      o[k + 3] = a / 4;
+    }
+    // find the alpha scale that restores the coverage
+    let lo = 0.5, hi = 6;
+    const raw = new Uint8Array(nw * nh); for (let i = 0; i < raw.length; i++) raw[i] = o[i * 4 + 3];
+    const covAt = (sc) => { let n = 0; for (let i = 0; i < raw.length; i++) if (raw[i] * sc > cut) n++; return n / raw.length; };
+    for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if (covAt(m) < target) lo = m; else hi = m; }
+    const sc = (lo + hi) / 2;
+    for (let i = 0; i < raw.length; i++) o[i * 4 + 3] = Math.min(255, raw[i] * sc);
+    levels.push({ data: o, width: nw, height: nh });
+    d = o; w = nw; h = nh;
+  }
+  return levels;
+}
+const R = (a, b) => a + Math.random() * (b - a);
+
+// One leaf: a pointed ellipse with a lighter half and a pale midrib (grey values; tinted later).
+function drawLeaf(g, len, wid, v0, curl = 0) {
+  g.beginPath(); g.moveTo(0, 0);
+  g.bezierCurveTo(wid, len * 0.25, wid * 0.8 + curl, len * 0.7, curl, len);
+  g.bezierCurveTo(-wid * 0.8 + curl, len * 0.7, -wid, len * 0.25, 0, 0);
+  g.fillStyle = `rgb(${v0},${v0},${v0})`; g.fill();
+  g.save(); g.clip();
+  g.fillStyle = `rgba(255,255,255,${R(0.04, 0.12)})`; g.fillRect(0, 0, wid * 1.2, len);
+  g.restore();
+  g.strokeStyle = `rgba(${v0 > 200 ? 0 : 255},${v0 > 200 ? 0 : 255},${v0 > 200 ? 0 : 255},${R(0.08, 0.16)})`; g.lineWidth = Math.max(0.6, wid * 0.1);
+  g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(curl * 0.3, len * 0.5, curl, len * 0.92); g.stroke();
+}
+
+// Broadleaf cluster: twigs with ovate leaves, denser toward the middle, irregular silhouette.
+const LEAF_TEX = {};
+function broadleafTexture(kind = 'leaf') {
+  if (LEAF_TEX[kind]) return LEAF_TEX[kind];
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const small = kind === 'small';
+  const twigs = small ? 13 : 11;
+  for (let t = 0; t < twigs; t++) {
+    const a0 = R(0, Math.PI * 2), x0 = 128 + Math.cos(a0) * R(0, 40), y0 = 128 + Math.sin(a0) * R(0, 40);
+    const a = a0 + R(-0.6, 0.6), len = R(60, 100);
+    g.strokeStyle = 'rgb(70,62,50)'; g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + Math.cos(a) * len, y0 + Math.sin(a) * len); g.stroke();
+    const nl = small ? 16 : 12;
+    for (let k = 0; k < nl; k++) {
+      const s = R(0.15, 1), px = x0 + Math.cos(a) * len * s, py = y0 + Math.sin(a) * len * s;
+      if (Math.hypot(px - 128, py - 128) > 108) continue;
+      g.save(); g.translate(px, py); g.rotate(a - Math.PI / 2 + R(-1.1, 1.1) + (k % 2 ? 0.7 : -0.7));
+      const L0 = small ? R(10, 16) : R(18, 30);
+      drawLeaf(g, L0, L0 * R(0.28, 0.42), Math.floor(R(120, 235)), R(-3, 3));
+      g.restore();
+    }
+  }
+  return (LEAF_TEX[kind] = bledTexture(c));
+}
+
+// Blossom cluster: small five-petal flowers in loose bunches on bare twigs.
+// plum: grey values (tinted red by the vertex colour). The others carry their own colour:
+//   apricot 杏 — white petals flushed pink at the base, red calyx, deep pink-red buds (粉白带红晕)
+//   peach 桃 — pink petals, darker centre;  haitang 西府海棠 — rose-pink outside, paler inside, many red buds;
+//   pear 梨 — white with dark anthers.
+const BLOSSOM_PAL = {
+  apricot: { petal: [[252, 230, 230], [246, 212, 216], [255, 240, 238], [240, 196, 204]], blush: 'rgba(214,96,112,0.75)', eye: 'rgba(150,40,45,0.85)', bud: [[214, 92, 104], [226, 128, 138]], budP: 0.3 },
+  peach: { petal: [[246, 182, 196], [238, 160, 182], [250, 204, 214]], blush: 'rgba(205,90,120,0.5)', eye: 'rgba(160,50,70,0.8)', bud: [[214, 100, 130]], budP: 0.22 },
+  haitang: { petal: [[244, 196, 204], [236, 168, 182], [250, 220, 224]], blush: 'rgba(200,70,95,0.5)', eye: 'rgba(225,190,110,0.85)', bud: [[196, 66, 88], [210, 92, 110]], budP: 0.38 },
+  pear: { petal: [[250, 250, 246], [242, 244, 238]], blush: 'rgba(200,210,180,0.35)', eye: 'rgba(90,50,60,0.9)', bud: [[236, 238, 226]], budP: 0.15 },
+};
+function blossomTexture(kind) {
+  if (LEAF_TEX['b-' + kind]) return LEAF_TEX['b-' + kind];
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const plum = kind === 'plum', pal = BLOSSOM_PAL[kind];
+  const nT = plum ? 7 : 9;
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  for (let t = 0; t < nT; t++) {
+    const x0 = R(40, 216), y0 = R(40, 216), a = R(0, Math.PI * 2), len = R(50, 110);
+    g.strokeStyle = plum ? 'rgb(58,40,34)' : 'rgb(74,58,46)'; g.lineWidth = plum ? 2.2 : 1.6;
+    g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + Math.cos(a + 0.4) * len * 0.5, y0 + Math.sin(a + 0.4) * len * 0.5, x0 + Math.cos(a) * len, y0 + Math.sin(a) * len); g.stroke();
+    const nf = plum ? 9 : 17;
+    for (let k = 0; k < nf; k++) {
+      const s = R(0.05, 1), px = x0 + Math.cos(a) * len * s + R(-7, 7), py = y0 + Math.sin(a) * len * s + R(-7, 7);
+      if (Math.hypot(px - 128, py - 128) > 112) continue;
+      const fr = plum ? R(4.2, 6.0) : R(4.2, 6.8);
+      const bud = Math.random() < (pal ? pal.budP : 0.25);
+      g.save(); g.translate(px, py); g.rotate(R(0, 6.28));
+      if (!pal) {
+        const v = Math.floor(R(215, 255));
+        g.fillStyle = `rgb(${v},${v},${v})`;
+        if (bud) { g.beginPath(); g.arc(0, 0, fr * 0.45, 0, 7); g.fill(); }
+        else {
+          for (let p = 0; p < 5; p++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, fr * 0.55, fr * 0.42, fr * 0.55, 0, 0, 7); g.fill(); }
+          g.fillStyle = plum ? 'rgba(255,220,140,0.9)' : 'rgba(225,200,120,0.85)'; g.beginPath(); g.arc(0, 0, fr * 0.22, 0, 7); g.fill();
+        }
+      } else if (bud) {
+        const [r, gg, b] = pick(pal.bud), f = R(0.85, 1.05);
+        g.fillStyle = `rgb(${r * f | 0},${gg * f | 0},${b * f | 0})`; g.beginPath(); g.ellipse(0, 0, fr * 0.36, fr * 0.5, 0, 0, 7); g.fill();
+      } else {
+        const [r, gg, b] = pick(pal.petal), f = R(0.9, 1.0);
+        g.fillStyle = `rgb(${r * f | 0},${gg * f | 0},${b * f | 0})`;
+        for (let p = 0; p < 5; p++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, fr * 0.55, fr * 0.44, fr * 0.56, 0, 0, 7); g.fill(); }
+        const bg = g.createRadialGradient(0, 0, 0, 0, 0, fr * 0.75);
+        bg.addColorStop(0, pal.blush); bg.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = bg; g.beginPath(); g.arc(0, 0, fr * 0.75, 0, 7); g.fill();
+        g.fillStyle = pal.eye; g.beginPath(); g.arc(0, 0, fr * 0.18, 0, 7); g.fill();
+      }
+      g.restore();
+    }
+  }
+  return (LEAF_TEX['b-' + kind] = bledTexture(c));
+}
+
+// 竹叶簇: 2×2 atlas; each cell is one spray of 5–7 lanceolate leaves hanging from a point at the
+// top centre (leaf ≈ 10–17 cm on a ≈ 32 cm card). Colour baked: dark glossy green, paler
+// yellow-green undersides, the odd yellowed tip.
+let BAMBOO_TEX = null;
+function bambooLeafTexture() {
+  if (BAMBOO_TEX) return BAMBOO_TEX;
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  for (let cell = 0; cell < 4; cell++) {
+    const ox = (cell % 2) * 256, oy = Math.floor(cell / 2) * 256;
+    const n = 6 + Math.floor(Math.random() * 4);
+    // twiglet
+    g.strokeStyle = 'rgb(92,100,62)'; g.lineWidth = 1.6;
+    const tx = ox + 128 + R(-10, 10);
+    g.beginPath(); g.moveTo(ox + 128, oy + 4); g.lineTo(tx, oy + 36); g.stroke();
+    for (let k = 0; k < n; k++) {
+      const ang = (k / (n - 1) - 0.5) * R(2.0, 2.6) + R(-0.15, 0.15); // fan around straight down
+      const len = R(100, 168), wid = len * R(0.12, 0.16);
+      const bx = tx + R(-4, 4), by = oy + 14 + k * R(3, 6);
+      g.save(); g.beginPath(); g.rect(ox + 1, oy + 1, 254, 254); g.clip();
+      g.translate(bx, by); g.rotate(ang);
+      // lanceolate blade drooping with a slight curve
+      const curl = R(-14, 14);
+      const hue = R(84, 102), sat = R(16, 28), lit = R(19, 30);
+      const grd = g.createLinearGradient(-wid, 0, wid, 0);
+      grd.addColorStop(0, `hsl(${hue},${sat}%,${lit - 4}%)`); grd.addColorStop(0.5, `hsl(${hue},${sat}%,${lit + 6}%)`); grd.addColorStop(1, `hsl(${hue + 4},${sat + 6}%,${lit + 12}%)`);
+      g.fillStyle = grd;
+      g.beginPath(); g.moveTo(0, 0);
+      g.bezierCurveTo(wid * 0.9, len * 0.12, wid * 0.7 + curl * 0.6, len * 0.7, curl, len);
+      g.bezierCurveTo(-wid * 0.6 + curl * 0.6, len * 0.7, -wid * 0.9, len * 0.12, 0, 0);
+      g.fill();
+      // yellowed / dried tip on a few leaves
+      if (Math.random() < 0.35) {
+        g.save(); g.clip();
+        const tg = g.createLinearGradient(0, len * 0.55, 0, len);
+        tg.addColorStop(0, 'rgba(160,150,80,0)'); tg.addColorStop(1, `rgba(${Math.floor(R(150, 185))},${Math.floor(R(140, 160))},80,0.85)`);
+        g.fillStyle = tg; g.fillRect(-wid * 2, 0, wid * 4 + Math.abs(curl) * 2, len);
+        g.restore();
+      }
+      g.strokeStyle = `hsla(${hue},25%,${lit + 22}%,0.55)`; g.lineWidth = 1.1;
+      g.beginPath(); g.moveTo(0, 2); g.quadraticCurveTo(curl * 0.3, len * 0.5, curl, len * 0.95); g.stroke();
+      g.restore();
+    }
+  }
+  return (BAMBOO_TEX = bledTexture(c));
+}
+
+// 竹竿: one internode per texture repeat (v). R = fine longitudinal streaks (multiplied),
+// B = node scar line, A = waxy white powder ring just below each node.
+let CULM_TEX = null;
+function culmTexture() {
+  if (CULM_TEX) return CULM_TEX;
+  const w = 64, h = 256, d = new Uint8Array(w * h * 4);
+  const streak = Array.from({ length: w }, () => 0.9 + Math.random() * 0.1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = y / h, o = (y * w + x) * 4; // v = 0 at the node at the bottom of the internode
+    const s = streak[x] * (0.95 + 0.05 * Math.random());
+    const scar = Math.exp(-((v - 0.012) ** 2) / 0.00004) + 0.6 * Math.exp(-((v - 0.988) ** 2) / 0.00002);
+    const ridge = Math.exp(-((v - 0.03) ** 2) / 0.00008);
+    const powder = Math.max(0, Math.min(1, (v - 0.86) / 0.05)) * Math.max(0, Math.min(1, (0.975 - v) / 0.02)) * (0.75 + 0.25 * Math.random());
+    d[o] = Math.min(255, (s * (1 + ridge * 0.25)) * 230);
+    d[o + 1] = 0;
+    d[o + 2] = Math.min(255, scar * 255);
+    d[o + 3] = Math.min(255, powder * 255);
+  }
+  const t = new THREE.DataTexture(d, w, h, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 8; t.needsUpdate = true;
+  return (CULM_TEX = t);
+}
+
+// ---------------------------------------------------------------- tree parts
 // Indexed geometry with a smooth per-position colour variation (keeps foliage soft, not faceted).
-function colored(geo, color) {
+function colored(geo, color, keepUv = false) {
   const g = geo;
-  g.deleteAttribute('uv');
+  if (!keepUv) g.deleteAttribute('uv');
   const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
   const P = g.attributes.position;
   for (let i = 0; i < n; i++) {
@@ -103,8 +425,9 @@ function colored(geo, color) {
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   return g;
 }
-function blob(r, color, x, y, z, sy = 1) {
-  const ico = new THREE.IcosahedronGeometry(r, 2);
+// Dense, dark inner mass of a crown (seen through gaps between cards) — low-poly, it is mostly hidden.
+function blob(r, color, x, y, z, sy = 1, detail = 0) {
+  const ico = new THREE.IcosahedronGeometry(r, detail);
   ico.deleteAttribute('normal'); ico.deleteAttribute('uv');
   const g = mergeVertices(ico);
   const p = g.attributes.position;
@@ -112,26 +435,58 @@ function blob(r, color, x, y, z, sy = 1) {
   for (let i = 0; i < p.count; i++) {
     const X = p.getX(i), Y = p.getY(i), Z = p.getZ(i);
     const h = Math.sin(X * 12.9898 / r + Y * 78.233 / r + Z * 37.719 / r + salt) * 43758.5453;
-    const k = 0.84 + (h - Math.floor(h)) * 0.28; // same displacement for shared vertices -> no cracks
+    const k = 0.8 + (h - Math.floor(h)) * 0.32; // same displacement for shared vertices -> no cracks
     p.setXYZ(i, X * k, Y * k * sy, Z * k);
   }
   g.translate(x, y, z);
   g.computeVertexNormals();
   return colored(g, color);
 }
-function trunk(h, r, color = '#5b4330', lean = 0) {
-  const g = new THREE.CylinderGeometry(r * 0.7, r, h, 6);
-  g.deleteAttribute('uv');
-  g.translate(0, h / 2, 0);
-  if (lean) g.rotateZ(lean);
-  return colored(g, color);
+// Bark pieces keep their UVs (the triplanar bark shader needs USE_MAP) and carry a vertex tint:
+// darker, mossy toward the root.
+function barkTint(g, color, gain = 1.25) {
+  const c = new THREE.Color(color).multiplyScalar(gain), m = new THREE.Color('#4d5236'), P = g.attributes.position, a = new Float32Array(P.count * 3), t = new THREE.Color();
+  for (let i = 0; i < P.count; i++) {
+    const y = P.getY(i);
+    t.copy(c).lerp(m, sstep(0.9, 0.0, y) * 0.45).multiplyScalar(0.8 + 0.2 * sstep(-0.3, 1.2, y));
+    a[i * 3] = t.r; a[i * 3 + 1] = t.g; a[i * 3 + 2] = t.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return g;
+}
+// Trunk with a root flare, sunk 0.4 m into the ground so it never floats on slopes.
+function trunk(h, r, color = '#cfc6b8', lean = 0) {
+  const sink = 0.4, H = h + sink;
+  const g = new THREE.CylinderGeometry(r * 0.66, r, H, 8, 5);
+  g.translate(0, H / 2 - sink, 0);
+  const p = g.attributes.position, salt = rnd() * 10;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const ang = Math.atan2(z, x);
+    const flare = 1 + 0.7 * Math.exp(-Math.max(0, y) / 0.35) * (0.7 + 0.3 * Math.sin(ang * 5 + salt));
+    const bump = 1 + 0.08 * Math.sin(ang * 3 + y * 2.3 + salt);
+    x *= flare * bump; z *= flare * bump;
+    x += lean * Math.max(0, y) ** 2 / h;
+    p.setXYZ(i, x, y, z);
+  }
+  g.computeVertexNormals();
+  return barkTint(g, color);
+}
+function limb(x0, y0, z0, x1, y1, z1, r, color, gain) {
+  const a = new THREE.Vector3(x0, y0, z0), b = new THREE.Vector3(x1, y1, z1), len = a.distanceTo(b);
+  const g = new THREE.CylinderGeometry(r * 0.55, r, len, 5);
+  g.translate(0, len / 2, 0);
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())));
+  g.translate(x0, y0, z0);
+  return barkTint(g, color, gain);
 }
 
-// Leaf-cluster cards scattered through an ellipsoid canopy (alpha-tested, tinted by vertex colour).
-function cards(r, color, x, y, z, sy = 1, n = 34, size = 1.0, hang = false) {
-  const list = [], c = new THREE.Color(color), e = new THREE.Euler();
+// Leaf-cluster cards scattered through an ellipsoid canopy (alpha-to-coverage, tinted by vertex colour).
+// Vertex colour carries the crown lighting: inner cards are occluded (darker), outer/top cards lit.
+function cards(r, color, x, y, z, sy = 1, n = 34, size = 1.0, hang = false, shellBias = 0, sat = 0.28) {
+  const list = [], c = desat(color, sat), e = new THREE.Euler();
   for (let i = 0; i < n; i++) {
-    const u = rnd() * 2 - 1, th = rnd() * Math.PI * 2, rr = Math.cbrt(rnd()) * r;
+    const u = rnd() * 2 - 1, th = rnd() * Math.PI * 2, rf = Math.min(1, Math.cbrt(rnd()) + shellBias * rnd()), rr = rf * r;
     const px = x + Math.sqrt(1 - u * u) * Math.cos(th) * rr, py = y + u * rr * sy, pz = z + Math.sqrt(1 - u * u) * Math.sin(th) * rr;
     const s = size * r * (0.7 + rnd() * 0.5);
     const g = new THREE.PlaneGeometry(s, hang ? s * 1.8 : s);
@@ -145,7 +500,9 @@ function cards(r, color, x, y, z, sy = 1, n = 34, size = 1.0, hang = false) {
         na.setXYZ(k, nx / l, ny / l, nz / l);
       }
     }
-    const shade = 0.75 + 0.35 * ((py - (y - r * sy)) / (2 * r * sy)); // lighter toward the top
+    const top = (py - (y - r * sy)) / (2 * r * sy);
+    const ao = 0.5 + 0.5 * sstep(0.15, 0.95, rf);           // occlusion toward the crown centre
+    const shade = ao * (0.82 + 0.28 * top);                  // lighter toward the top
     const col = new Float32Array(g.attributes.position.count * 3);
     for (let k = 0; k < col.length; k += 3) { const v = shade * (0.9 + rnd() * 0.2); col[k] = c.r * v; col[k + 1] = c.g * v; col[k + 2] = c.b * v; }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -153,155 +510,235 @@ function cards(r, color, x, y, z, sy = 1, n = 34, size = 1.0, hang = false) {
   }
   return mergeGeometries(list);
 }
-function limb(x0, y0, z0, x1, y1, z1, r, color) {
-  const a = new THREE.Vector3(x0, y0, z0), b = new THREE.Vector3(x1, y1, z1), len = a.distanceTo(b);
-  const g = new THREE.CylinderGeometry(r * 0.55, r, len, 5); g.deleteAttribute('uv');
-  g.translate(0, len / 2, 0);
-  g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())));
-  g.translate(x0, y0, z0);
-  return colored(g, color);
-}
 
-// Species: trunk, canopy lobes [r, colour, x, y, z, sy], card texture. Solid cores keep crowns from looking hollow.
+// Species: trunk [h, r, bark tint, lean], canopy lobes [r, leaf colour, x, y, z, sy], card texture.
+// fl = blossom cards {c: colour, k: share of the card count, s: size}; noLeaf: blossoms on bare wood (红梅).
 const SPEC = {
   // flowering shrubs as leaf + blossom clusters (蔷薇/宝相, 牡丹, 芍药, 荼蘼, 木香)
-  rose: { t: [0.3, 0.03, '#4a3a26'], lobes: [[0.55, '#4b7a30', 0, 0.55, 0, 0.8], [0.3, '#c8243a', 0.22, 0.85, 0.12, 0.7], [0.28, '#ef6f88', -0.22, 0.8, -0.15, 0.7]], tex: 'blossom', n: 16, size: 0.9 },
-  peony: { t: [0.25, 0.03, '#4a3a26'], lobes: [[0.5, '#55803a', 0, 0.45, 0, 0.75], [0.26, '#d14d77', 0.05, 0.8, 0, 0.6], [0.2, '#f2a3bd', -0.2, 0.72, 0.15, 0.6]], tex: 'blossom', n: 14, size: 1.0 },
-  shaoyao: { t: [0.2, 0.02, '#4a3a26'], lobes: [[0.42, '#5d8a3a', 0, 0.38, 0, 0.75], [0.22, '#f08aa5', 0, 0.68, 0, 0.6]], tex: 'blossom', n: 12, size: 1.0 },
-  tumi: { t: [0.05, 0.02, '#4a3a26'], lobes: [[0.45, '#5a8a3c', 0, 0.1, 0, 0.5], [0.35, '#f7f4ea', 0.1, 0.2, 0.1, 0.5]], tex: 'blossom', n: 14, size: 1.0 },
-  muxiang: { t: [0.05, 0.02, '#4a3a26'], lobes: [[0.45, '#5a8a3c', 0, 0.1, 0, 0.5], [0.35, '#f3e6a8', 0.1, 0.2, 0.1, 0.5]], tex: 'blossom', n: 14, size: 1.0 },
+  rose: { t: [0.3, 0.03, '#4a3a26'], lobes: [[0.55, '#4b7a30', 0, 0.55, 0, 0.8], [0.3, '#b8384a', 0.22, 0.85, 0.12, 0.7], [0.28, '#e08a9c', -0.22, 0.8, -0.15, 0.7]], tex: 'blossom', n: 16, size: 0.9, shrub: true },
+  peony: { t: [0.25, 0.03, '#4a3a26'], lobes: [[0.5, '#55803a', 0, 0.45, 0, 0.75], [0.26, '#c45a7c', 0.05, 0.8, 0, 0.6], [0.2, '#eab0c2', -0.2, 0.72, 0.15, 0.6]], tex: 'blossom', n: 14, size: 1.0, shrub: true },
+  shaoyao: { t: [0.2, 0.02, '#4a3a26'], lobes: [[0.42, '#5d8a3a', 0, 0.38, 0, 0.75], [0.22, '#e597ab', 0, 0.68, 0, 0.6]], tex: 'blossom', n: 12, size: 1.0, shrub: true },
+  tumi: { t: [0.05, 0.02, '#4a3a26'], lobes: [[0.45, '#5a8a3c', 0, 0.1, 0, 0.5], [0.35, '#f2efe6', 0.1, 0.2, 0.1, 0.5]], tex: 'blossom', n: 14, size: 1.0, shrub: true },
+  muxiang: { t: [0.05, 0.02, '#4a3a26'], lobes: [[0.45, '#5a8a3c', 0, 0.1, 0, 0.5], [0.35, '#eee2b0', 0.1, 0.2, 0.1, 0.5]], tex: 'blossom', n: 14, size: 1.0, shrub: true },
   // 蘅芜苑异草: trailing leafy masses with 实若丹砂 berries and 花如金桂 clusters (cards, not balls)
-  vines: { t: [0.05, 0.02, '#3d4a2a'], lobes: [[0.75, '#3f6a2e', 0, 0.35, 0, 0.55], [0.55, '#4f7a36', 0.45, 0.25, 0.2, 0.5], [0.22, '#b3322b', -0.3, 0.45, 0.25, 0.6], [0.2, '#d4ad38', 0.25, 0.5, -0.3, 0.6]], tex: 'leaf', n: 26, size: 1.1 },
-  willow: { t: [3.2, 0.3, '#4e3d2c', 0.12], lobes: [[2.6, '#a9c25a', -0.3, 4.4, 0, 0.9], [2.0, '#9db84f', 1.3, 3.8, 0.6, 0.9], [1.9, '#b3c968', -1.3, 3.7, -0.8, 0.9]], tex: 'willow', hang: true, n: 46, size: 1.0 },
-  pear: { t: [2.6, 0.22], lobes: [[1.8, '#f4f1ea', 0, 3.6, 0], [1.4, '#eef0e4', 1, 3.1, 0.6], [1.3, '#f7f5ef', -0.9, 3.3, -0.5]], tex: 'blossom' },
-  haitang: { t: [2.4, 0.25], lobes: [[2.4, '#d9677a', 0, 3.6, 0, 0.8], [1.8, '#e58b97', 1.5, 3.3, 0.4, 0.8], [1.8, '#c95466', -1.4, 3.2, -0.6, 0.8], [1.2, '#6f9a45', 0, 2.6, 1.2]], tex: 'blossom' },
-  peach: { t: [2.0, 0.2], lobes: [[1.6, '#f0a3b5', 0, 2.8, 0], [1.2, '#f5b8c6', 0.9, 2.5, 0.4], [1.1, '#e98ea4', -0.8, 2.6, -0.3]], tex: 'blossom' },
-  apricot: { t: [2.2, 0.2], lobes: [[1.7, '#f2a08f', 0, 3.0, 0], [1.3, '#ef8a7a', 1, 2.7, 0.5], [1.2, '#f7c0b0', -0.9, 2.8, -0.5]], tex: 'blossom' },
-  plum: { t: [1.8, 0.18, '#3a2a22', 0.2], lobes: [[1.3, '#c4243b', 0.3, 2.6, 0, 0.8], [1.0, '#d73a50', -0.6, 2.3, 0.4, 0.8], [0.9, '#b51d33', 0.8, 2.1, -0.4, 0.8]], tex: 'blossom', n: 26 },
-  pine: { t: [4.5, 0.32, '#5a3d2b', 0.05], lobes: [[2.4, '#2f4c32', 0.4, 5.6, 0, 0.45], [2.0, '#36553a', -1.3, 4.6, 0.5, 0.45], [1.8, '#2a4630', 1.3, 6.6, -0.4, 0.45], [1.5, '#31503a', -0.2, 7.4, 0.2, 0.45]], tex: 'needle', n: 30 },
-  wutong: { t: [4.5, 0.32, '#7d8a6a'], lobes: [[3.0, '#5f8a3c', 0, 6.2, 0], [2.2, '#6c9646', 1.8, 5.4, 0.8], [2.2, '#557e36', -1.7, 5.6, -0.7]], tex: 'leaf' },
+  vines: { t: [0.05, 0.02, '#3d4a2a'], lobes: [[0.75, '#3f6a2e', 0, 0.35, 0, 0.55], [0.55, '#4f7a36', 0.45, 0.25, 0.2, 0.5], [0.22, '#a8382f', -0.3, 0.45, 0.25, 0.6], [0.2, '#c9a743', 0.25, 0.5, -0.3, 0.6]], tex: 'leaf', n: 26, size: 1.1, shrub: true },
+  // flowering trees: green leaf crown with pale blossom sprays mixed through it
+  // 花期: the blossom cards carry their own colour (white/pink petals, red calyx and buds); fl.c only tints.
+  // leafK scales the leaf cards — 杏 flowers before it leafs out ("幾百株杏花，如噴火蒸霞一般", 第十七回).
+  pear: { t: [2.6, 0.22], lobes: [[1.8, '#7c8f5a', 0, 3.6, 0], [1.4, '#83955e', 1, 3.1, 0.6], [1.3, '#778a55', -0.9, 3.3, -0.5]], tex: 'small', n: 30, fl: { c: '#f6f4ee', k: 1.2, s: 0.9, kind: 'pear' } },
+  haitang: { t: [2.4, 0.25], lobes: [[2.0, '#5f7d41', 0, 3.6, 0, 0.8], [1.6, '#66844a', 1.4, 3.3, 0.4, 0.8], [1.6, '#5a773d', -1.3, 3.2, -0.6, 0.8], [1.1, '#617f43', 0, 2.6, 1.2]], tex: 'leaf', n: 30, leafK: 0.85, fl: { c: '#ffffff', k: 1.3, s: 0.9, kind: 'haitang' } },
+  peach: { t: [2.0, 0.2], lobes: [[1.6, '#66804a', 0, 2.8, 0], [1.2, '#6c864d', 0.9, 2.5, 0.4], [1.1, '#5f7a45', -0.8, 2.6, -0.3]], tex: 'small', n: 30, leafK: 0.6, fl: { c: '#ffffff', k: 1.4, s: 0.95, kind: 'peach' } },
+  apricot: { t: [2.2, 0.2], lobes: [[1.8, '#6c8450', 0, 3.0, 0], [1.4, '#728a54', 1, 2.7, 0.5], [1.3, '#66804a', -0.9, 2.8, -0.5]], tex: 'small', n: 30, leafK: 0.25, fl: { c: '#fff4f4', k: 2.2, s: 1.05, kind: 'apricot' } },
+  plum: { t: [1.8, 0.18, '#a08e84', 0.2], lobes: [[1.3, '#c4243b', 0.3, 2.6, 0, 0.8], [1.0, '#d73a50', -0.6, 2.3, 0.4, 0.8], [0.9, '#b51d33', 0.8, 2.1, -0.4, 0.8]], tex: 'small', n: 34, noLeaf: true, twigs: 9, fl: { c: '#cf3048', k: 1.0, s: 0.9 } },
+  // 成荫: broad, full crowns; a dark core inside each lobe keeps them from looking see-through
+  pine: { t: [4.5, 0.32, '#c4ae9c', 0.05], lobes: [[2.9, '#2f4c32', 0.4, 5.6, 0, 0.5], [2.5, '#36553a', -1.5, 4.6, 0.6, 0.5], [2.2, '#2a4630', 1.5, 6.6, -0.5, 0.5], [1.8, '#31503a', -0.2, 7.5, 0.2, 0.5], [2.2, '#2d4a33', 0.9, 4.2, 1.2, 0.45]], tex: 'needle', n: 40, core: 0.5 },
+  wutong: { t: [4.5, 0.32, '#d2d8c0'], lobes: [[3.6, '#5f8a3c', 0, 6.3, 0, 0.85], [2.8, '#6c9646', 2.2, 5.5, 0.9, 0.85], [2.8, '#557e36', -2.1, 5.7, -0.8, 0.85], [2.4, '#5a8439', 0.4, 5.2, -2.0, 0.8]], tex: 'leaf', n: 54, core: 0.55 },
   mulberry: { t: [2.4, 0.22], lobes: [[1.9, '#5d8a35', 0, 3.4, 0], [1.4, '#6a9640', 1.0, 3.0, 0.5]], tex: 'leaf' },
-  osmanthus: { t: [1.6, 0.2], lobes: [[2.0, '#3f6a32', 0, 2.8, 0, 1.1], [1.0, '#d9b24a', 0.8, 3.2, 0.6, 0.6]], tex: 'leaf' },
-  generic: { t: [3.0, 0.28], lobes: [[2.6, '#557f34', 0, 4.2, 0], [2.0, '#4c7530', 1.4, 3.6, 0.7], [2.0, '#628a3c', -1.3, 3.8, -0.8]], tex: 'leaf' },
+  osmanthus: { t: [1.6, 0.2], lobes: [[2.0, '#3f6a32', 0, 2.8, 0, 1.1], [1.0, '#4a7236', 0.8, 3.2, 0.6, 0.6]], tex: 'small' },
+  generic: { t: [3.0, 0.28], lobes: [[3.1, '#557f34', 0, 4.4, 0, 0.85], [2.5, '#4c7530', 1.8, 3.8, 0.9, 0.85], [2.5, '#628a3c', -1.7, 4.0, -1.0, 0.85], [2.1, '#52793a', 0.3, 3.6, -1.9, 0.8]], tex: 'leaf', n: 52, core: 0.55 },
+  // 墙外树带 (far model only: ≥ 20 m beyond the wall): few, large cards, same silhouettes
+  outer: { t: [3.4, 0.3], lobes: [[3.4, '#4f7232', 0, 4.8, 0, 0.85], [2.8, '#476a2e', 2.0, 4.1, 1.0, 0.85], [2.7, '#5a7e38', -1.9, 4.3, -1.1, 0.85]], tex: 'leaf', n: 18, size: 1.5, core: 0.6 },
+  outerPine: { t: [4.8, 0.32, '#c4ae9c', 0.05], lobes: [[3.0, '#2f4c32', 0.4, 6.0, 0, 0.55], [2.6, '#36553a', -1.5, 5.0, 0.6, 0.55], [2.0, '#2a4630', 1.2, 7.4, -0.4, 0.55]], tex: 'needle', n: 16, size: 1.5, core: 0.55 },
 };
+const BARK = { willow: 'nature/bark_willow' }; // everything else: nature/bark_brown_02
+
 function treeTemplate(sp) {
-  const [h, r, bark = '#5b4330', lean = 0] = sp.t;
-  const solid = [trunk(h, r, bark, lean)], leaf = [];
-  for (const [lr, col, x, y, z, sy = 1] of sp.lobes) {
-    solid.push(limb(0, h * 0.75, 0, x * 0.8, y - lr * sy * 0.3, z * 0.8, r * 0.5, bark));
-    const core = new THREE.Color(col).multiplyScalar(0.72).getStyle();
-    if (!sp.hang) solid.push(blob(lr * 0.5, core, x, y, z, sy));
-    leaf.push(cards(lr * 1.05, col, x, y, z, sy, sp.n || 44, sp.size || 1.15, sp.hang));
+  const [h, r, bark = '#cfc6b8', lean = 0] = sp.t;
+  const wood = [], core = [], leaf = [], flower = [];
+  if (sp.shrub) {
+    // small shrubs: no bark texture, everything vertex-coloured as before
+    core.push(colored(new THREE.CylinderGeometry(r * 0.7, r, h, 5).translate(0, h / 2, 0), bark));
+    for (const [lr, col, x, y, z, sy = 1] of sp.lobes) {
+      core.push(blob(lr * 0.5, desat(col, 0.3).multiplyScalar(0.72).getStyle(), x, y, z, sy, 1));
+      leaf.push(cards(lr * 1.05, col, x, y, z, sy, sp.n || 44, sp.size || 1.15, false));
+    }
+    return { core: mergeGeometries(core), leaf: mergeGeometries(leaf), tex: sp.tex, shrub: true };
   }
-  return { solid: mergeGeometries(solid), cards: mergeGeometries(leaf), tex: sp.tex };
+  wood.push(trunk(h, r, bark, lean));
+  for (const [lr, col, x, y, z, sy = 1] of sp.lobes) {
+    wood.push(limb(lean * h, h * 0.75, 0, x * 0.8, y - lr * sy * 0.3, z * 0.8, r * 0.5, bark));
+    if (sp.noLeaf) {
+      // 红梅: bare, angular branches carry the flowers — show the wood
+      for (let k = 0; k < (sp.twigs || 6); k++) {
+        const a = rnd() * Math.PI * 2, l = lr * (0.6 + rnd() * 0.5);
+        const x0 = x * 0.8, y0 = y - lr * sy * 0.3, z0 = z * 0.8;
+        const x1 = x0 + Math.cos(a) * l, y1 = y0 + (0.2 + rnd() * 0.7) * l, z1 = z0 + Math.sin(a) * l;
+        wood.push(limb(x0, y0, z0, x1, y1, z1, r * 0.22, bark));
+        if (rnd() < 0.7) wood.push(limb(x1, y1, z1, x1 + Math.cos(a + 0.8) * l * 0.5, y1 + l * 0.35, z1 + Math.sin(a + 0.8) * l * 0.5, r * 0.1, bark));
+      }
+    } else {
+      // dark inner mass: the crown reads as solid shade, light only through its outer gaps
+      if (!sp.fl || sp.core) core.push(blob(lr * (sp.core || 0.3), desat(col, 0.35).multiplyScalar(0.34).getStyle(), x, y, z, sy * 0.9));
+      leaf.push(cards(lr * 1.05, col, x, y, z, sy, Math.round((sp.n || 44) * (sp.fl ? 1.1 : 1) * (sp.leafK ?? 1)), sp.size || 1.15, false, 0));
+    }
+    if (sp.fl) flower.push(cards(lr * 1.1, sp.fl.c, x, y, z, sy, Math.round((sp.n || 44) * sp.fl.k), (sp.size || 1.15) * sp.fl.s, false, 0.6, 0));
+  }
+  return {
+    wood: mergeGeometries(wood), core: core.length ? mergeGeometries(core) : null, leaf: leaf.length ? mergeGeometries(leaf) : null,
+    flower: flower.length ? mergeGeometries(flower) : null, tex: sp.tex,
+  };
 }
 const SPECIES = {
   // vines handled as a SPEC entry below (leaf cards)
-  crops: () => mergeGeometries([blob(0.35, '#86a83e', 0, 0.2, 0, 0.8), blob(0.25, '#e3d14a', 0.3, 0.25, 0, 0.8)]),
+  crops: () => mergeGeometries([blob(0.35, '#86a83e', 0, 0.2, 0, 0.8, 1), blob(0.25, '#e3d14a', 0.3, 0.25, 0, 0.8, 1)]),
 };
 
 // ---------------------------------------------------------------- 垂柳
-// Strand texture: a thin reddish-green twig with alternate lanceolate spring leaves (柳芽).
+// Strand texture: a thin twig with narrow lanceolate leaves (柳叶) hanging close along it, unevenly spaced.
 let STRAND_TEX = null;
 function strandTexture() {
   if (STRAND_TEX) return STRAND_TEX;
-  const c = document.createElement('canvas'); c.width = 64; c.height = 512;
+  const c = document.createElement('canvas'); c.width = 32; c.height = 512;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 64, 512);
-  g.strokeStyle = '#7d6b3a'; g.lineWidth = 1.6;
-  g.beginPath(); g.moveTo(32, 0); for (let y = 0; y <= 512; y += 16) g.lineTo(32 + Math.sin(y * 0.02) * 1.5, y); g.stroke();
-  for (let y = 4; y < 512; y += 6) {
-    const side = (y / 6) % 2 < 1 ? -1 : 1, len = 22 + Math.random() * 10, ang = side * (0.45 + Math.random() * 0.4);
-    const x0 = 32 + Math.sin(y * 0.02) * 1.5;
+  g.clearRect(0, 0, 32, 512);
+  g.strokeStyle = 'rgb(128,118,84)'; g.lineWidth = 1.0;
+  g.beginPath(); g.moveTo(16, 0); for (let y = 0; y <= 512; y += 16) g.lineTo(16 + Math.sin(y * 0.02) * 1.2, y); g.stroke();
+  // 柳叶: narrow, 6–10 cm, close-set along the twig (dense and small, a curtain rather than a ladder)
+  for (let y = 2; y < 512;) {
+    const side = Math.random() < 0.5 ? -1 : 1, len = R(16, 28), ang = side * R(0.12, 0.45);
+    const x0 = 16 + Math.sin(y * 0.02) * 1.2;
     g.save(); g.translate(x0, y); g.rotate(ang);
-    const hue = 68 + Math.random() * 18, lit = 48 + Math.random() * 16;
-    g.fillStyle = `hsl(${hue},${55 + Math.random() * 20}%,${lit}%)`;
-    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(side * 4.5, len * 0.45, 0, len); g.quadraticCurveTo(-side * 2.2, len * 0.5, 0, 0); g.fill();
-    g.strokeStyle = `hsla(${hue},40%,${lit + 15}%,0.6)`; g.lineWidth = 0.6; g.beginPath(); g.moveTo(0, 0); g.lineTo(side * 0.6, len * 0.9); g.stroke();
+    const v = Math.floor(R(150, 250));
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    const wd = R(1.5, 2.4);
+    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(side * wd, len * 0.4, 0, len); g.quadraticCurveTo(-side * wd * 0.5, len * 0.5, 0, 0); g.fill();
     g.restore();
+    y += R(2.5, 6.5);
   }
-  STRAND_TEX = new THREE.CanvasTexture(c);
-  STRAND_TEX.colorSpace = THREE.SRGBColorSpace;
-  STRAND_TEX.wrapT = THREE.RepeatWrapping; STRAND_TEX.anisotropy = 8;
+  STRAND_TEX = bledTexture(c, { repeat: true, cutoff: 0.25 });
   return STRAND_TEX;
 }
 
-// Gnarled trunk: a tapered, bent, lumpy cylinder.
+// Strand ribbons widen with distance (a few pixels wide stays a curtain, not sparkle).
+function strandMaterial() {
+  const mat = a2c(new THREE.MeshStandardMaterial({ vertexColors: true, map: strandTexture(), alphaTest: 0.25, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.35 }));
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aSide;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        { vec3 ww = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+          transformed += aSide * clamp((distance(ww, cameraPosition) - 12.0) / 30.0, 0.0, 1.2); }
+        #endif`);
+  };
+  mat.customProgramCacheKey = () => 'willow-strand';
+  return mat;
+}
+
+// Gnarled trunk: a tapered, bent, lumpy cylinder with a root flare, sunk into the ground.
 function gnarledTrunk(h, r, bark, lean) {
-  const g = new THREE.CylinderGeometry(r * 0.62, r, h, 9, 10); g.deleteAttribute('uv');
+  const sink = 0.4, H = h + sink;
+  const g = new THREE.CylinderGeometry(r * 0.62, r, H, 9, 10);
   const p = g.attributes.position, salt = rnd() * 10;
   for (let i = 0; i < p.count; i++) {
-    let x = p.getX(i), y = p.getY(i) + h / 2, z = p.getZ(i);
-    const t = y / h, ang = Math.atan2(z, x);
+    let x = p.getX(i), y = p.getY(i) + H / 2 - sink, z = p.getZ(i);
+    const t = Math.max(0, y) / h, ang = Math.atan2(z, x);
     const bump = 1 + 0.16 * Math.sin(ang * 3 + t * 7 + salt) + 0.1 * Math.sin(ang * 5 - t * 11);
-    x *= bump; z *= bump;
-    x += Math.sin(t * 2.4 + salt) * h * 0.06 + lean * y * y / h; z += Math.cos(t * 1.9 + salt) * h * 0.05;
+    const flare = 1 + 0.55 * Math.exp(-Math.max(0, y) / 0.35);
+    x *= bump * flare; z *= bump * flare;
+    x += Math.sin(t * 2.4 + salt) * h * 0.06 + lean * Math.max(0, y) ** 2 / h; z += Math.cos(t * 1.9 + salt) * h * 0.05;
     p.setXYZ(i, x, y, z);
   }
   g.computeVertexNormals();
-  return colored(g, bark);
+  return barkTint(g, bark, 2.0);
 }
 
 function willowTemplate() {
   const H = 3.0 + rnd() * 0.4, lean = 0.12;
-  const solid = [gnarledTrunk(H, 0.34, '#4a3a2a', lean)];
+  const bark = '#b4aea4';   // grey-brown, furrowed (the bark scan carries the colour; keep it from going orange)
+  const solid = [gnarledTrunk(H, 0.22, bark, lean)];
   const top = [lean * H, H, 0];
   // main limbs arching up and out (the "head" of a pollarded garden willow)
-  const tips = [];
   for (let k = 0; k < 5; k++) {
-    const a = (k / 5) * Math.PI * 2 + rnd() * 0.6, R = 1.6 + rnd() * 1.2, y = H + 1.6 + rnd() * 1.4;
-    const mid = [top[0] + Math.cos(a) * R * 0.45, H + 1.3 + rnd() * 0.6, Math.sin(a) * R * 0.45];
-    const tip = [top[0] + Math.cos(a) * R, y, Math.sin(a) * R];
-    solid.push(limb(top[0], H - 0.2, top[2], mid[0], mid[1], mid[2], 0.17, '#4a3a2a'));
-    solid.push(limb(mid[0], mid[1], mid[2], tip[0], tip[1], tip[2], 0.1, '#55432f'));
-    tips.push(tip);
+    const a = (k / 5) * Math.PI * 2 + rnd() * 0.6, Rr = 1.6 + rnd() * 1.2, y = H + 1.6 + rnd() * 1.4;
+    const mid = [top[0] + Math.cos(a) * Rr * 0.45, H + 1.3 + rnd() * 0.6, Math.sin(a) * Rr * 0.45];
+    const tip = [top[0] + Math.cos(a) * Rr, y, Math.sin(a) * Rr];
+    solid.push(limb(top[0], H - 0.2, top[2], mid[0], mid[1], mid[2], 0.12, bark, 1.6));
+    solid.push(limb(mid[0], mid[1], mid[2], tip[0], tip[1], tip[2], 0.07, bark, 1.6));
   }
-  // hanging strands (柳条), hundreds of them from the crown dome
-  const pos = [], uv = [], col = [], hangA = [], idx = [];
-  const Rc = 3.3, domeY = H + 2.4, SEG = 6, base = new THREE.Color('#8fae4e');
-  const NS = 440;
-  for (let s = 0; s < NS; s++) {
-    const th = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * Rc;
-    const ax = top[0] + Math.cos(th) * rr, az = Math.sin(th) * rr;
-    const ay = domeY + 1.0 * (1 - (rr / Rc) ** 2) - rnd() * 0.5;
-    const L = (ay - 0.4) * (0.55 + rnd() * 0.42) * (rr / Rc * 0.4 + 0.6);
-    const out = 0.35 + rnd() * 0.4, w = 0.3 + rnd() * 0.06; // ribbon 0.3 m ↔ 64 px, so leaves keep their true ~10 cm shape
-    const yaw = rnd() * Math.PI, sx = Math.cos(yaw) * w / 2, sz = Math.sin(yaw) * w / 2;
-    const tint = 0.85 + rnd() * 0.3, hueShift = rnd();
-    const c = base.clone().offsetHSL((hueShift - 0.5) * 0.04, 0, (rnd() - 0.5) * 0.08).multiplyScalar(tint);
-    const v0 = pos.length / 3;
-    for (let k = 0; k <= SEG; k++) {
-      const t = k / SEG;
-      // arc outward a little at the top, then fall almost straight down
-      const bul = out * Math.sin(Math.min(1, t * 2.2) * Math.PI / 2) * (1 - 0.3 * t);
-      const x = ax + Math.cos(th) * bul, z = az + Math.sin(th) * bul, y = ay - L * t - 0.25 * Math.sin(t * Math.PI) * 0;
-      pos.push(x - sx, y, z - sz, x + sx, y, z + sz);
-      uv.push(0, t * L / 2.4, 1, t * L / 2.4);
-      for (let q = 0; q < 2; q++) col.push(c.r, c.g, c.b);
-      hangA.push(t, t);
-      if (k) { const a = v0 + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  // 柳绿: a yellowish, low-saturation green
+  const Rc = 3.5, domeY = H + 2.4, base = desat('#7f9446', 0.3);
+  const strands = (NS, SEG, wMul) => {
+    // hanging strands (柳条): thin ribbons of unequal length from the crown dome
+    const pos = [], uv = [], col = [], hangA = [], side = [], idx = [];
+    for (let s = 0; s < NS; s++) {
+      const th = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * Rc;
+      const ax = top[0] + Math.cos(th) * rr, az = Math.sin(th) * rr;
+      const ay = domeY + 1.0 * (1 - (rr / Rc) ** 2) - rnd() * 0.5;
+      // 垂丝成帘: the outer strands fall to within about a metre of the ground, inner ones shorter
+      const Ls = (ay - 0.8) * (0.78 + rnd() * 0.22) * (rr / Rc * 0.3 + 0.7);
+      const out = 0.35 + rnd() * 0.4, w = (0.13 + rnd() * 0.03) * wMul; // ribbon ≈ 14 cm ↔ 32 px: leaves keep their true ~8–12 cm shape
+      const yaw = rnd() * Math.PI, sx = Math.cos(yaw) * w / 2, sz = Math.sin(yaw) * w / 2;
+      const inner = 0.6 + 0.4 * (rr / Rc);                   // strands deep inside the curtain are shaded
+      const c = base.clone().offsetHSL((rnd() - 0.5) * 0.04, 0, (rnd() - 0.5) * 0.08).multiplyScalar((0.85 + rnd() * 0.3) * inner);
+      const v0 = pos.length / 3, vo = rnd() * 4;
+      for (let k = 0; k <= SEG; k++) {
+        const t = k / SEG;
+        // arc outward a little at the top, then fall almost straight down
+        const bul = out * Math.sin(Math.min(1, t * 2.2) * Math.PI / 2) * (1 - 0.3 * t);
+        const x = ax + Math.cos(th) * bul, z = az + Math.sin(th) * bul, y = ay - Ls * t;
+        pos.push(x - sx, y, z - sz, x + sx, y, z + sz);
+        side.push(-sx, 0, -sz, sx, 0, sz);
+        uv.push(0, vo + t * Ls / 2.2, 1, vo + t * Ls / 2.2);
+        for (let q = 0; q < 2; q++) col.push(c.r, c.g, c.b);
+        hangA.push(t, t);
+        if (k) { const a = v0 + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      }
     }
-  }
-  const cards = new THREE.BufferGeometry();
-  cards.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  cards.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  cards.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  cards.setAttribute('aHang', new THREE.Float32BufferAttribute(hangA, 1));
-  cards.setIndex(idx);
-  // normals pointing outward from the crown axis, so the curtain is lit like foliage
-  const nrm = new Float32Array(pos.length);
-  for (let i = 0; i < pos.length; i += 3) {
-    const dx = pos[i] - top[0], dz = pos[i + 2], l = Math.hypot(dx, dz) || 1;
-    nrm[i] = dx / l * 0.8; nrm[i + 1] = 0.45; nrm[i + 2] = dz / l * 0.8;
-  }
-  cards.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  return { solid: mergeGeometries(solid), cards, strand: true };
+    const cardsG = new THREE.BufferGeometry();
+    cardsG.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    cardsG.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    cardsG.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    cardsG.setAttribute('aHang', new THREE.Float32BufferAttribute(hangA, 1));
+    cardsG.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 3));
+    cardsG.setIndex(idx);
+    // normals pointing outward from the crown axis, so the curtain is lit like foliage
+    const nrm = new Float32Array(pos.length);
+    for (let i = 0; i < pos.length; i += 3) {
+      const dx = pos[i] - top[0], dz = pos[i + 2], l = Math.hypot(dx, dz) || 1;
+      nrm[i] = dx / l * 0.8; nrm[i + 1] = 0.45; nrm[i + 2] = dz / l * 0.8;
+    }
+    cardsG.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  return cardsG;
+  };
+  const cardsG = strands(800, 6, 1), cardsFar = strands(300, 3, 2.3);
+  // crown cap: leafy sprays over the dome, so the tree still reads as a crown from above
+  const cap = cards(Rc * 0.95, '#8e9e58', top[0], domeY + 0.2, 0, 0.42, 72, 0.5, false, 0.8);
+  return { solid: mergeGeometries(solid), cards: cardsG, cardsFar, cap, strand: true };
 }
 
-const LAND_TREE = new Set(['willow', 'pear', 'haitang', 'peach', 'apricot', 'plum', 'pine', 'wutong', 'mulberry', 'osmanthus', 'generic']);
+const LAND_TREE = new Set(['willow', 'pear', 'haitang', 'peach', 'apricot', 'plum', 'pine', 'wutong', 'mulberry', 'osmanthus', 'generic', 'outer', 'outerPine']);
+// rough crown radius per species (for the canopy shade map on the ground)
+const CROWN = { willow: 4.4, pine: 3.8, wutong: 5.4, generic: 4.6, mulberry: 2.8, osmanthus: 2.4, pear: 2.6, haitang: 3.0, peach: 2.2, apricot: 2.4, plum: 1.8, bamboo: 1.2, banana: 1.6 };
+
+// Rasterise crowns into a soft 1 texel / m density map consumed by the terrain and grass shaders.
+function buildCanopyMap(buckets) {
+  const { W, D } = CANOPY_GRID, a = new Float32Array(W * D);
+  const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  for (const [type, mats] of Object.entries(buckets)) {
+    const cr = CROWN[type]; if (!cr) continue;
+    for (const m of mats) {
+      m.decompose(p, q, s);
+      const r = cr * s.x, cx = p.x + W / 2, cz = p.z + D / 2, k = type === 'bamboo' ? 0.35 : 0.85;
+      if (cx < -r || cz < -r || cx > W + r || cz > D + r) continue;
+      for (let z = Math.max(0, Math.floor(cz - r)); z <= Math.min(D - 1, Math.ceil(cz + r)); z++)
+        for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(W - 1, Math.ceil(cx + r)); x++) {
+          const d = Math.hypot(x + 0.5 - cx, z + 0.5 - cz) / r;
+          if (d < 1) a[z * W + x] += k * (1 - d * d);
+        }
+    }
+  }
+  const d8 = new Uint8Array(W * D * 4);
+  for (let i = 0; i < W * D; i++) { const v = Math.min(255, Math.round((1 - Math.exp(-a[i] * 1.4)) * 255)); d8[i * 4] = v; d8[i * 4 + 3] = 255; }
+  const t = new THREE.DataTexture(d8, W, D, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+  groundUniforms.uCanopy.value = t;
+}
 
 export function buildFlora(requests, exclusions) {
   const group = new THREE.Group(); group.name = 'flora';
+  const umw = group.updateMatrixWorld.bind(group);
+  group.updateMatrixWorld = (force) => { if (lodCam) for (const u of LODS) u(lodCam.position); umw(force); };
   const buckets = {}; // type -> [matrix]
   const push = (type, m) => (buckets[type] ||= []).push(m);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), Pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
@@ -367,7 +804,7 @@ export function buildFlora(requests, exclusions) {
   }
   // hills: pines and mixed woods
   for (const h of L.hills) {
-    const n = Math.round(h.r * h.r * 0.03);
+    const n = Math.round(h.r * h.r * 0.055);
     for (let i = 0; i < n; i++) {
       const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * h.r * 1.1;
       const x = h.x + Math.cos(a) * r, z = h.z + Math.sin(a) * r;
@@ -376,18 +813,82 @@ export function buildFlora(requests, exclusions) {
       emit(rnd() < 0.5 ? 'pine' : 'generic', x, z, { scale: 0.7 + rnd() * 0.5 });
     }
   }
-  // general scatter
-  for (let i = 0; i < 480; i++) {
+  // Groves instead of an even sprinkle: real gardens mass trees in clumps with an understorey,
+  // leaving open lawns only in front of halls and by the water.
+  const pathNear = (x, z) => { let d = Infinity; for (const p of L.paths) d = Math.min(d, polyDist(x, z, p)); return d; };
+  const okTree = (x, z) => onLand(x, z) && !blocked(x, z, 4) && pathNear(x, z) > 3.5 && Math.abs(x) < 172 && Math.abs(z) < 142;
+  for (let g = 0; g < 110; g++) {
+    const cx = (rnd() * 2 - 1) * 168, cz = (rnd() * 2 - 1) * 138;
+    if (!okTree(cx, cz)) continue;
+    const kind = rnd(), n = 6 + Math.floor(rnd() * 12), Rr = 7 + rnd() * 10;
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * Rr, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+      if (!okTree(x, z)) continue;
+      const q = rnd();
+      const type = kind < 0.35 ? (q < 0.8 ? 'generic' : 'wutong') : kind < 0.55 ? (q < 0.75 ? 'pine' : 'generic') : kind < 0.7 ? (q < 0.6 ? 'mulberry' : 'generic') : kind < 0.85 ? (q < 0.6 ? 'peach' : 'generic') : (q < 0.5 ? 'willow' : 'generic');
+      emit(type, x, z, { scale: 0.65 + rnd() * 0.65 });
+      // understorey under the grove
+      if (rnd() < 0.8) emit(rnd() < 0.6 ? 'osmanthus' : 'generic', x + (rnd() - 0.5) * 5, z + (rnd() - 0.5) * 5, { scale: 0.3 + rnd() * 0.2 });
+    }
+  }
+  for (let i = 0; i < 290; i++) {
     const x = (rnd() * 2 - 1) * 172, z = (rnd() * 2 - 1) * 142;
-    if (!onLand(x, z) || blocked(x, z, 4)) continue;
-    let near = Infinity; for (const p of L.paths) near = Math.min(near, polyDist(x, z, p));
-    if (near < 4) continue;
+    if (!okTree(x, z)) continue;
     const r = rnd();
     emit(r < 0.45 ? 'generic' : r < 0.6 ? 'pine' : r < 0.72 ? 'peach' : r < 0.82 ? 'willow' : r < 0.9 ? 'wutong' : 'pear', x, z, { scale: 0.7 + rnd() * 0.6 });
   }
+  // shrub hedges along path verges and at the foot of the garden walls
+  for (const p of L.paths) for (let k = 0; k < p.length - 1; k++) {
+    const [ax, az] = p[k], [bx, bz] = p[k + 1], len = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / len, nz = (bx - ax) / len;
+    for (let d = rnd() * 6; d < len; d += 4 + rnd() * 7) for (const side of [-1, 1]) {
+      if (rnd() < 0.45) continue;
+      const off = 2.6 + rnd() * 2.5, x = ax + (bx - ax) * (d / len) + nx * side * off, z = az + (bz - az) * (d / len) + nz * side * off;
+      if (onLand(x, z) && !blocked(x, z, 1.5)) emit(rnd() < 0.5 ? 'osmanthus' : 'generic', x, z, { scale: 0.28 + rnd() * 0.18 });
+    }
+  }
+  for (let i = 0; i < 520; i++) {
+    const t = rnd() * 4, u = (rnd() * 2 - 1);
+    const x = t < 2 ? u * 172 : (t < 3 ? -1 : 1) * (172 - rnd() * 4), z = t < 2 ? (t < 1 ? -1 : 1) * (142 - rnd() * 4) : u * 142;
+    if (onLand(x, z) && !blocked(x, z, 2)) emit(rnd() < 0.3 ? 'pine' : rnd() < 0.6 ? 'osmanthus' : 'generic', x, z, { scale: 0.3 + rnd() * 0.5 });
+  }
+  // 墙外: a loose fringe of field trees and scrub 20–120 m outside the wall, as a middle distance
+  // (not the garden's planting — kept clear of the main gate approach and the two dirt roads).
+  {
+    const [x0, x1] = L.bounds.x, [z0, z1] = L.bounds.z;
+    const outsideOk = (x, z) => {
+      const dx = Math.max(x0 - x, x - x1, 0), dz = Math.max(z0 - z, z - z1, 0), d = Math.hypot(dx, dz);
+      if (d < 20 || d > 120) return false;
+      if (z > z1 && Math.abs(x - 4 * Math.sin(z * 0.013)) < 14) return false;           // road through the main gate
+      if (Math.abs(z - (z1 + 18) - 3 * Math.sin(x * 0.011)) < 9) return false;          // road along the south wall
+      if (z > z1 && Math.abs(x - 150) < 14) return false;                               // east gate
+      return waterDepthMetric(x, z) < -3;
+    };
+    const emitOut = (type, x, z, scale) => {
+      Q.setFromAxisAngle(up, rnd() * Math.PI * 2); S.setScalar(scale);
+      Pv.set(x, groundHeight(x, z) - 0.2, z); push(type, M.compose(Pv, Q, S).clone());
+    };
+    // 墙外树带: a continuous belt of field trees, densest just beyond the wall and thinning toward
+    // 120 m, drawn with the far model only ('outer' / 'outerPine': few big cards, dark core).
+    let made = 0;
+    for (let g = 0; g < 20000 && made < 1000; g++) {
+      const cx = (rnd() * 2 - 1) * (x1 + 120), cz = (rnd() * 2 - 1) * (z1 + 120);
+      if (!outsideOk(cx, cz)) continue;
+      const d = Math.hypot(Math.max(x0 - cx, cx - x1, 0), Math.max(z0 - cz, cz - z1, 0));
+      if (rnd() > Math.exp(-(d - 20) / 32)) continue;
+      const n = 2 + Math.floor(rnd() * 4), pine = rnd() < 0.22;
+      for (let i = 0; i < n; i++) {
+        const x = cx + (rnd() - 0.5) * 16, z = cz + (rnd() - 0.5) * 16;
+        if (!outsideOk(x, z)) continue;
+        emitOut(pine && rnd() < 0.8 ? 'outerPine' : 'outer', x, z, 0.9 + rnd() * 0.6);
+        made++;
+      }
+    }
+  }
+
+  buildCanopyMap(buckets);
 
   // Record flowering trees and flower beds for petals / butterflies.
-  const BLOSSOM = { peach: '#f3b3c3', apricot: '#f5b6a6', pear: '#f7f4ec', haitang: '#e98a9a', plum: '#d4364c' };
+  const BLOSSOM = { peach: '#efc7cf', apricot: '#f2dcd6', pear: '#f5f3ec', haitang: '#f0d2d4', plum: '#cf3048' };
   const pe = new THREE.Vector3(), ps = new THREE.Vector3(), pq = new THREE.Quaternion();
   for (const [type, color] of Object.entries(BLOSSOM)) {
     for (const m of buckets[type] || []) {
@@ -404,7 +905,24 @@ export function buildFlora(requests, exclusions) {
 
   // Build instanced meshes ---------------------------------------------------------
   const vcBase = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  const barkMat = (type, wind) => windify(triplanarPBR(new THREE.MeshStandardMaterial({ vertexColors: true }), BARK[type] || 'nature/bark_brown_02',
+    { scale: type === 'willow' ? 0.9 : 1.1, rough: 1, normalScale: 0.9, key: 'bark' }), wind);
+  const cardMat = (map, wind, extra = {}) => foliageLit(windify(a2c(new THREE.MeshStandardMaterial({
+    vertexColors: true, map, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.85, envMapIntensity: 0.6, ...extra,
+  })), wind));
   const cardTex = {};
+  const texFor = (kind) => (cardTex[kind] ||= kind === 'needle' || kind === 'blossom' ? foliageTexture(kind) : broadleafTexture(kind));
+  const add = (geo, mat, mats, { shadow = true, jitter = 0, snow, name = '' } = {}) => {
+    const im = new THREE.InstancedMesh(geo, mat, mats.length);
+    mats.forEach((m, i) => im.setMatrixAt(i, m));
+    im.castShadow = shadow; im.receiveShadow = true;
+    if (jitter) jitterInstances(im, mats.length, jitter);
+    if (snow !== undefined) im.userData.snowAmt = snow;
+    if (mat.alphaTest > 0 || /-core$/.test(name)) skipOverridePasses(im);
+    im.name = name;
+    group.add(im);
+    return im;
+  };
   for (const [type, mats] of Object.entries(buckets)) {
     if (type === 'willow') {
       // two template variants so neighbouring willows differ
@@ -412,35 +930,31 @@ export function buildFlora(requests, exclusions) {
       for (const part of half) {
         if (!part.length) continue;
         const tpl = willowTemplate();
-        const sm = new THREE.InstancedMesh(tpl.solid, windify(vcBase.clone(), { ...WIND.willow, droop: 0, amp: 0.05 }), part.length);
-        const cm = new THREE.InstancedMesh(tpl.cards, foliageLit(windify(new THREE.MeshStandardMaterial({
-          vertexColors: true, map: strandTexture(), alphaTest: 0.12, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.25,
-        }), { ...WIND.willow, hangAttr: true })), part.length);
-        part.forEach((m, i) => { sm.setMatrixAt(i, m); cm.setMatrixAt(i, m); });
-        sm.castShadow = cm.castShadow = true; sm.receiveShadow = cm.receiveShadow = true;
-        group.add(sm, cm);
+        add(tpl.solid, barkMat('willow', { ...WIND.willow, droop: 0, amp: 0.05 }), part, { snow: 0.7, name: 'willow-wood' });
+        const smat = foliageLit(windify(strandMaterial(), { ...WIND.willow, hangAttr: true }), { trans: 0.22 });
+        const sn = add(tpl.cards, smat, part, { name: 'willow-strands' }), sf = add(tpl.cardsFar, smat, part, { name: 'willow-strands-far' });
+        lodSet(part, [sn], [sf], 55, [[0.08, 0.05]]);
+        add(tpl.cap, cardMat(texFor('small'), WIND.willow, { roughness: 1 }), part, { jitter: 0.08, snow: 0.5, name: 'willow-cap' });
       }
     } else if (SPEC[type]) {
-      const tpl = treeTemplate(SPEC[type]);
-      const sm = new THREE.InstancedMesh(tpl.solid, windify(vcBase.clone(), WIND[type]), mats.length);
-      const cm = new THREE.InstancedMesh(tpl.cards, foliageLit(windify(new THREE.MeshStandardMaterial({
-        vertexColors: true, map: (cardTex[tpl.tex] ||= foliageTexture(tpl.tex)), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9,
-      }), WIND[type])), mats.length);
-      mats.forEach((m, i) => { sm.setMatrixAt(i, m); cm.setMatrixAt(i, m); });
-      sm.castShadow = cm.castShadow = true; sm.receiveShadow = cm.receiveShadow = true;
-      cm.userData.snowAmt = type === 'plum' ? 0 : 0.55; sm.userData.snowAmt = 0.7;
-      group.add(sm, cm);
+      const sp = SPEC[type], tpl = treeTemplate(sp);
+      if (tpl.shrub) {
+        add(tpl.core, windify(vcBase.clone(), WIND[type]), mats, { snow: 0.7 });
+        add(tpl.leaf, cardMat(texFor(tpl.tex), WIND[type]), mats, { jitter: 0.06, snow: 0.55 });
+        continue;
+      }
+      add(tpl.wood, barkMat(type, WIND[type]), mats, { snow: 0.7, name: type + '-wood' });
+      if (tpl.core) add(tpl.core, windify(vcBase.clone(), WIND[type]), mats, { shadow: false, snow: 0.6, name: type + '-core' });
+      if (tpl.leaf) add(tpl.leaf, cardMat(texFor(tpl.tex), WIND[type]), mats, { jitter: 0.08, snow: 0.55, name: type + '-leaf' });
+      if (tpl.flower) add(tpl.flower, cardMat(blossomTexture(sp.fl.kind || type), WIND[type], { roughness: 0.8 }), mats, { jitter: 0.07, snow: type === 'plum' ? 0 : 0.4, name: type + '-flower' });
     } else if (SPECIES[type]) {
       const geo = SPECIES[type]();
       const mat = WIND[type] ? windify(vcBase.clone(), WIND[type]) : vcBase;
-      const im = new THREE.InstancedMesh(geo, mat, mats.length);
-      mats.forEach((m, i) => im.setMatrixAt(i, m));
-      im.castShadow = LAND_TREE.has(type); im.receiveShadow = true;
-      group.add(im);
+      const im = add(geo, mat, mats, { shadow: LAND_TREE.has(type) });
     }
   }
   if (buckets.bamboo) group.add(...bambooMeshes(buckets.bamboo));
-  if (buckets.banana) group.add(cardMesh(buckets.banana, 'banana'));
+  if (buckets.banana) group.add(cardMesh(buckets.banana, 'banana'), bananaStemMesh(buckets.banana));
   // 芦苇: in snow the plumes frost over on every face (荻芦夜雪)
   if (buckets.reed) { const rm = cardMesh(buckets.reed, 'reed'); rm.userData.snowAmt = 0.6; rm.userData.snowAll = true; group.add(rm); }
   if (buckets.lotus) { const lm = lotusMeshes(buckets.lotus); lm.forEach((o) => (o.userData.lotus = true)); group.add(...lm); }
@@ -448,60 +962,283 @@ export function buildFlora(requests, exclusions) {
   return group;
 }
 
+
+// ---------------------------------------------------------------- 翠竹 (潇湘馆 "有千百竿翠竹遮映")
+// Three culm templates. Each culm: 6-sided tube with one ring per node (slightly swollen there, so
+// the internodes read as gently waisted), tapering, arching outward near the top; thin branchlets
+// from the nodes of the upper half carry 40–70 sprays of small lanceolate leaves.
+const BAMBOO_V = [
+  { H: 8.4, r: 0.028 }, { H: 7.0, r: 0.024 }, { H: 9.6, r: 0.033 },
+];
+function bambooTemplate(v) {
+  const { H, r: r0 } = BAMBOO_V[v];
+  const bendA = rnd() * Math.PI * 2, bendK = 0.05 + rnd() * 0.06, bx = Math.cos(bendA), bz = Math.sin(bendA);
+  const center = (y) => { const t = Math.max(0, y) / H, o = bendK * H * t ** 2.6; return [bx * o + Math.sin(t * 5 + v) * 0.02, Math.min(y, H) - o * o * 0.15 / H, bz * o]; };
+  const radius = (y) => r0 * (1 - 0.6 * Math.pow(Math.max(0, y) / H, 1.4));
+  // node heights: short internodes at the base, ~38 cm mid-culm, a little shorter near the top
+  const ys = [-0.3, 0]; let y = 0;
+  while (y < H - 0.1) { const t = y / H; y += Math.max(0.18, 0.2 + 0.18 * Math.sin(Math.min(1, t * 1.8) * Math.PI / 2) - 0.08 * Math.max(0, t - 0.7) / 0.3 + (rnd() - 0.5) * 0.04); ys.push(Math.min(y, H)); }
+  const cLow = new THREE.Color('#8c8d5c'), cMid = new THREE.Color('#6b8049'), cTop = new THREE.Color('#506a3e'), cc = new THREE.Color();
+  const tint = (t) => (t < 0.45 ? cc.copy(cLow).lerp(cMid, sstep(0.0, 0.45, t)) : cc.copy(cMid).lerp(cTop, sstep(0.45, 1, t)));
+  const G = () => ({ pos: [], nrm: [], uv: [], col: [], at: [], idx: [] });
+  // culm tube through the given node rings (one ring per node near, every few nodes far)
+  const tube = (g, ks, SIDES, bulge) => {
+    ks.forEach((k, n) => {
+      const yy = ys[k], [cx, cy, cz] = center(yy), node = bulge && k >= 1 && k < ys.length - 1 ? 1.07 : 1.0, rr = radius(yy) * node, t = Math.max(0, yy) / H;
+      tint(t);
+      const b0 = g.pos.length / 3;
+      for (let j = 0; j <= SIDES; j++) {
+        const a = (j / SIDES) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        g.pos.push(cx + ca * rr, cy, cz + sa * rr); g.nrm.push(ca, 0, sa); g.uv.push(j / SIDES, k - 1); g.col.push(cc.r, cc.g, cc.b); g.at.push(t);
+      }
+      if (n) { const b = b0 - (SIDES + 1); for (let j = 0; j < SIDES; j++) { const a0 = b + j, a1 = a0 + SIDES + 1; g.idx.push(a0, a1, a0 + 1, a0 + 1, a1, a1 + 1); } }
+    });
+  };
+  const near = G(), far = G();
+  tube(near, ys.map((_, k) => k), 5, true);
+  const farKs = ys.map((_, k) => k).filter((k) => k <= 1 || k === ys.length - 1 || k % 4 === 0);
+  tube(far, farKs, 3, false);
+  // branchlets (3-sided, 6 tris) from the nodes of the upper half, alternating sides
+  const leafSpots = [];
+  let side = rnd() * Math.PI * 2;
+  for (let k = 2; k < ys.length; k++) {
+    const yy = ys[k]; if (yy < H * 0.48) continue;
+    side += Math.PI + (rnd() - 0.5) * 0.9;
+    const [cx, cy, cz] = center(yy), t = yy / H;
+    const len = (0.45 + rnd() * 0.55) * (1.15 - 0.5 * t), el = 0.35 + rnd() * 0.4;
+    const dx = Math.cos(side) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(side) * Math.cos(el);
+    const p1 = [cx + dx * len, cy + dy * len - len * len * 0.15, cz + dz * len];
+    const g = near, b = g.pos.length / 3, tw = 0.006;
+    tint(t);
+    for (let e = 0; e < 2; e++) {
+      const P = e ? p1 : [cx, cy, cz], w = e ? tw * 0.4 : tw;
+      for (let j = 0; j < 3; j++) {
+        const a = j / 3 * Math.PI * 2; const ox = -Math.sin(side) * Math.cos(a) * w, oz = Math.cos(side) * Math.cos(a) * w, oy = Math.sin(a) * w;
+        g.pos.push(P[0] + ox, P[1] + oy, P[2] + oz); g.nrm.push(ox / w, oy / w, oz / w); g.uv.push(0.5, 0.5); g.col.push(cc.r * 0.9, cc.g * 0.9, cc.b * 0.9); g.at.push(t);
+      }
+    }
+    for (let j = 0; j < 3; j++) { const j1 = (j + 1) % 3; g.idx.push(b + j, b + 3 + j, b + j1, b + j1, b + 3 + j, b + 3 + j1); }
+    const nS = 3 + Math.floor(rnd() * 3);
+    for (let s = 0; s < nS; s++) { const f = 0.35 + 0.65 * (s + rnd() * 0.5) / nS; leafSpots.push([cx + (p1[0] - cx) * f, cy + (p1[1] - cy) * f, cz + (p1[2] - cz) * f, t]); }
+  }
+  // crown tip sprays
+  for (let s = 0; s < 12; s++) { const yy = H * (0.8 + rnd() * 0.2), [cx, cy, cz] = center(yy); leafSpots.push([cx + (rnd() - 0.5) * 0.3, cy, cz + (rnd() - 0.5) * 0.3, yy / H]); }
+  const culmGeo = (g) => {
+    const c = new THREE.BufferGeometry();
+    c.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+    c.setAttribute('normal', new THREE.Float32BufferAttribute(g.nrm, 3));
+    c.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
+    c.setAttribute('color', new THREE.Float32BufferAttribute(g.col, 3));
+    c.setAttribute('aT', new THREE.Float32BufferAttribute(g.at, 1));
+    c.setIndex(g.idx);
+    return c;
+  };
+  // leaf sprays: a card hanging from its attachment point, random yaw, tipped outward
+  const [ax, , az] = center(H * 0.75);
+  const sprays = (spots, mul) => {
+    const lp = [], ln = [], luv = [], lc = [], lC = [], lK = [], li = [];
+    for (const [px, py, pz, t] of spots) {
+      const s = (0.22 + rnd() * 0.13) * (0.9 + 0.35 * t) * mul, yaw = rnd() * Math.PI * 2, rx = Math.cos(yaw), rz = Math.sin(yaw);
+      const out = 0.35 + rnd() * 1.3; // how far the spray tips away from vertical (many held out almost level)
+      const dX = -rz * out, dZ = rx * out, dY = -1, dl = Math.hypot(dX, dY, dZ);
+      const cell = Math.floor(rnd() * 4), u0 = (cell % 2) * 0.5, v1 = 1 - Math.floor(cell / 2) * 0.5;
+      const corners = [[-0.5, 0], [0.5, 0], [-0.5, 1], [0.5, 1]];
+      const b = lp.length / 3;
+      let ox = px - ax, oz = pz - az; const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol;
+      const n = new THREE.Vector3(ox * 0.8, 0.55, oz * 0.8).normalize();
+      const shade = (0.62 + 0.38 * sstep(0.45, 1.0, t)) * (0.88 + rnd() * 0.24), k = rnd();
+      for (const [cxk, cyk] of corners) {
+        lp.push(px + rx * cxk * s + dX / dl * cyk * s, py + dY / dl * cyk * s, pz + rz * cxk * s + dZ / dl * cyk * s);
+        ln.push(n.x, n.y, n.z); luv.push(u0 + (cxk + 0.5) * 0.5, v1 - cyk * 0.5); lc.push(shade, shade, shade); lC.push(px, py, pz); lK.push(k);
+      }
+      li.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    }
+    const leaves = new THREE.BufferGeometry();
+    leaves.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
+    leaves.setAttribute('normal', new THREE.Float32BufferAttribute(ln, 3));
+    leaves.setAttribute('uv', new THREE.Float32BufferAttribute(luv, 2));
+    leaves.setAttribute('color', new THREE.Float32BufferAttribute(lc, 3));
+    leaves.setAttribute('aC', new THREE.Float32BufferAttribute(lC, 3));
+    leaves.setAttribute('aK', new THREE.Float32BufferAttribute(lK, 1));
+    leaves.setIndex(li);
+    return leaves;
+  };
+  // far: a third of the sprays, each ~1.75× larger (same canopy coverage, far fewer tiny triangles)
+  const farSpots = leafSpots.filter((_, i) => i % 3 === 0);
+  return { culm: culmGeo(near), leaves: sprays(leafSpots, 1), culmFar: culmGeo(far), leavesFar: sprays(farSpots, 1.75) };
+}
+
+// Culm shading: lichen-grey mottling on the lower culm, node scars, the white powder ring under each node.
+function culmMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ map: culmTexture(), vertexColors: true, roughness: 0.5, envMapIntensity: 0.8 });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aT; varying float vT; varying float vSeed;')
+      .replace('#include <uv_vertex>', `#include <uv_vertex>
+        vT = aT;
+        #ifdef USE_INSTANCING
+          vSeed = dot(instanceMatrix[3].xz, vec2(0.173, 0.291));
+        #else
+          vSeed = 0.0;
+        #endif`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying float vT; varying float vSeed;
+        float cuH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float cuN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+          return mix(mix(cuH(i), cuH(i+vec2(1,0)), f.x), mix(cuH(i+vec2(0,1)), cuH(i+vec2(1,1)), f.x), f.y); }`)
+      .replace('#include <map_fragment>', `vec4 cuT = texture2D(map, vMapUv); diffuseColor.rgb *= cuT.r * 1.08;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec2 sp = vec2(vMapUv.x * 7.0 + vSeed * 3.1, vMapUv.y * 2.2 + vSeed * 7.7);
+          float spot = smoothstep(0.58, 0.78, cuN(sp) * 0.7 + cuN(sp * 3.1) * 0.3) * (1.0 - smoothstep(0.12, 0.5, vT));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.33, 0.27), spot * 0.75);
+          diffuseColor.rgb *= 1.0 - cuT.b * 0.45;
+          float pw = 0.25 + 0.3 * cuH(vec2(floor(vMapUv.y), vSeed));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.53, 0.48), cuT.a * pw * (1.0 - 0.7 * smoothstep(0.5, 1.0, vT))); }`);
+  };
+  mat.customProgramCacheKey = () => 'bamboo-culm';
+  return mat;
+}
+// Leaf sprays thin out with distance (each survivor grows to keep the canopy's coverage).
+function bambooLeafMaterial() {
+  const mat = a2c(new THREE.MeshStandardMaterial({ map: bambooLeafTexture(), vertexColors: true, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.7, envMapIntensity: 0.6 }));
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aC; attribute float aK;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        { vec3 lw = (modelMatrix * instanceMatrix * vec4(aC, 1.0)).xyz;
+          float farF = smoothstep(30.0, 140.0, distance(lw, cameraPosition));
+          float keepF = 1.0 - 0.6 * farF;
+          float ls = aK < keepF ? (1.0 + 0.45 * farF) / sqrt(keepF) : 0.0;
+          transformed = aC + (transformed - aC) * ls; }
+        #endif`);
+  };
+  mat.customProgramCacheKey = () => 'bamboo-leaf';
+  return mat;
+}
+
 function bambooMeshes(mats) {
-  const culm = new THREE.CylinderGeometry(0.035, 0.05, 8, 5); culm.translate(0, 4, 0);
-  const cm = new THREE.InstancedMesh(culm, windify(new THREE.MeshStandardMaterial({ color: '#7f9a52', roughness: 0.6 }), WIND.bamboo), mats.length);
-  const leafGeo = radialNormals(mergeGeometries([new THREE.PlaneGeometry(1.8, 3.6).translate(0, 6.4, 0), new THREE.PlaneGeometry(1.8, 3.6).rotateY(Math.PI / 2).translate(0, 6.4, 0)]), 5.2);
-  const lm = new THREE.InstancedMesh(leafGeo, foliageLit(windify(new THREE.MeshStandardMaterial({ map: leafTexture('bamboo'), color: '#e2e8d6', alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.8 }), WIND.bamboo)), mats.length);
-  const lean = new THREE.Matrix4();
-  mats.forEach((m, i) => {
-    lean.makeRotationZ((rnd() - 0.5) * 0.12);
-    const mm = m.clone().multiply(lean);
-    cm.setMatrixAt(i, mm); lm.setMatrixAt(i, mm);
+  const out = [];
+  const groups = [[], [], []];
+  const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), tilt = new THREE.Quaternion(), ax = new THREE.Vector3();
+  for (const m of mats) {
+    m.decompose(p, q, s);
+    // each culm leans its own way (a few degrees), heights/diameters vary per culm
+    const a = rnd() * Math.PI * 2; ax.set(Math.cos(a), 0, Math.sin(a));
+    tilt.setFromAxisAngle(ax, rnd() * 0.12);
+    const sc = 0.82 + rnd() * 0.32;
+    p.y -= 0.05;
+    groups[Math.floor(rnd() * 3)].push(new THREE.Matrix4().compose(p, tilt.multiply(q), s.setScalar(sc)));
+  }
+  const culmMat = windify(culmMaterial(), WIND.bamboo);
+  const leafMat = foliageLit(windify(bambooLeafMaterial(), { ...WIND.bamboo, ...LEAF_FLUTTER }), { trans: 0.35 });
+  groups.forEach((list, v) => {
+    if (!list.length) return;
+    const tpl = bambooTemplate(v);
+    const mk = (geo, mat, name, snow) => {
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      im.castShadow = im.receiveShadow = true; im.userData.snowAmt = snow; im.name = name;
+      skipOverridePasses(im); out.push(im);
+      return im;
+    };
+    const cm = mk(tpl.culm, culmMat, 'bamboo-culms', 0.3), lm = mk(tpl.leaves, leafMat, 'bamboo-leaves', 0.5);
+    const cf = mk(tpl.culmFar, culmMat, 'bamboo-culms-far', 0.3), lf = mk(tpl.leavesFar, leafMat, 'bamboo-leaves-far', 0.5);
+    lodSet(list, [cm, lm], [cf, lf], 40, [[0.1, 0.04], [0.09, 0.05]]);
   });
-  cm.castShadow = lm.castShadow = true;
-  return [cm, lm];
+  return out;
 }
 
 function cardMesh(mats, kind) {
   let geo;
   if (kind === 'banana') {
     // 芭蕉: a sheathed pseudostem and broad leaves that arch out and droop, split along the veins by wind.
+    // (the pseudostem is its own mesh, see bananaStemMesh)
     const parts = [];
-    const stem = new THREE.CylinderGeometry(0.11, 0.17, 2.2, 8).translate(0, 1.1, 0); stem.deleteAttribute('uv');
-    stem.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(stem.attributes.position.count * 2).fill(0.02), 2));
-    parts.push(stem.toNonIndexed());
     const nL = 9;
     for (let k = 0; k < nL; k++) {
-      const len = 2.0 + rnd() * 0.7, wid = 0.85 + rnd() * 0.2, segs = 12;
-      const g = new THREE.PlaneGeometry(wid, len, 2, segs); g.translate(0, len / 2, 0);
+      const len = 2.0 + rnd() * 0.7, wid = 0.85 + rnd() * 0.2, segs = 14;
+      const g = new THREE.PlaneGeometry(wid, len, 6, segs); g.translate(0, len / 2, 0);
       const pa = g.attributes.position;
-      const rise = 0.9 + rnd() * 0.5, droop = 1.1 + rnd() * 0.6;
+      const rise = 0.9 + rnd() * 0.5, droop = 1.05 + rnd() * 0.55;
       for (let i = 0; i < pa.count; i++) {
-        const x = pa.getX(i), y = pa.getY(i), t = y / len;
-        // arc: leaves rise then bend over; slight V fold along the midrib
-        const ang = rise * (1 - t) * 0.6 + (Math.PI / 2 - rise * 0.6) * 0 + t * droop;
+        const x = pa.getX(i), y = pa.getY(i), t = y / len, ax = Math.abs(x) / (wid / 2);
+        // arc: leaves rise then bend over; a grooved midrib with the two halves sagging toward the margin
+        // (more so toward the tip), and a ripple along the edge
+        const ang = rise * (1 - t) * 0.6 + t * droop;
         const zz = Math.sin(ang * t) * y * 0.9, yy = Math.cos(ang * t) * y * 0.9;
-        pa.setXYZ(i, x, yy, zz + Math.abs(x) * 0.25);
+        const groove = 0.035 * Math.exp(-ax * ax * 30), sag = ax * ax * (0.1 + 0.22 * t);
+        pa.setXYZ(i, x * (1 - 0.12 * ax * t), yy - sag + groove * 0.5 + Math.sin(y * 9 + k) * 0.03 * ax, zz + Math.abs(x) * 0.18 - groove);
       }
       g.computeVertexNormals();
       const tilt = new THREE.Matrix4().makeRotationX(0.35 + rnd() * 0.25);
       g.applyMatrix4(tilt);
       g.translate(0, 1.7 + rnd() * 0.5, 0);
       g.rotateY((k / nL) * Math.PI * 2 + rnd() * 0.4);
+      // each leaf samples its own strip of the 4-leaf texture atlas
+      const uva = g.attributes.uv, cell = k % 4;
+      for (let i = 0; i < uva.count; i++) uva.setX(i, (cell + uva.getX(i)) / 4);
       parts.push(g.toNonIndexed());
     }
     geo = mergeGeometries(parts);
   } else {
     geo = radialNormals(mergeGeometries([new THREE.PlaneGeometry(1.4, 2.6).translate(0, 1.3, 0), new THREE.PlaneGeometry(1.4, 2.6).rotateY(Math.PI / 3).translate(0, 1.3, 0), new THREE.PlaneGeometry(1.4, 2.6).rotateY(-Math.PI / 3).translate(0, 1.3, 0)]), 0.6);
   }
-  const leafMat = windify(new THREE.MeshStandardMaterial({ map: kind === 'banana' ? bananaLeafTexture() : leafTexture(kind), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.65 }), WIND[kind]);
-  const im = new THREE.InstancedMesh(geo, kind === 'banana' ? leafMat : foliageLit(leafMat), mats.length);
+  const lm0 = new THREE.MeshStandardMaterial({
+    map: kind === 'banana' ? bananaLeafTexture() : leafTexture(kind), alphaTest: 0.4, side: THREE.DoubleSide,
+    roughness: kind === 'banana' ? 0.93 : 0.65, envMapIntensity: kind === 'banana' ? 0.3 : 1,
+  });
+  const leafMat = windify(kind === 'banana' ? a2c(lm0) : lm0, WIND[kind]);
+  const im = new THREE.InstancedMesh(geo, kind === 'banana' ? foliageLit(leafMat, { keepFaces: true, trans: 0.35 }) : foliageLit(leafMat, { trans: 0.12 }), mats.length);
   mats.forEach((m, i) => im.setMatrixAt(i, m));
+  if (kind === 'banana') jitterInstances(im, mats.length, 0.08, 0.06);
+  skipOverridePasses(im);
   im.castShadow = true;
   return im;
 }
-
+// 芭蕉假茎: three overlapping leaf sheaths (staggered heights, each flaring a little at its mouth),
+// fibrous brown-green streaks, dry papery brown on the outer, lower sheath.
+function sheathTexture() {
+  const W = 128, H = 256, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, H);
+  gr.addColorStop(0, '#6e7a48'); gr.addColorStop(0.55, '#626a40'); gr.addColorStop(1, '#5a5336');
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  for (let x = 0; x < W; x += R(1, 3)) {   // longitudinal fibres
+    g.strokeStyle = Math.random() < 0.5 ? `rgba(40,45,22,${R(0.08, 0.25)})` : `rgba(170,165,110,${R(0.06, 0.18)})`;
+    g.lineWidth = R(0.6, 1.8); g.beginPath(); g.moveTo(x, 0); g.lineTo(x + R(-2, 2), H); g.stroke();
+  }
+  for (let i = 0; i < 14; i++) {           // brown dry patches and streaks, mostly low
+    const x = R(0, W), y = H * (0.35 + 0.65 * Math.random() ** 0.6), w = R(6, 30), h = R(20, 90);
+    const rg = g.createRadialGradient(x, y, 0, x, y, Math.max(w, h) * 0.6);
+    rg.addColorStop(0, `rgba(${R(100, 130) | 0},${R(78, 95) | 0},50,${R(0.45, 0.8)})`); rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.save(); g.translate(x, y); g.scale(w / h, 1); g.translate(-x, -y); g.fillStyle = rg; g.fillRect(x - h, y - h, 2 * h, 2 * h); g.restore();
+  }
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(30,25,15,${R(0.15, 0.4)})`; g.fillRect(R(0, W), R(0, H), R(1, 3), R(1, 4)); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
+  return t;
+}
+function bananaStemMesh(mats) {
+  const parts = [];
+  const sheaths = [[0.13, 0.095, 2.25, -0.1, 0], [0.115, 0.083, 1.65, 0.45, 0.5], [0.1, 0.072, 1.25, 1.05, 1.1]];
+  sheaths.forEach(([r0, r1, h, y0, rot], i) => {
+    const g = new THREE.CylinderGeometry(r1, r0, h, 12, 4, true, rot, Math.PI * 2 - 0.25);
+    const pa = g.attributes.position;
+    for (let k = 0; k < pa.count; k++) { // flare at the mouth + a slight bulge
+      const y = pa.getY(k) / h + 0.5, f = 1 + 0.25 * sstep(0.85, 1, y) + 0.06 * Math.sin(y * 3.1);
+      pa.setX(k, pa.getX(k) * f); pa.setZ(k, pa.getZ(k) * f);
+    }
+    g.translate(0, y0 + h / 2, 0); g.computeVertexNormals();
+    const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setX(k, uv.getX(k) * 2 + i * 0.37);
+    parts.push(g);
+  });
+  const geo = mergeGeometries(parts);
+  const mat = windify(new THREE.MeshStandardMaterial({ map: sheathTexture(), roughness: 0.9, side: THREE.DoubleSide, envMapIntensity: 0.35 }), { ...WIND.banana, amp: WIND.banana.amp * 0.3 });
+  const im = new THREE.InstancedMesh(geo, mat, mats.length);
+  mats.forEach((m, i) => im.setMatrixAt(i, m));
+  im.castShadow = im.receiveShadow = true; im.name = 'banana-stem';
+  return im;
+}
 function discMesh(mats, color, r, wind) {
   const geo = new THREE.CircleGeometry(r, 10, 0.3, Math.PI * 2 - 0.3).rotateX(-Math.PI / 2);
   const im = new THREE.InstancedMesh(geo, windify(new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.DoubleSide }), wind), mats.length);
@@ -511,42 +1248,68 @@ function discMesh(mats, color, r, wind) {
 }
 
 // ---------------------------------------------------------------- 荷叶
-// Cupped lotus leaves with radiating veins and a notch; a share stand above the water on stalks
-// (出水荷叶), and a few pink buds.
+// Two layers: floating leaves (浮叶) lying on the water, and standing leaves (立叶) held 0.3–0.8 m up on
+// stalks as shallow, wavy-rimmed dishes. Low-saturation blue-green with radiating veins, a paler
+// underside; a few withered, curled brown leaves, seed heads (莲蓬) and pink buds. Sizes vary, they overlap.
 function lotusTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const c = document.createElement('canvas'); c.width = c.height = 512;
   const g = c.getContext('2d');
-  const gr = g.createRadialGradient(128, 128, 4, 128, 128, 126);
-  gr.addColorStop(0, '#9fb86a'); gr.addColorStop(0.25, '#6e9447'); gr.addColorStop(0.85, '#4e7a36'); gr.addColorStop(1, '#3f6a2e');
-  g.fillStyle = gr; g.beginPath(); g.arc(128, 128, 126, 0, Math.PI * 2); g.fill();
-  g.strokeStyle = 'rgba(200,220,150,0.55)'; g.lineWidth = 1.6;
-  for (let k = 0; k < 22; k++) {
-    const a = (k / 22) * Math.PI * 2;
-    g.beginPath(); g.moveTo(128, 128);
-    const mx = 128 + Math.cos(a + 0.05) * 70, my = 128 + Math.sin(a + 0.05) * 70;
-    g.quadraticCurveTo(mx, my, 128 + Math.cos(a) * 124, 128 + Math.sin(a) * 124); g.stroke();
+  const C = 256, Rr = 252;
+  const gr = g.createRadialGradient(C, C, 6, C, C, Rr);
+  gr.addColorStop(0, '#8d9c76'); gr.addColorStop(0.12, '#6f8463'); gr.addColorStop(0.6, '#5a7055'); gr.addColorStop(0.95, '#4f644b'); gr.addColorStop(1, '#5e6a4c');
+  g.fillStyle = gr; g.beginPath(); g.arc(C, C, Rr, 0, Math.PI * 2); g.fill();
+  // mottling
+  for (let i = 0; i < 60; i++) {
+    const x = R(20, 492), y = R(20, 492), r = R(14, 60), dark = Math.random() < 0.5;
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, dark ? 'rgba(30,48,36,0.16)' : 'rgba(150,165,120,0.12)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg; g.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
-  g.fillStyle = 'rgba(160,190,110,0.8)'; g.beginPath(); g.arc(128, 128, 6, 0, 7); g.fill();
-  // waxy sheen speckle
-  for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.06})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  // 20 main veins that fork twice toward the rim
+  const vein = (x0, y0, a, len, w, depth) => {
+    const x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len;
+    g.strokeStyle = `rgba(178,190,150,${0.55 - depth * 0.15})`; g.lineWidth = w;
+    g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo((x0 + x1) / 2 + Math.cos(a + 1.57) * len * 0.05, (y0 + y1) / 2 + Math.sin(a + 1.57) * len * 0.05, x1, y1); g.stroke();
+    if (depth < 2) for (const s of [-1, 1]) vein(x1, y1, a + s * R(0.12, 0.22), len * 0.55, w * 0.6, depth + 1);
+  };
+  for (let k = 0; k < 20; k++) vein(C, C, (k / 20) * Math.PI * 2 + R(-0.04, 0.04), Rr * 0.55, 2.6, 0);
+  g.fillStyle = 'rgba(170,180,130,0.85)'; g.beginPath(); g.arc(C, C, 9, 0, 7); g.fill();
+  // fine waxy speckle (lotus leaves are micro-rough, not glossy)
+  for (let i = 0; i < 1600; i++) { g.fillStyle = `rgba(210,220,200,${Math.random() * 0.07})`; g.fillRect(Math.random() * 512, Math.random() * 512, 2, 2); }
+  // brown dry rim on some radial sectors
+  for (let k = 0; k < 6; k++) {
+    const a0 = R(0, 6.28), a1 = a0 + R(0.15, 0.5);
+    g.strokeStyle = `rgba(120,100,60,${R(0.3, 0.6)})`; g.lineWidth = R(3, 9);
+    g.beginPath(); g.arc(C, C, Rr - 3, a0, a1); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
-function lotusLeafGeo(cup) {
-  // polar disc with a narrow notch, centre lowered (cup) and rim slightly raised/wavy
-  const NR = 6, NA = 28, notch = 0.22, pos = [], uv = [], idx = [];
+// Polar disc (radius 1) with a wavy rim: dish = how much the rim rises above the centre,
+// wave = rim undulation amplitude, curl > 0 rolls one side up and over (withered leaf).
+function lotusLeafGeo(dish, wave, curl = 0, notch = 0) {
+  const NR = 7, NA = 36, pos = [], uv = [], idx = [];
+  const ph1 = rnd() * 6.28, ph2 = rnd() * 6.28, k1 = 5 + Math.floor(rnd() * 3), k2 = 9 + Math.floor(rnd() * 4);
   for (let i = 0; i <= NR; i++) {
     const r = i / NR;
     for (let j = 0; j <= NA; j++) {
       const a = notch / 2 + (j / NA) * (Math.PI * 2 - notch);
-      const y = cup * (r * r) + 0.02 * Math.sin(a * 7) * r * r;
-      pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+      const rim = r ** 2.2;
+      let y = dish * r * r + wave * rim * (Math.sin(a * k1 + ph1) * 0.7 + Math.sin(a * k2 + ph2) * 0.3);
+      let x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (curl) { // roll the +x side upward and inward
+        const side = Math.max(0, x);
+        const th = side * curl * 2.2;
+        x = side ? Math.sin(th) / (curl * 2.2) : x; y += side ? (1 - Math.cos(th)) / (curl * 2.2) : 0;
+        x *= 1 - 0.2 * curl * rim; z *= 1 - 0.25 * curl * rim;
+      }
+      pos.push(x, y, z);
       uv.push(0.5 + Math.cos(a) * r * 0.49, 0.5 + Math.sin(a) * r * 0.49);
     }
   }
   for (let i = 0; i < NR; i++) for (let j = 0; j < NA; j++) {
     const k = i * (NA + 1) + j;
-    idx.push(k, k + NA + 1, k + 1, k + 1, k + NA + 1, k + NA + 2);
+    idx.push(k, k + 1, k + NA + 1, k + 1, k + NA + 2, k + NA + 1);   // upper face is the front face
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -554,63 +1317,133 @@ function lotusLeafGeo(cup) {
   g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
+// seed head (莲蓬): an inverted cone with a flat, pitted top
+function lotusPodGeo() {
+  const g = new THREE.CylinderGeometry(0.075, 0.03, 0.08, 12, 1);
+  g.translate(0, 0.04, 0);
+  return g;
+}
+function lotusLeafMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ map: lotusTexture(), roughness: 0.72, side: THREE.DoubleSide, envMapIntensity: 0.6 });
+  // underside: paler, greyer, the veins stand out less
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      if (!gl_FrontFacing) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.25, 1.32, 1.12), 0.65);`);
+  };
+  mat.customProgramCacheKey = () => 'lotus-leaf2';
+  return windify(mat, WIND.lotus);
+}
 function lotusMeshes(mats) {
-  const tex = lotusTexture();
-  const leafMat = windify(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, side: THREE.DoubleSide }), WIND.lotus);
-  const floatM = [], standM = [], stalkM = [], budM = [];
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), E = new THREE.Euler();
+  const leafMat = lotusLeafMaterial();
+  const floatM = [], standM = [], witherM = [], stalkM = [], budM = [], podM = [];
+  const Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), E = new THREE.Euler();
+  const stalk = (x, z, h, tx = 0, tz = 0) => {
+    // from the pond bed to the leaf, a slight lean toward the leaf offset
+    const l = Math.hypot(tx, h + 0.4, tz), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(tx, h + 0.4, tz).normalize());
+    stalkM.push(new THREE.Matrix4().compose(new THREE.Vector3(x - tx, -0.4, z - tz), q, new THREE.Vector3(1, l, 1)));
+  };
   for (const m of mats) {
     m.decompose(P, Q, S);
-    const r = 0.45 * S.x / 0.6;
-    if (rnd() < 0.22) {
-      // 出水荷叶: on a stalk, tilted
-      const h = 0.5 + rnd() * 0.9;
-      E.set((rnd() - 0.5) * 0.7, rnd() * 6.28, (rnd() - 0.5) * 0.7);
-      standM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x, h, P.z), new THREE.Quaternion().setFromEuler(E), new THREE.Vector3(r * 1.2, r * 1.2, r * 1.2)));
-      stalkM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x, h / 2 - 0.2, P.z), new THREE.Quaternion(), new THREE.Vector3(1, h + 0.4, 1)));
-      if (rnd() < 0.25) budM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x + 0.4, h * 0.9 + 0.2, P.z + 0.3), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)));
+    const r = (0.22 + rnd() * 0.2) * S.x / 0.6 * (rnd() < 0.15 ? 1.4 : 1);
+    const q = rnd();
+    // a smaller floating leaf tucked against most plants, so the leaves overlap and crowd
+    if (rnd() < 0.6) { const a = rnd() * 6.28, d = r * (0.8 + rnd() * 0.7), r2 = r * (0.5 + rnd() * 0.4);
+      E.set((rnd() - 0.5) * 0.06, rnd() * 6.28, (rnd() - 0.5) * 0.06);
+      floatM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x + Math.cos(a) * d, 0.02 + rnd() * 0.035, P.z + Math.sin(a) * d), new THREE.Quaternion().setFromEuler(E), new THREE.Vector3(r2, r2, r2))); }
+    if (q < 0.34) {
+      // 立叶: held 0.3–0.8 m above the water, tilted, a shallow dish
+      const h = 0.3 + rnd() * 0.5;
+      E.set((rnd() - 0.5) * 0.6, rnd() * 6.28, (rnd() - 0.5) * 0.6);
+      standM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x, h, P.z), new THREE.Quaternion().setFromEuler(E), new THREE.Vector3(r * 1.15, r * 1.15, r * 1.15)));
+      stalk(P.x, P.z, h);
+      if (rnd() < 0.16) budM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x + 0.35, h + 0.15 + rnd() * 0.25, P.z + 0.25), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))), stalk(P.x + 0.35, P.z + 0.25, h + 0.15);
+      if (rnd() < 0.08) { const hy = h + 0.1 + rnd() * 0.3; podM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x - 0.3, hy, P.z + 0.2), new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.5, 0, (rnd() - 0.5) * 0.5)), new THREE.Vector3(1, 1, 1))); stalk(P.x - 0.3, P.z + 0.2, hy); }
+    } else if (q < 0.42) {
+      // withered, curled leaf, half-standing or slumped on the water
+      const h = rnd() < 0.5 ? 0.04 : 0.15 + rnd() * 0.35;
+      E.set((rnd() - 0.5) * 1.0, rnd() * 6.28, (rnd() - 0.5) * 1.0);
+      witherM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x, h, P.z), new THREE.Quaternion().setFromEuler(E), new THREE.Vector3(r * 0.85, r * 0.85, r * 0.85)));
+      if (h > 0.1) stalk(P.x, P.z, h);
     } else {
-      E.set(0, rnd() * 6.28, 0);
-      floatM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x, 0.03, P.z), new THREE.Quaternion().setFromEuler(E), new THREE.Vector3(r, r, r)));
+      // 浮叶: flat on the water, tiny height offsets so overlapping leaves stack instead of z-fighting
+      E.set((rnd() - 0.5) * 0.06, rnd() * 6.28, (rnd() - 0.5) * 0.06);
+      floatM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x, 0.025 + rnd() * 0.03, P.z), new THREE.Quaternion().setFromEuler(E), new THREE.Vector3(r, r, r)));
     }
   }
   const out = [];
-  const mk = (geo, mat, list, order) => {
+  const mk = (geo, mat, list, order, tint) => {
     if (!list.length) return;
     const im = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach((mm, i) => im.setMatrixAt(i, mm));
+    if (tint) { const c = new THREE.Color(); list.forEach((_, i) => im.setColorAt(i, tint(c))); }
     im.renderOrder = order; im.castShadow = order === 0; im.receiveShadow = true;
     out.push(im);
+    return im;
   };
-  mk(lotusLeafGeo(0.06), leafMat, floatM, 2);
-  mk(lotusLeafGeo(0.16), leafMat, standM, 0);
-  mk(new THREE.CylinderGeometry(0.015, 0.02, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#5f7d3a' }), stalkM.map((m) => m.clone().multiply(new THREE.Matrix4().makeTranslation(0, -0.5, 0))), 0);
-  const bud = new THREE.SphereGeometry(0.09, 10, 8).scale(1, 1.7, 1);
-  mk(bud, new THREE.MeshStandardMaterial({ color: '#e98aa0', roughness: 0.5 }), budM, 0);
+  const green = (c) => { const v = 0.82 + rnd() * 0.3, h = (rnd() - 0.5) * 0.1; return c.setRGB(v * (1 + h * 0.6), v, v * (1 - h)); };
+  const brown = (c) => { const v = 0.85 + rnd() * 0.3; return rnd() < 0.5 ? c.setRGB(1.35 * v, 1.0 * v, 0.55 * v) : c.setRGB(1.15 * v, 0.95 * v, 0.6 * v); };
+  mk(lotusLeafGeo(0.04, 0.035), leafMat, floatM, 2, green);
+  mk(lotusLeafGeo(0.3, 0.09), leafMat, standM, 0, green);
+  mk(lotusLeafGeo(0.22, 0.12, 0.8), leafMat, witherM, 0, brown);
+  mk(new THREE.CylinderGeometry(0.011, 0.016, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#5d6e45', roughness: 0.8 }), stalkM, 0);
+  const bud = new THREE.SphereGeometry(0.075, 10, 8).scale(1, 1.75, 1).translate(0, 0.08, 0);
+  { // bud: green-white base blushing to a deep pink tip
+    const pa = bud.attributes.position, col = new Float32Array(pa.count * 3), c0 = new THREE.Color('#d9dcc4'), c1 = new THREE.Color('#c8506e'), t = new THREE.Color();
+    for (let i = 0; i < pa.count; i++) { t.copy(c0).lerp(c1, sstep(0.02, 0.2, pa.getY(i))); col[i * 3] = t.r; col[i * 3 + 1] = t.g; col[i * 3 + 2] = t.b; }
+    bud.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  mk(bud, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }), budM, 0);
+  mk(lotusPodGeo(), new THREE.MeshStandardMaterial({ color: '#7d8650', roughness: 0.85 }), podM, 0);
   return out;
 }
 
-// Banana leaf texture: yellow-green blade, pale midrib, parallel veins, ragged tears from the margin inward.
+// 芭蕉叶 atlas (4 leaves side by side): uneven yellow-green blade, faint irregular parallel veins,
+// wind tears running in to the midrib, brown dried margins and the odd scorched patch. Matte.
 function bananaLeafTexture() {
-  const c = document.createElement('canvas'); c.width = 128; c.height = 512;
+  const W = 512, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 128, 512);
-  const grad = g.createLinearGradient(0, 0, 128, 0);
-  grad.addColorStop(0, '#5b8f2c'); grad.addColorStop(0.45, '#7cae3e'); grad.addColorStop(0.5, '#cfe08a'); grad.addColorStop(0.55, '#7cae3e'); grad.addColorStop(1, '#4f8226');
-  g.fillStyle = grad;
-  g.beginPath(); g.moveTo(64, 0); g.bezierCurveTo(4, 60, 2, 420, 60, 512); g.lineTo(68, 512); g.bezierCurveTo(126, 420, 124, 60, 64, 0); g.fill();
-  g.strokeStyle = 'rgba(40,70,20,0.35)'; g.lineWidth = 1;
-  for (let y = 8; y < 500; y += 7) { g.beginPath(); g.moveTo(64, y); g.lineTo(4, y - 26); g.moveTo(64, y); g.lineTo(124, y - 26); g.stroke(); }
-  // tears: cut thin wedges from the margin toward the midrib
-  g.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 9; i++) {
-    const y = 80 + Math.random() * 380, side = Math.random() < 0.5 ? -1 : 1, depth = 20 + Math.random() * 38;
-    g.beginPath(); g.moveTo(64 + side * 64, y - 10); g.lineTo(64 + side * (64 - depth), y - 26); g.lineTo(64 + side * 64, y - 4); g.fill();
+  for (let L = 0; L < 4; L++) {
+    const ox = L * 128;
+    g.save(); g.beginPath(); g.rect(ox, 0, 128, H); g.clip();
+    const outline = () => { g.beginPath(); g.moveTo(ox + 64, 0); g.bezierCurveTo(ox + 6, 50, ox + 3, 410, ox + 60, H); g.lineTo(ox + 68, H); g.bezierCurveTo(ox + 125, 410, ox + 122, 50, ox + 64, 0); };
+    const h0 = R(86, 100), s0 = R(20, 28), l0 = R(18, 24);
+    const grad = g.createLinearGradient(ox, 0, ox + 128, 0);
+    grad.addColorStop(0, `hsl(${h0},${s0}%,${l0 - 3}%)`); grad.addColorStop(0.46, `hsl(${h0},${s0}%,${l0 + 4}%)`);
+    grad.addColorStop(0.5, `hsl(${h0 - 8},${s0 - 6}%,${l0 + 22}%)`); grad.addColorStop(0.54, `hsl(${h0},${s0}%,${l0 + 2}%)`); grad.addColorStop(1, `hsl(${h0 + 4},${s0}%,${l0 - 5}%)`);
+    outline(); g.fillStyle = grad; g.fill();
+    g.save(); outline(); g.clip();
+    // mottling: soft lighter/darker and yellowish blotches
+    for (let i = 0; i < 40; i++) {
+      const x = ox + R(0, 128), y = R(0, H), r = R(8, 40), dark = Math.random() < 0.5;
+      const rg = g.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, dark ? 'rgba(30,45,15,0.18)' : `rgba(${R(150, 190) | 0},${R(160, 185) | 0},90,0.14)`); rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+    // faint, unevenly spaced parallel veins running out from the midrib
+    for (let y = 6; y < H; y += R(4, 11)) {
+      g.strokeStyle = `rgba(${Math.random() < 0.5 ? '25,40,12' : '190,200,140'},${R(0.05, 0.14)})`; g.lineWidth = R(0.6, 1.4);
+      g.beginPath(); g.moveTo(ox + 64, y); g.quadraticCurveTo(ox + 36, y - 10, ox + 4, y - R(20, 30)); g.moveTo(ox + 64, y); g.quadraticCurveTo(ox + 92, y - 10, ox + 124, y - R(20, 30)); g.stroke();
+    }
+    // dried brown margin + scorched patches
+    g.strokeStyle = 'rgba(120,92,52,0.75)'; g.lineWidth = R(3, 7); outline(); g.stroke();
+    for (let i = 0; i < 3; i++) {
+      const side = Math.random() < 0.5 ? 1 : -1, y = R(60, 470), x = ox + 64 + side * R(35, 60), r = R(8, 22);
+      const rg = g.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, 'rgba(125,96,55,0.85)'); rg.addColorStop(0.7, 'rgba(140,120,60,0.5)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+    g.restore();
+    // wind tears: thin slits from the margin along the vein direction, some almost to the midrib
+    g.globalCompositeOperation = 'destination-out';
+    const nT = 10 + Math.floor(Math.random() * 9);
+    for (let i = 0; i < nT; i++) {
+      const y = R(40, 490), side = Math.random() < 0.5 ? -1 : 1, depth = R(22, 62), w = R(3, 8);
+      g.beginPath(); g.moveTo(ox + 64 + side * 66, y - 24 - w); g.lineTo(ox + 64 + side * (64 - depth), y - 24 + (depth / 60) * 22); g.lineTo(ox + 64 + side * 66, y - 24 + w); g.fill();
+    }
+    // the tip is often frayed away
+    g.beginPath(); g.ellipse(ox + 64, 0, R(10, 30), R(10, 40), 0, 0, 7); g.fill();
+    g.globalCompositeOperation = 'source-over';
+    g.restore();
   }
-  // a little brown dried margin
-  g.globalCompositeOperation = 'source-atop';
-  g.strokeStyle = 'rgba(150,120,60,0.6)'; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(64, 0); g.bezierCurveTo(4, 60, 2, 420, 60, 512); g.stroke();
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  return t;
+  return bledTexture(c);
 }

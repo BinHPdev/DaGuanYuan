@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import L from './layout.json';
 import { buildTerrain, heightAt, GROUND } from './terrain.js';
 import { buildWater } from './water.js';
@@ -20,145 +20,268 @@ import { snowUniform, snowifyScene, buildSnowfall } from './snow.js';
 import { initDynamics, updateDynamics } from './dynamics.js';
 import { waterDepthMetric } from './terrain.js';
 import { buildBridges, buildBankRocks, buildLanternField, buildGlow } from './details.js';
-import { MAT, setWindowGlow } from './arch.js';
+import { MAT, setWindowGlow, lantern as archLantern } from './arch.js';
+import * as ARCH from './arch.js'; // optional exports (lanternGlowUniform) are read with ?. / guards
 import { buildGrass } from './grass.js';
+import { makeFog, setFog, buildRain, buildLanternLights } from './atmosphere.js';
+import { wetUniform } from './pbr.js';
+import * as PBR from './pbr.js'; // optional exports (wetRefl) are read with ?. so older pbr.js keeps working
+import { createSky, HDRI } from './sky.js';
+import { buildBackdrop } from './backdrop.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
 
 // ---------------------------------------------------------------- renderer & scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-// The sun never moves, so the shadow map is redrawn only when lighting or content changes (big win on 5M-triangle frames).
+renderer.shadowMap.type = THREE.PCFShadowMap; // r186: PCF with a soft Vogel-disk kernel (PCFSoft was removed)
+// The shadow map follows the camera but is redrawn only when the camera has moved far enough or the
+// lighting changed (see updateShadowFrustum) — the frame never re-renders 5M triangles for shadows.
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.AgXToneMapping; // softer highlight roll-off than ACES, no hue shift on foliage
-renderer.toneMappingExposure = 0.9;
+renderer.toneMappingExposure = 1.0;
 renderer.domElement.className = 'gl';
 app.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.environmentIntensity = 0.2;
+scene.environmentIntensity = 1.0;
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.3, 2500);
 camera.position.set(115, 150, 255);
 
-// Sky dome: zenith → horizon gradient with a hazy horizon band, sun disk + halo, drifting fbm clouds
-// lit from the sun side, and stars at night.
-const sky = new THREE.Mesh(new THREE.SphereGeometry(2000, 48, 24), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: {
-    uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uGlow: { value: new THREE.Color() },
-    uTime: { value: 0 }, uCloud: { value: 0.5 }, uCloudLit: { value: new THREE.Color('#ffffff') }, uCloudShade: { value: new THREE.Color('#9aa8b8') }, uStars: { value: 0 },
-  },
-  vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: `uniform vec3 uTop, uHor, uGlow, uSun, uCloudLit, uCloudShade; uniform float uTime, uCloud, uStars; varying vec3 vDir;
-    float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-      return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
-    float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
-    void main(){
-      vec3 d = normalize(vDir); float h = max(d.y, 0.0);
-      vec3 c = mix(uHor, uTop, pow(h, 0.45));
-      c = mix(c, uHor * 1.04, exp(-h * 18.0) * 0.6);                // bright haze hugging the horizon
-      float sd = max(dot(d, normalize(uSun)), 0.0);
-      c += uGlow * (pow(sd, 24.0) * 0.5 + pow(sd, 6.0) * 0.12);
-      c += uGlow * smoothstep(0.9993, 0.9997, sd) * 3.0;               // sun disk
-      // clouds on a flat layer above the garden
-      if (d.y > 0.01 && uCloud > 0.0) {
-        vec2 cp = d.xz / (d.y + 0.08) * 1.6 + vec2(uTime * 0.006, uTime * 0.002);
-        float n = fbm(cp);
-        float cov = smoothstep(0.62 - uCloud * 0.28, 0.95 - uCloud * 0.2, n);
-        float lit = clamp(0.55 + (fbm(cp + normalize(uSun.xz + 1e-4) * 0.08) - n) * -5.0, 0.0, 1.0);
-        vec3 cc = mix(uCloudShade, uCloudLit, lit) + uGlow * pow(sd, 8.0) * 0.6;
-        c = mix(c, cc, cov * smoothstep(0.01, 0.12, d.y) * 0.9);
-      }
-      if (uStars > 0.0) {
-        vec2 sp = d.xz / (d.y + 1.0) * 260.0; vec2 cell = floor(sp);
-        float st = step(0.982, h21(cell)) * smoothstep(0.5, 0.05, length(fract(sp) - 0.5));
-        c += vec3(1.0, 0.96, 0.88) * st * 1.6 * uStars * (0.5 + 0.5 * h21(cell + 3.0)) * smoothstep(0.0, 0.25, d.y);
-      }
-      // colours were tuned for direct output; the post chain applies sRGB encoding, so pre-linearise
-      gl_FragColor = vec4(pow(max(c, 0.0), vec3(2.0)), 1.0); }`,
-}));
-sky.renderOrder = -1;
+// Sky dome + image-based light from CC0 HDRIs (sky.js). The dome shows the HDRI's own clouds; the
+// PMREM of the same (sun-clipped, re-levelled) HDRI lights every PBR material.
+const skySys = createSky(renderer);
+const sky = skySys.mesh;
+for (const id of Object.values(HDRI)) skySys.preload(id); // all four skies decode in the background
 scene.add(sky);
-const hemi = new THREE.HemisphereLight('#c3d4e6', '#4f5a36', 0.9);
+// barely-there fill only: the sky light comes from the HDRI now
+const hemi = new THREE.HemisphereLight('#c3d0dc', '#4f5440', 0.0);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight('#fff3dd', 2.4);
+const sun = new THREE.DirectionalLight('#fff3dd', 9);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
-Object.assign(sun.shadow.camera, { left: -230, right: 230, top: 230, bottom: -230, near: 10, far: 900 });
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.6;
+Object.assign(sun.shadow.camera, { left: -120, right: 120, top: 120, bottom: -120, near: 1, far: 1200 });
+sun.shadow.bias = -0.00015;
+sun.shadow.normalBias = 0.1;
+sun.shadow.radius = 2.5;
 scene.add(sun, sun.target);
-scene.fog = new THREE.Fog('#cfd8d6', 160, 1500); // a little aerial haze on distant halls without greying the overview
+// Two-level sun shadow. `sun` (above) is the near level: a 4096² box that follows the camera (≈ ±60 m
+// at eye level, so contact shadows under eaves, at column feet and under the lions are crisp).
+// `sunFar` carries no light; it only owns a static 2048² shadow map over the whole garden. The patched
+// lights chunk below uses the near map inside its box and the far map outside it (soft hand-over at
+// the box edge), so halls 200 m away still stand in their own shadows. The far map is redrawn only
+// when the time of day changes.
+const sunFar = new THREE.DirectionalLight('#ffffff', 0);
+sunFar.castShadow = true;
+sunFar.shadow.mapSize.set(2048, 2048);
+Object.assign(sunFar.shadow.camera, { left: -215, right: 215, top: 215, bottom: -215, near: 1, far: 1400 });
+sunFar.shadow.bias = -0.0004; sunFar.shadow.normalBias = 0.25; sunFar.shadow.radius = 2;
+sunFar.shadow.autoUpdate = false; sunFar.shadow.needsUpdate = true;
+scene.add(sunFar, sunFar.target);
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(
+  'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;',
+  `#if ( UNROLLED_LOOP_INDEX == 0 ) && ( NUM_DIR_LIGHT_SHADOWS > 1 )
+		if ( directLight.visible && receiveShadow ) {
+			vec3 sc0 = vDirectionalShadowCoord[ i ].xyz / vDirectionalShadowCoord[ i ].w;
+			vec2 se = min( sc0.xy, 1.0 - sc0.xy );
+			float inNear = smoothstep( 0.0, 0.06, min( se.x, se.y ) ) * step( sc0.z, 1.0 );
+			float sNear = inNear > 0.0 ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+			float sFar = 1.0;
+			if ( inNear < 1.0 ) {
+				DirectionalLightShadow fsh = directionalLightShadows[ 1 ];
+				#if defined( SHADOWMAP_TYPE_PCF )
+				// one hardware-filtered tap is plenty for the far level (it only covers what is > 60 m away)
+				vec3 fc = vDirectionalShadowCoord[ 1 ].xyz / vDirectionalShadowCoord[ 1 ].w; fc.z += fsh.shadowBias;
+				if ( all( greaterThanEqual( fc, vec3( 0.0 ) ) ) && all( lessThanEqual( fc, vec3( 1.0 ) ) ) ) sFar = mix( 1.0, texture( directionalShadowMap[ 1 ], fc ), fsh.shadowIntensity );
+				#else
+				sFar = getShadow( directionalShadowMap[ 1 ], fsh.shadowMapSize, fsh.shadowIntensity, fsh.shadowBias, fsh.shadowRadius, vDirectionalShadowCoord[ 1 ] );
+				#endif
+			}
+			directLight.color *= mix( sFar, sNear, inNear );
+		}
+		#else
+		directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#endif`);
+scene.fog = makeFog('#cfd8d6', 0.0012, 8, 120); // height fog: pools low over water and lawns, thins with altitude; clear air for the first 120 m
+// distant silhouettes (府邸屋脊 / tree line / 西山) between the garden wall and the sky
+const backdrop = buildBackdrop(scene.fog);
+scene.add(backdrop);
 
+// Each time of day is a photographic setup: HDRI + its calibrated sky level (cos-weighted mean
+// radiance), a sun/moon DirectionalLight in lux-like units (three divides by π), and an exposure.
+// Daylight ratio: shadowed ground ≈ sky, lit ground ≈ sun·sin(elev)/π + sky → 1/5…1/7 on a clear day.
+//   sat/haze: visible-sky saturation and horizon haze; ground: albedo of the land seen from above
+//   water: deep / shallow / sky colours handed to the water shader (D keeps these uniforms; water.js darkens and tea-shifts them internally, so day uses D's tuned base)
 const TIMES = [
-  { name: '昼', elev: 42, az: 150, sun: '#ffeccc', int: 3.1, hemi: 0.75, fog: '#c9d7e0', top: '#4f86c6', hor: '#d3e1e8', glow: '#fff1d0', exp: 1.0, cloud: 0.5, cLit: '#ffffff', cShade: '#a7b4c4' },
-  { name: '暮', elev: 7, az: 240, sun: '#ffa868', int: 2.2, hemi: 0.45, fog: '#c9a891', top: '#4d5f92', hor: '#f3b483', glow: '#ffc27a', exp: 0.9, cloud: 0.6, cLit: '#ffd2a0', cShade: '#7c6c8a' },
-  { name: '元宵', elev: 30, az: 60, sun: '#8ea6d6', int: 0.5, hemi: 0.3, fog: '#1a1f2c', top: '#0a0f22', hor: '#2c2438', glow: '#000000', exp: 0.75, night: true, yuanxiao: true, cloud: 0.25, cLit: '#3a3446', cShade: '#1c1a28', stars: 0.8 },
-  { name: '雪', elev: 22, az: 200, sun: '#eef2f7', int: 1.3, hemi: 1.0, fog: '#dde3e8', top: '#9fb0c2', hor: '#e8ecef', glow: '#ffffff', exp: 0.95, snow: true, cloud: 0.85, cLit: '#eef0f3', cShade: '#b4bcc6' },
-  { name: '月夜', elev: 38, az: 120, sun: '#a9c0ea', int: 0.7, hemi: 0.22, fog: '#1d2633', top: '#0b1430', hor: '#26324e', glow: '#000000', exp: 0.7, night: true, cloud: 0.3, cLit: '#4a5878', cShade: '#1a2234', stars: 1.0 },
+  // fogS: clear-air distance before the fog starts; bd: haze per metre for the distant layers (backdrop.js);
+  // env: environment (sky) light multiplier; fill: an extra cool sky fill [colour, intensity] for the shadows
+  { name: '昼', hdri: 'day', elev: 42, az: 40, sun: '#fff0dc', int: 9.0, sky: 0.24, exp: 0.88, sat: 0.5, haze: 0.28, ground: '#6d6a55', cloud: 0.5,
+    fogD: 0.0011, fogH: 9, fogS: 120, bd: 0.0012, env: 0.9, water: ['#2e5a52', '#5f8f78'], grade: { sat: 1.0, vig: 0.12, grain: 0.015 } },
+  { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffa86e', int: 7.5, sky: 0.2, exp: 1.25, sat: 0.62, haze: 0.32, ground: '#5e5548', cloud: 0.6,
+    fogD: 0.0013, fogH: 9, fogS: 120, bd: 0.0015, env: 0.6, fill: ['#7f97c4', 0.22], fogCool: 0.45, wk: 0.25,
+    water: ['#26363a', '#46585a'], grade: { sat: 0.95, vig: 0.13, grain: 0.02 } },
+  { name: '元宵', hdri: 'night', elev: 30, az: 60, sun: '#a9bde6', int: 0.22, sky: 0.016, exp: 2.6, sat: 0.45, haze: 0.7, ground: '#3a3a38', night: true, yuanxiao: true, stars: 0.5, tint: '#b8c6ff',
+    fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#04070a', '#0a0f12'], grade: { sat: 0.9, vig: 0.12, grain: 0.03 } },
+  { name: '雪', hdri: 'overcast', elev: 22, az: 200, sun: '#fff0e0', int: 1.8, tint: '#dfe8ff', sky: 0.7, exp: 0.85, sat: 0.35, haze: 0.7, ground: '#c8ccd0', snow: true, cloud: 0.85,
+    fogD: 0.0045, fogH: 10, fogS: 25, bd: 0.0028, water: ['#2a3438', '#4a565a'], grade: { sat: 0.95, vig: 0.1, grain: 0.02 } },
+  // 第四十五回「秋窗风雨夕」: 黄昏后连绵秋雨，满园湿透，各处掌灯 — the overcast HDRI at dusk level
+  { name: '雨', hdri: 'overcast', elev: 9, az: 230, sun: '#8d96a2', int: 0.05, sky: 0.05, exp: 2.3, sat: 0.4, haze: 0.85, ground: '#4a4a46', rain: true, cloud: 1.0, tint: '#d4e0f0',
+    fogD: 0.011, fogH: 7, fogS: 0, bd: 0.004, fill: ['#5f7aa6', 0.06], water: ['#05090a', '#0c1213'], grade: { sat: 0.9, vig: 0.12, grain: 0.03 } },
+  { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.014, exp: 2.6, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, tint: '#b8c6ff',
+    fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#03060a', '#080d11'], grade: { sat: 0.9, vig: 0.12, grain: 0.03 } },
 ];
-let timeIdx = 0;
-let bloomPass = null;
+let timeIdx = 0, skyReady = null;
+let bloomPass = null, gradePass = null;
 const water = buildWater(new THREE.Vector3(0, 1, 0));
+// Until D reworks the water shader, the near-bank colour and the lapping foam are constants in it and
+// glow cyan at night. Tie them to uShallow / uSky (no-op if the shader no longer has these lines).
+{
+  const m = water.material; let fs = m.fragmentShader;
+  fs = fs.replace('vec3 shallowC = vec3(0.24, 0.29, 0.2)', 'vec3 shallowC = vec3(0.24, 0.29, 0.2) * clamp(dot(uShallow, vec3(0.333)) / 0.2, 0.02, 1.2)');
+  fs = fs.replace('col = mix(col, vec3(0.82, 0.86, 0.82), shore * lap * 0.45);', 'col = mix(col, vec3(0.82, 0.86, 0.82) * clamp(dot(uSky, vec3(0.333)) / 0.5, 0.02, 1.0), shore * lap * 0.45);');
+  fs = fs.replace('vec3 foamCol = mix(vec3(0.9, 0.94, 0.93), sky, 0.25);', 'vec3 foamCol = mix(vec3(0.9, 0.94, 0.93) * clamp(dot(uSky, vec3(0.333)) / 0.5, 0.02, 1.0), sky, 0.25);');
+  m.fragmentShader = fs;
+}
+const sunDir = new THREE.Vector3(0, 1, 0);
+const _c = new THREE.Color(), _c2 = new THREE.Color();
+const dot3 = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+// sky colours for the water's high-camera fallback (see updateWaterFallback)
+const waterSky = { hor: new THREE.Color(), zen: new THREE.Color(), ok: false, base: [new THREE.Color(), new THREE.Color()] };
 function applyTime(i) {
   const t = TIMES[i];
   const phi = THREE.MathUtils.degToRad(90 - t.elev), theta = THREE.MathUtils.degToRad(t.az);
   const dir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
-  sky.material.uniforms.uSun.value.copy(dir);
-  sky.material.uniforms.uTop.value.set(t.top);
-  sky.material.uniforms.uHor.value.set(t.hor);
-  sky.material.uniforms.uGlow.value.set(t.glow);
-  sky.material.uniforms.uCloud.value = t.cloud ?? 0.4;
-  sky.material.uniforms.uCloudLit.value.set(t.cLit || '#ffffff');
-  sky.material.uniforms.uCloudShade.value.set(t.cShade || '#9aa8b8');
-  sky.material.uniforms.uStars.value = t.stars || 0;
-  sun.position.copy(dir).multiplyScalar(400);
+  sunDir.copy(dir);
   sun.color.set(t.sun); sun.intensity = t.int;
-  hemi.intensity = t.hemi;
-  scene.environmentIntensity = t.night ? 0.15 : 0.6;
-  scene.fog.color.set(t.fog);
+  hemi.intensity = t.fill ? t.fill[1] : 0;
+  // ground bounce seen by the env map (and the dome below the horizon): albedo × (sun + sky)
+  const groundL = _c.set(t.ground).multiplyScalar(t.int * Math.sin(THREE.MathUtils.degToRad(t.elev)) / Math.PI + t.sky);
+  setFog(scene.fog, t.fogD, t.fogH ?? 8, t.fogS ?? 0);
+  if (backdrop.userData.uniforms?.uDens) backdrop.userData.uniforms.uDens.value = t.bd ?? 0.0016;
+  scene.environmentIntensity = t.env ?? 1;
+  // cool sky fill: shadows lit by the blue sky, not by the warm sun (dusk), and a faint cold ambient in the rain
+  if (t.fill) { hemi.color.set(t.fill[0]); hemi.groundColor.set('#2c2a26'); }
+  const look = { sunDir: dir, sunCol: new THREE.Color(t.sun).multiplyScalar(t.night ? 1 : t.int / 9), moon: !!t.night, disk: t.hdri !== 'overcast', stars: t.stars || 0, sat: t.sat, haze: t.haze };
+  skySys.setLook(look);
+  const onSky = (envTex, st) => {
+    if (TIMES[timeIdx] !== t) return;
+    scene.environment = envTex;
+    // fog = the sky right at the horizon, so roofs and trees fade into exactly the sky behind them
+    // at dusk the horizon all round is a warm cream; pull the fog toward the zenith blue so the haze
+    // separates cool from the warm sunlit faces instead of washing everything milky yellow
+    const fogC = st.horizon.clone();
+    if (t.fogCool) fogC.lerp(_c2.copy(st.zenith).multiplyScalar(dot3(st.horizon) / Math.max(dot3(st.zenith), 1e-4)), t.fogCool);
+    scene.fog.color.copy(fogC);
+    skySys.setLook({ ...look, fog: fogC, ground: fogC.clone().multiplyScalar(0.92) });
+    waterSky.hor.copy(st.horizon); waterSky.zen.copy(st.zenith); waterSky.ok = true;
+    // uSkyTop/uSkyHor are aliases of water.js uSkyZenith/uSkyHorizon (same uniform objects)
+    water.material.uniforms.uSkyTop.value.copy(st.zenith).convertLinearToSRGB();   // the water squares these (pre-linearised)
+    water.material.uniforms.uSkyHor.value.copy(st.horizon).convertLinearToSRGB();
+    renderer.shadowMap.needsUpdate = true;
+  };
+  skyReady = skySys.set({ id: HDRI[t.hdri], sunDir: dir, skyLevel: t.sky, ground: groundL.clone(), tint: t.tint }, onSky);
+  wetUniform.value = t.rain ? 1 : 0;
+  if (rain) { rain.visible = !!t.rain; rain.material.uniforms.uBright.value = 0.11 / t.exp * 1.4; }
+  // lamps: building lanterns + doorway spill (rain / nights); 元宵 brightest
+  lanternLights.setLevel(t.rain ? 1.0 : t.yuanxiao ? 1.3 : t.night ? 0.8 : 0, t.rain ? 1.0 : t.yuanxiao ? 1.2 : t.night ? 0.7 : 0);
+  lanternLights.update(0, camera, true);
+  if (gradePass) { const u = gradePass.uniforms, g = t.grade; u.uGrain.value = g.grain; u.uVig.value = g.vig; u.uSat.value = g.sat; }
   renderer.toneMappingExposure = t.exp;
-  water.material.uniforms.uSun.value.copy(dir);
-  water.material.uniforms.uSkyTop.value.set(t.top); water.material.uniforms.uSkyHor.value.set(t.hor);
-  water.material.uniforms.uSky.value.set(t.night ? '#2a3550' : i === 1 ? '#e8b48e' : '#b9d0dc');
-  moon.visible = !!t.night && !t.yuanxiao;
-  // 元宵: every lantern lit, 风灯 along the banks; 月夜: only building lanterns, dimmer
-  MAT.lantern.emissiveIntensity = t.yuanxiao ? 2.4 : t.night ? 1.2 : i === 1 ? 0.35 : 0;
-  setWindowGlow(t.yuanxiao ? 0.55 : t.night ? 0.35 : i === 1 ? 0.06 : 0);
-  setInteriorLight(!!t.night, !!t.yuanxiao);
+  // the water's sun glint has a fixed strength: point it away when there is no sun (overcast / night)
+  water.material.uniforms.uSun.value.copy(t.night || t.rain ? new THREE.Vector3(0, -1, 0) : dir);
+  water.material.uniforms.uSky.value.set(t.night ? '#1a2131' : t.rain ? '#3a4148' : i === 1 ? '#c9a58c' : '#a9bcc6');
+  water.material.uniforms.uRain.value = t.rain ? 1 : 0;
+  water.material.uniforms.uDeep.value.set(t.water[0]); water.material.uniforms.uShallow.value.set(t.water[1]);
+  waterSky.ok = false;
+  // 元宵: every lantern lit, 风灯 along the banks; 月夜: only building lanterns, dimmer. Lamp bodies are
+  // the only things above the bloom threshold, so they (and their reflections) are what glows.
+  // lamp bodies: bright enough to read as lit paper, not so bright that the tone curve flattens them
+  // into a red blob (the shape and the gold caps must stay visible)
+  MAT.lantern.emissiveIntensity = t.yuanxiao ? 0.75 : t.night ? 0.6 : t.rain ? 0.7 : i === 1 ? 0.25 : 0;
+  // a lit lantern is seen by its own glow; its point light sits a hand below it and would otherwise
+  // blow the red gauze out to pink-white, so the body's diffuse colour drops out when it is lit
+  if (!MAT.lantern.userData.dayColor) MAT.lantern.userData.dayColor = MAT.lantern.color.clone();
+  MAT.lantern.color.copy(MAT.lantern.userData.dayColor).multiplyScalar(t.night || t.rain ? 0.12 : 1);
+  if (ARCH.lanternGlowUniform) ARCH.lanternGlowUniform.value = MAT.lantern.emissiveIntensity; // if arch.js drives lamp glow by a shared uniform
+  if (fengdeng) fengdeng.setLevel(t.rain ? 1 : t.yuanxiao ? 1 : t.night ? 0.8 : 0);
+  setWindowGlow(t.yuanxiao ? 0.55 : t.night ? 0.35 : t.rain ? 0.45 : i === 1 ? 0.06 : 0);
+  setInteriorLight(!!(t.night || t.rain), !!t.yuanxiao);
   snowUniform.value = t.snow ? 1 : 0;
   water.material.uniforms.uSnow.value = t.snow ? 1 : 0; // pond and streams freeze
-  if (boatGlow) boatGlow.visible = !!t.yuanxiao;
+  // round additive glow sprites read as fake: off; the boat lamps keep a small bright core only
+  if (boatGlow) { boatGlow.visible = !!t.yuanxiao; boatGlow.material.size = 0.45; }
   if (snowfall) snowfall.visible = !!t.snow;
   if (grassRef) grassRef.visible = !t.snow; // 雪盖住草地
   if (lotusGroup) lotusGroup.forEach((o) => (o.visible = !t.snow)); // 荷叶 gone in winter
-  renderer.shadowMap.needsUpdate = true;
-  if (lanternField) { lanternField.mesh.visible = !!t.yuanxiao; fieldGlow.visible = !!t.yuanxiao; buildingGlow.visible = !!t.night; }
+  if (lanternField) { lanternField.mesh.visible = !!t.yuanxiao; fieldGlow.visible = false; buildingGlow.visible = false; }
   $('b-time').textContent = '时辰：' + t.name;
-  updateEnvironment();
-  if (bloomPass) { bloomPass.enabled = !!t.night; bloomPass.strength = t.yuanxiao ? 0.9 : 0.55; }
+  updateShadowFrustum(true);
+  if (bloomPass) { bloomPass.enabled = !!(t.night || t.rain); bloomPass.strength = t.yuanxiao ? 0.3 : t.rain ? 0.35 : 0.3; bloomPass.threshold = t.yuanxiao ? 1.4 : 1.5; bloomPass.radius = 0.45; }
+  waterSky.base[0].set(t.water[0]); waterSky.base[1].set(t.water[1]);
+  sunFar.shadow.needsUpdate = true;
 }
-const moon = new THREE.Mesh(new THREE.SphereGeometry(14, 24, 16), new THREE.MeshBasicMaterial({ color: '#fbf6dc', fog: false }));
-moon.position.set(-300, 260, -700);
-scene.add(moon);
 
-// Image-based light from the current sky so glossy tiles, lacquer and water pick up the real sky colour.
-const pmrem = new THREE.PMREMGenerator(renderer);
-let envRT = null;
-function updateEnvironment() {
-  const envScene = new THREE.Scene();
-  const dome = sky.clone(); dome.position.set(0, 0, 0); envScene.add(dome);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(1500, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: TIMES[timeIdx].night ? '#10140f' : '#5f6e45' }));
-  ground.position.y = -5; envScene.add(ground);
-  if (envRT) envRT.dispose();
-  envRT = pmrem.fromScene(envScene, 0.02, 1, 3000);
-  scene.environment = envRT.texture;
+// ---------------------------------------------------------------- water from above
+// The planar mirror is only rendered below 28 m. Above that (and partly already from a pavilion-roof
+// height) the pond would show only its near-black body colour; real water seen from the air mirrors
+// the sky. By day / dusk the body colours are pulled toward the HDRI horizon colour (grey-blue-green).
+// If water.js exposes its own sky uniforms (uSkyZenith / uSkyHorizon) it handles this itself.
+const _wd = new THREE.Color(), _ws = new THREE.Color();
+const WATER_FB = [0.3, 0.38]; // fraction of the horizon radiance the deep / shallow body shows from above
+function updateWaterFallback() {
+  const u = water.material.uniforms, t = TIMES[timeIdx];
+  if (u.uSkyZenith || !waterSky.ok || t.night || t.rain || t.snow) return;
+  const h = camera.position.y - Math.max(heightAt(camera.position.x, camera.position.z), 0);
+  const k = (0.3 + 0.7 * THREE.MathUtils.smoothstep(h, 10, 70)) * (t.wk ?? 1);
+  const H = waterSky.hor.toArray(), tea = [0.054, 0.0504, 0.0252]; // shader tea × 0.6 at lvl 1.2
+  // targets for the shader's deep / mid colours, solved back through its mix(u, tea, 0.6) * 0.2 / 0.26
+  _wd.setRGB(...[0.8, 1.0, 0.98].map((m, i) => Math.max(0, (H[i] * WATER_FB[0] * m / 0.2 - tea[i]) / 0.4)));
+  _ws.setRGB(...[0.85, 1.0, 0.9].map((m, i) => Math.max(0, (H[i] * WATER_FB[1] * m / 0.26 - tea[i]) / 0.4)));
+  // keep the shader's brightness level (lvl = lum(uShallow) / 0.21, capped 1.2) at the top, so the bed and
+  // the tea tint do not sink when the colours change
+  const ls = dot3(_ws); if (ls < 0.26) _ws.multiplyScalar(0.26 / Math.max(ls, 1e-4));
+  u.uDeep.value.copy(waterSky.base[0]).lerp(_wd, k);
+  u.uShallow.value.copy(waterSky.base[1]).lerp(_ws, k);
+}
+
+// ---------------------------------------------------------------- camera-following sun shadow
+// An orthographic shadow box around the part of the ground the camera is looking at: small (sharp
+// contact shadows) at eye level, large from the air. Texel-snapped in light space so it does not
+// swim; redrawn only after the camera moved ≈ a tenth of the box (shadowMap.autoUpdate stays off).
+const shadowLast = { c: new THREE.Vector3(1e9, 0, 0), ext: 0 };
+const _sv = new THREE.Vector3(), _sd = new THREE.Vector3(), _sr = new THREE.Vector3(), _su = new THREE.Vector3();
+function updateShadowFrustum(force = false) {
+  if (force) { // the far level: whole garden, fixed box, follows only the sun direction
+    sunFar.target.position.set(0, 0, 0); sunFar.position.copy(sunDir).multiplyScalar(650);
+    sunFar.target.updateMatrixWorld(); sunFar.updateMatrixWorld();
+    sunFar.shadow.camera.updateProjectionMatrix(); sunFar.shadow.needsUpdate = true;
+  }
+  const cp = camera.position;
+  const above = Math.max(1, cp.y - Math.max(heightAt(cp.x, cp.z), 0));
+  const ext = THREE.MathUtils.clamp(above * 2.2 + 40, 60, 460);
+  camera.getWorldDirection(_sd);
+  // centre: where the view ray meets the ground, but never further than half a box from the camera
+  let t = _sd.y < -0.02 ? (cp.y - 1) / -_sd.y : ext * 0.5;
+  t = Math.min(t, ext * 0.5);
+  _sv.set(cp.x + _sd.x * t, 0, cp.z + _sd.z * t);
+  _sv.y = Math.max(heightAt(_sv.x, _sv.z), 0);
+  if (!force && _sv.distanceTo(shadowLast.c) < ext / 10 && Math.abs(ext - shadowLast.ext) < ext * 0.15) return;
+  shadowLast.c.copy(_sv); shadowLast.ext = ext;
+  // light-space basis; snap the centre to whole shadow texels across the light direction
+  const texel = (2 * ext) / sun.shadow.mapSize.x;
+  _sr.crossVectors(sunDir, Math.abs(sunDir.y) > 0.99 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();
+  _su.crossVectors(_sr, sunDir).normalize();
+  const a = Math.round(_sv.dot(_sr) / texel) * texel, b = Math.round(_sv.dot(_su) / texel) * texel, c = _sv.dot(sunDir);
+  _sv.copy(_sr).multiplyScalar(a).addScaledVector(_su, b).addScaledVector(sunDir, c);
+  sun.target.position.copy(_sv); sun.position.copy(_sv).addScaledVector(sunDir, 600);
+  sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
+  Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 1200 });
+  sun.shadow.camera.updateProjectionMatrix();
+  renderer.shadowMap.needsUpdate = true;
 }
 
 // ---------------------------------------------------------------- world
@@ -208,7 +331,9 @@ function batch(root) {
 }
 scene.remove(placesRoot);
 const lanternSpots = [];
-let snowfall = null, lotusGroup = null, boatGlow = null, grassRef = null;
+const PLACE0 = Object.fromEntries(L.places.map((p) => [p.id, p]));
+let snowfall = null, lotusGroup = null, boatGlow = null, grassRef = null, rain = null, fengdeng = null;
+const lanternLights = buildLanternLights(scene, 8, 2);
 const figures = [];
 const batched = batch(placesRoot);
 scene.add(batched);
@@ -228,10 +353,45 @@ boatGlow = buildGlow(boatLamps, 3.0);
 scene.add(boatGlow);
 snowfall = buildSnowfall();
 scene.add(snowfall);
+rain = buildRain();
+scene.add(rain);
+// 沁芳亭 had no lamps, so on the rain night the bridge was the one dark spot on the 正门 → 怡红院 path.
+// 第四十五回 the maids go about the rainy garden with 灯笼; here: four gauze lanterns under the
+// pavilion's side beams and four paper 风灯 on stone posts at the bridge-end balusters. They join
+// lanternSpots, so the nearest-lantern point lights land on them and pool on the wet deck.
+{
+  const p = PLACE0.qinfangting;
+  if (p) {
+    const g = new THREE.Group(); g.position.set(p.x, 0, p.z); g.rotation.y = p.rot || 0;
+    const lampSpots = [];
+    for (const [x, z] of [[2.1, 1.0], [2.1, -1.0], [-2.1, 1.0], [-2.1, -1.0]]) { const l = archLantern('palace'); l.position.set(x, 4.45, z); g.add(l); }
+    const paper = new THREE.MeshStandardMaterial({ color: '#3a2e22', emissive: '#ff7a1e', emissiveIntensity: 0, roughness: 0.8 });
+    const frame = new THREE.MeshStandardMaterial({ color: '#2a211a', roughness: 0.7 });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.55, 0.24), MAT.marble || MAT.stone); post.position.set(sx * 2.8, 1.7 + 0.78, sz * 12.4); g.add(post);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.46, 0.34), paper); lamp.position.set(sx * 2.8, 1.7 + 1.55 + 0.25, sz * 12.4); g.add(lamp);
+      // light source inside the paper box (the pool puts its light 0.35 below a spot)
+      lampSpots.push(new THREE.Vector3(sx * 2.8, 1.7 + 1.55 + 0.25 + 0.35, sz * 12.4));
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.2, 4), frame); cap.rotation.y = Math.PI / 4; cap.position.set(sx * 2.8, 1.7 + 1.55 + 0.58, sz * 12.4); g.add(cap);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 0.4), frame); base.position.set(sx * 2.8, 1.7 + 1.56, sz * 12.4); g.add(base);
+    }
+    const b = batch(g); scene.add(b);
+    g.updateMatrixWorld(true);
+    for (const v of lampSpots) { v.applyMatrix4(g.matrixWorld); lanternSpots.push([v.x, v.y, v.z]); }
+    fengdeng = { group: b, setLevel: (v) => { paper.emissiveIntensity = v * 0.22; } };
+  }
+}
+lanternLights.setSpots(lanternSpots);
+// doorway spill for gates and courtyard entrances (the front is +z rotated by rot, as in viewFor)
+lanternLights.setDoors(L.places.filter((p) => ['gate', 'courtyard', 'palace', 'temple', 'thatch_hall', 'hilltop_hall', 'village'].includes(p.type)).map((p) => {
+  const off = (p.d ? p.d / 2 : p.type === 'gate' ? 3.5 : 6) + 1.2, x = p.x + Math.sin(p.rot || 0) * off, z = p.z + Math.cos(p.rot || 0) * off;
+  return [x, Math.max(heightAt(x, z), GROUND) + 1.4, z, 3];
+}));
 lotusGroup = floraGroup.children.filter((o) => o.userData.lotus);
 
 const propsReady = placeProps(props, scene);
 initDynamics({ scene, camera, terrain, water, flora: floraGroup, heightAt, waterDepthMetric, layout: L, getTimeMode: () => TIMES[timeIdx].name });
+const fireflyPts = scene.children.find((o) => o.isPoints && o.geometry?.attributes?.aSeed && o.material?.uniforms?.uScale) || null;
 applyTime(0);
 
 // ---------------------------------------------------------------- controls
@@ -437,34 +597,120 @@ mm.addEventListener('click', (e) => {
 // ---------------------------------------------------------------- loop
 // ---------------------------------------------------------------- post-processing
 // 高: multisampled render + ground-truth AO + bloom for lanterns at night; 中: plain render.
-const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
+// The main pass also writes a depth texture: GTAO reads it (normals reconstructed from depth) instead
+// of re-rendering the whole 5M-triangle scene into its own normal/depth G-buffer, and runs at half res.
+const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 2 }); // 2× MSAA: 4× cost ~25% of the frame for little visible gain
+rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
 const composer = new EffectComposer(renderer, rt);
 composer.addPass(new RenderPass(scene, camera));
-const aoPass = new GTAOPass(scene, camera, innerWidth, innerHeight);
-aoPass.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.5, thickness: 2.0, scale: 1.1, samples: 12 });
-aoPass.blendIntensity = 0.6;
+const aoPass = new GTAOPass(scene, camera, innerWidth / 2, innerHeight / 2);
+aoPass.setGBuffer(rt.depthTexture); // normals from depth; no extra scene pass
+{
+  const setSize0 = aoPass.setSize.bind(aoPass), render0 = aoPass.render.bind(aoPass);
+  aoPass.setSize = (w, h) => setSize0(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
+  // the composer ping-pongs its two targets: read depth from whichever one the scene was drawn into
+  aoPass.render = (r, wb, rb, dt, mask) => {
+    const d = rb.depthTexture || rt.depthTexture;
+    aoPass.gtaoMaterial.uniforms.tDepth.value = d; aoPass.pdMaterial.uniforms.tDepth.value = d;
+    render0(r, wb, rb, dt, mask);
+  };
+}
+// AO is a contact effect: fade it out by 250–420 m (far depth is too coarse to reconstruct normals
+// from, and produced barcode streaks on the distant silhouettes) and skip that work entirely beyond.
+{
+  const m = aoPass.gtaoMaterial;
+  m.fragmentShader = m.fragmentShader
+    .replace('vec3 viewPos = getViewPosition(vUv, depth);', 'vec3 viewPos = getViewPosition(vUv, depth);\n\t\t\tif (-viewPos.z > 420.0) { discard; return; }')
+    .replace('ao = pow(ao, scale);', 'ao = pow(ao, scale);\n\t\t\tao = mix(ao, 1.0, smoothstep(250.0, 420.0, -viewPos.z));');
+  m.needsUpdate = true;
+}
+// contact shadow scale: ~0.9 m world radius (column feet, plinth roots, lion and censer bases, tree
+// roots), a steeper curve (scale) and full blend so the corners actually go dark
+aoPass.updateGtaoMaterial({ radius: 1.3, distanceExponent: 1.1, thickness: 3.0, scale: 3.2, samples: 12, distanceFallOff: 0.1 });
+aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
+aoPass.blendIntensity = 1.0;
 composer.addPass(aoPass);
-bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.5, 0.85); // half-res: bloom is soft anyway
+// half-res bloom; the threshold sits above everything but lamp bodies and their reflections
+bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.45, 0.55, 1.6);
 bloomPass.enabled = false;
+{ const s0 = bloomPass.setSize.bind(bloomPass); bloomPass.setSize = (w, h) => s0(Math.round(w / 2), Math.round(h / 2)); }
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
-// Final grade (display space): gentle S-curve, a touch of saturation back after AgX, warm highlights /
-// cool shadows, and a soft vignette — the "painted" finish of the reference scenes.
-const gradePass = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSat: { value: 1.12 }, uContrast: { value: 0.1 }, uVig: { value: 0.18 }, uWarm: { value: 0.035 } },
+// Final grade (display space): a gentle S-curve, warm highlights / cool shadows, a faint vignette and
+// fine grain. No chromatic aberration (it reads as a cheap lens filter, not a camera).
+gradePass = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uSat: { value: 1.0 }, uContrast: { value: 0.18 }, uToe: { value: 0.05 }, uVig: { value: 0.1 }, uWarm: { value: 0.025 }, uGrain: { value: 0.015 }, uCA: { value: 0.0 }, uT: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat, uContrast, uVig, uWarm; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat, uContrast, uToe, uVig, uWarm, uGrain, uCA, uT; varying vec2 vUv;
+    float gh(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
+      vec2 q0 = vUv - 0.5; float e = dot(q0, q0);
       vec4 t = texture2D(tDiffuse, vUv); vec3 c = t.rgb;
+      if (uCA > 0.0) { c.r = texture2D(tDiffuse, vUv - q0 * uCA * e * 8.0).r; c.b = texture2D(tDiffuse, vUv + q0 * uCA * e * 8.0).b; }
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(l), c, uSat);
       c = mix(c, c * c * (3.0 - 2.0 * c), uContrast);
+      // toe: the darkest values sink a little further (deep shadow under eaves reads as shadow, not grey)
+      c -= uToe * c * (1.0 - smoothstep(0.0, 0.32, c));
       c += uWarm * vec3(1.0, 0.45, -0.6) * smoothstep(0.45, 1.0, l) + uWarm * vec3(-0.5, 0.0, 0.7) * (1.0 - smoothstep(0.0, 0.35, l));
       vec2 q = vUv - 0.5; c *= 1.0 - uVig * smoothstep(0.25, 0.85, dot(q, q) * 2.2);
+      // film grain, stronger in the shadows
+      float gn = gh(vUv * vec2(1931.0, 1213.0) + fract(uT) * 91.7) - 0.5;
+      c += gn * uGrain * (1.2 - l);
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), t.a);
     }`,
 });
 composer.addPass(gradePass);
+// Planar reflection of the garden in the pond and streams (0.3× resolution, high quality only). In the
+// rain the same texture is handed to the wet paving (PBR.wetRefl, if pbr.js provides it).
+const reflector = new Reflector(new THREE.PlaneGeometry(1, 1), { textureWidth: innerWidth * 0.3, textureHeight: innerHeight * 0.3, clipBias: 0.02, multisample: 0 });
+reflector.rotateX(-Math.PI / 2); reflector.position.y = 0.02; reflector.updateMatrixWorld();
+water.material.uniforms.uRefl.value = reflector.getRenderTarget().texture;
+const reflInv = new THREE.Matrix4().copy(reflector.matrixWorld).invert();
+const reflBg = new THREE.Color();
+// Water sample points (pond rim + interior, streams every 4 m): the mirror is only rendered when some
+// water is actually in view and near enough to show it.
+const waterPts = [];
+{
+  const pd = L.water.pond;
+  for (let r = 0; r <= 1; r += 0.25) for (let a = 0; a < Math.PI * 2; a += 0.2) waterPts.push(new THREE.Vector3(pd.cx + Math.cos(a) * pd.rx * r, 0, pd.cz + Math.sin(a) * pd.rz * r));
+  for (const st of L.water.streams) for (let k = 0; k < st.pts.length - 1; k++) {
+    const [ax, az] = st.pts[k], [bx, bz] = st.pts[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+    for (let i = 0; i < n; i++) waterPts.push(new THREE.Vector3(ax + (bx - ax) * i / n, 0, az + (bz - az) * i / n));
+  }
+}
+const _frus = new THREE.Frustum(), _pv = new THREE.Matrix4();
+function waterInView() {
+  _frus.setFromProjectionMatrix(_pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  for (const p of waterPts) if (p.distanceToSquared(camera.position) < 260 * 260 && _frus.containsPoint(p)) return true;
+  return false;
+}
+// When the camera holds still the mirror is refreshed every third frame (only ripples, boats and
+// lamps move in it); while it moves, every frame.
+const reflLast = { p: new THREE.Vector3(1e9, 0, 0), q: new THREE.Quaternion(), n: 0, vis: true, vf: 0 };
+function renderReflection() {
+  const low = camera.position.y - Math.max(heightAt(camera.position.x, camera.position.z), 0) < 28;
+  const wr = PBR.wetRefl;
+  const wetOn = !!(wr && low && TIMES[timeIdx].rain);
+  if (wr) wr.k.value = 0; // wet materials must not sample the target being rendered (GL feedback loop); set again below
+  if (low && ++reflLast.vf % 10 === 1) reflLast.vis = waterInView();
+  const need = low && (reflLast.vis || wetOn);
+  water.material.uniforms.uReflK.value = need ? 1 : 0;
+  if (!need) return;
+  const still = camera.position.distanceToSquared(reflLast.p) < 1e-6 && camera.quaternion.angleTo(reflLast.q) < 1e-5;
+  reflLast.p.copy(camera.position); reflLast.q.copy(camera.quaternion);
+  if (still && ++reflLast.n % 3 !== 0) { if (wr && wr.tex.value) wr.k.value = wetOn ? 1 : 0; return; }
+  // the mirror skips what is invisible or sub-pixel in it: grass blades, rain / snow particles, the dome
+  // (the fog colour stands in for the sky). Lanterns and lit windows stay — they are what reflects at night.
+  const hide = [water, grassRef, rain, snowfall, sky, backdrop].filter((o) => o && o.visible);
+  hide.forEach((o) => (o.visible = false));
+  const bg = scene.background; scene.background = reflBg.copy(scene.fog.color);
+  reflector.onBeforeRender(renderer, scene, camera);
+  scene.background = bg;
+  hide.forEach((o) => (o.visible = true));
+  water.material.uniforms.uReflMat.value.copy(reflector.material.uniforms.textureMatrix.value).multiply(reflInv);
+  if (wr) { wr.tex.value = reflector.getRenderTarget().texture; wr.mat.value.copy(water.material.uniforms.uReflMat.value); wr.k.value = wetOn ? 1 : 0; }
+}
 let quality = (() => { try { return localStorage.getItem('dgy-quality') || 'high'; } catch { return 'high'; } })();
 function setQuality(q) {
   quality = q;
@@ -482,11 +728,17 @@ function tick() {
   const now = performance.now(); const dt = Math.min((now - last) / 1000, 0.05); last = now;
   water.material.uniforms.uTime.value += dt;
   sky.position.copy(camera.position);
-  sky.material.uniforms.uTime.value += dt;
+  updateShadowFrustum();
+  updateWaterFallback();
   if (grassRef) grassRef.visible = !TIMES[timeIdx].snow && camera.position.y - groundY(camera.position.x, camera.position.z) < 40; // blades are sub-pixel from higher up
   for (const [t, v] of animatedTextures) t.offset.y -= v * dt; // flowing water strips
   updateDynamics(dt, now / 1000);
+  // no fireflies in the autumn rain (dynamics.js treats any dark water-sky tint as night)
+  if (TIMES[timeIdx].rain && fireflyPts) fireflyPts.visible = false;
   if (snowfall.visible) snowfall.userData.update(dt, now / 1000, camera);
+  if (rain.visible) rain.userData.update(dt, camera);
+  lanternLights.update(dt, camera);
+  gradePass.uniforms.uT.value = now / 1000;
   for (const f of figures) {
     const t = now / 1000 + f.ph;
     f.o.scale.y = f.s0 * (1 + 0.012 * Math.sin(t * 1.6));            // breathing
@@ -518,18 +770,22 @@ function tick() {
   }
   updateLabels();
   drawMinimap();
-  if (quality === 'high') composer.render(dt); else renderer.render(scene, camera);
+  if (quality === 'high') { renderReflection(); composer.render(dt); } else { water.material.uniforms.uReflK.value = 0; if (PBR.wetRefl) PBR.wetRefl.k.value = 0; renderer.render(scene, camera); }
   requestAnimationFrame(tick);
 }
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
-  bloomPass.setSize(innerWidth / 2, innerHeight / 2);
 });
 tick();
 propsReady.then((g) => { renderer.shadowMap.needsUpdate = true; snowifyScene(scene);
   // figures breathe and shift a little; the sweeping maid swings her broom
   const FIG = ['baoyu_read', 'daiyu_read', 'daiyu_burial', 'baochai_fan', 'jiamu', 'liulaolao', 'yahuan_sweep', 'yahuan_tray'];
-  g?.children?.forEach((o, i) => { if (FIG.includes(o.userData.model)) figures.push({ o, ph: i * 1.7, sweep: o.userData.model === 'yahuan_sweep', y0: o.position.y, s0: o.scale.y }); }); const l = $('loading'); l.style.opacity = 0; setTimeout(() => (l.hidden = true), 700); });
-window.__dgy = { camera, scene, renderer, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, get flight() { return flight; } };
+  g?.children?.forEach((o, i) => { if (FIG.includes(o.userData.model)) figures.push({ o, ph: i * 1.7, sweep: o.userData.model === 'yahuan_sweep', y0: o.position.y, s0: o.scale.y }); });
+  // keep the loading screen until the first HDRI sky is in (no flash of an unlit garden)
+  Promise.resolve(skyReady).catch(() => {}).then(() => { const l = $('loading'); l.style.opacity = 0; setTimeout(() => (l.hidden = true), 700); }); });
+// ?time=雨 / 暮 / 元宵 / 雪 / 月夜 opens straight into that time of day
+{ const q = new URLSearchParams(location.search).get('time'); const i = q ? TIMES.findIndex((t) => t.name === q) : -1; if (i > 0) setTime(i); }
+// _dbg: perf probes for the loop harness (toggle AO / bloom / MSAA from page.evaluate)
+window.__dgy = { camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, get flight() { return flight; } };

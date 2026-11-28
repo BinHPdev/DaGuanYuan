@@ -80,6 +80,7 @@ export function beamTexture() {
     g.fillRect(x, 0, 4, 32);
   }
   g.fillStyle = '#c8a24a'; g.fillRect(0, 0, 256, 2); g.fillRect(0, 30, 256, 2);
+  ageCanvas(c, { seed: 43 });
   return tex(c);
 }
 
@@ -301,6 +302,7 @@ export function soffitTexture() {
   }
   g.fillStyle = 'rgba(30,50,60,0.25)';
   for (let y = 0; y < 128; y += 32) g.fillRect(0, y, 128, 2);
+  ageCanvas(c, { desat: 0.35, dark: 0.75, soot: 0.2, seed: 46, sootTop: false });
   return tex(c);
 }
 
@@ -310,7 +312,7 @@ export function doorTexture(frame = '#6a2418', paper = '#efe6cf') {
   g.fillStyle = frame; g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 4; i++) {
     const x = i * 64;
-    g.fillStyle = paper; g.fillRect(x + 7, 10, 50, 140);
+    g.clearRect(x + 7, 10, 50, 140); // paper pane: alpha-cut, drawn behind by the lattice shader
     g.strokeStyle = frame; g.lineWidth = 2.5;
     for (let y = 18; y < 150; y += 12) { g.beginPath(); g.moveTo(x + 7, y); g.lineTo(x + 57, y); g.stroke(); }
     for (let xx = x + 15; xx < x + 57; xx += 10) { g.beginPath(); g.moveTo(xx, 10); g.lineTo(xx, 150); g.stroke(); }
@@ -319,7 +321,8 @@ export function doorTexture(frame = '#6a2418', paper = '#efe6cf') {
     g.strokeStyle = '#b8863b'; g.lineWidth = 2; g.strokeRect(x + 13, 188, 38, 50);
     g.fillStyle = '#b8863b'; g.beginPath(); g.arc(x + (i % 2 ? 9 : 55), 150, 2.5, 0, 7); g.fill();
   }
-  return tex(c, false);
+  ageCanvas(c, { desat: 0.3, dark: 0.85, soot: 0.15, flake: 0.15, seed: 50, sootTop: false });
+  { const t = tex(c, false); t.userData.paper = paper; return t; }
 }
 
 // 倒挂楣子: open lattice band hung under the eave beam (alpha).
@@ -404,6 +407,7 @@ export function richBeamTexture() {
   g.fillStyle = '#5a7a6a'; g.beginPath(); g.moveTo(250, 46); g.lineTo(285, 22); g.lineTo(326, 46); g.fill();
   g.fillStyle = '#b3473a'; g.fillRect(232, 34, 10, 6);
   g.fillStyle = '#c8a24a'; g.fillRect(0, 0, 512, 3); g.fillRect(0, 61, 512, 3);
+  ageCanvas(c, { seed: 44 });
   return tex(c);
 }
 
@@ -506,36 +510,136 @@ function fromPixels(w, h, fn, srgb = true) {
   return t;
 }
 const clamp255 = (v) => Math.max(0, Math.min(255, v));
+// Canvas pixels are sRGB: take a hex colour's sRGB components (THREE.Color stores linear values).
+function srgbColor(hex) { const o = new THREE.Color(hex).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace); const c = new THREE.Color(); c.r = o.r; c.g = o.g; c.b = o.b; return c; }
+
+// Weather a painted canvas in place: desaturate, darken, soot from the top edge, faded and flaked patches.
+// Gold (bright, saturated yellow) dulls to a dark ochre. Used by every 彩画 / 椽头 / 山花 texture.
+function ageCanvas(c, { desat = 0.5, dark = 0.78, soot = 0.35, flake = 0.25, seed = 41, sootTop = true } = {}) {
+  const g = c.getContext('2d'), w = c.width, h = c.height, img = g.getImageData(0, 0, w, h), d = img.data;
+  const N = makeNoise(seed), sx = Math.max(w, h) / 64;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4; if (d[o + 3] === 0) continue;
+    let r = d[o] / 255, gg = d[o + 1] / 255, b = d[o + 2] / 255;
+    const L = 0.3 * r + 0.55 * gg + 0.15 * b;
+    const gold = Math.max(0, Math.min(r, gg) - b - 0.15) * 2; // yellow-ish highlights
+    const ds = Math.min(1, desat + gold * 0.25);
+    r += (L - r) * ds; gg += (L - gg) * ds; b += (L - b) * ds;
+    if (gold > 0) { r *= 1 - gold * 0.15; gg *= 1 - gold * 0.25; b *= 1 - gold * 0.4; }
+    const n1 = N(x / sx / 3, y / sx / 3, 3, 64), n2 = sootTop ? N(x / sx + 9, y / sx + 4, 1, 64) : 0;
+    let k = dark * (0.9 + n1 * 0.25);
+    if (sootTop) k *= 1 - soot * Math.pow(1 - y / h, 3) * (0.6 + n2 * 0.6);   // smoke/dust settles on the upper edge
+    k *= 1 - soot * 0.35 * Math.max(0, n1);                                     // general grime
+    // faded / flaked paint: lighter, greyer patches where the pigment has gone
+    const f = Math.max(0, N(x / sx * 1.7 + 31, y / sx * 1.7, 2, 64) - (0.32 - flake * 0.3)) * 3 * flake;
+    r = r * k * (1 - f) + 0.52 * f; gg = gg * k * (1 - f) + 0.48 * f; b = b * k * (1 - f) + 0.42 * f;
+    d[o] = clamp255(r * 255); d[o + 1] = clamp255(gg * 255); d[o + 2] = clamp255(b * 255);
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// Normal map from a texture's luminance (raised 沥粉 lines / carved relief catch the lamp light).
+export function reliefNormal(t, strength = 2) {
+  const c = t.image, w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const H = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) H[i] = (0.3 * d[i * 4] + 0.55 * d[i * 4 + 1] + 0.15 * d[i * 4 + 2]) / 255;
+  const n = normalFromHeight(H, w, h, strength);
+  n.wrapS = t.wrapS; n.wrapT = t.wrapT;
+  return n;
+}
+
+// 斗拱 block face: weathered base colour, a pale 粉线 border, dark inner edge and grime toward the bottom.
+export function dougongTexture(base = '#2d5a6b', seed = 51) {
+  const W = 128, N = makeNoise(seed), bc = new THREE.Color(base);
+  const t = fromPixels(W, W, (x, y) => {
+    const e = Math.min(x, y, W - 1 - x, W - 1 - y) / W;
+    let v = 0.82 + N(x / 12, y / 12, 3, 10.67) * 0.2;
+    v *= 0.7 + 0.3 * (1 - y / W);           // darker underside
+    let c = [bc.r * v, bc.g * v, bc.b * v];
+    if (e < 0.06) c = [0.42, 0.4, 0.36];      // 白粉线 / 金线 border, dulled
+    else if (e < 0.12) c = c.map((q) => q * 0.55); // shadowed inner edge
+    return c.map((q) => clamp255(Math.pow(q, 1 / 2.2) * 255));
+  });
+  ageCanvas(t.image, { desat: 0.35, dark: 0.95, soot: 0.25, flake: 0.15, seed, sootTop: false });
+  t.needsUpdate = true;
+  return t;
+}
+
+// 白石台基 with 西番草 carving: pale stone, shallow scrolling grooves (shadowed lower lip, lit upper lip).
+export function xifancaoTexture() {
+  const [c, g] = canvas(512, 64);
+  const N = makeNoise(61);
+  const img = g.createImageData(512, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 512; x++) {
+    const v = (0.78 + N(x / 20, y / 20, 3, 25.6) * 0.1) * 255, o = (y * 512 + x) * 4;
+    img.data[o] = clamp255(v * 0.98); img.data[o + 1] = clamp255(v * 0.96); img.data[o + 2] = clamp255(v * 0.9); img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const scroll = (off, col, lw) => {
+    g.strokeStyle = col; g.lineWidth = lw; g.lineCap = 'round';
+    for (let x0 = 0; x0 < 512; x0 += 64) {
+      g.beginPath(); g.moveTo(x0, 40 + off);
+      g.bezierCurveTo(x0 + 16, 12 + off, x0 + 40, 12 + off, x0 + 44, 30 + off);
+      g.bezierCurveTo(x0 + 46, 40 + off, x0 + 34, 44 + off, x0 + 30, 34 + off); g.stroke();
+      g.beginPath(); g.moveTo(x0 + 44, 30 + off); g.quadraticCurveTo(x0 + 56, 52 + off, x0 + 64, 40 + off); g.stroke();
+    }
+  };
+  scroll(1.5, 'rgba(70,64,56,0.55)', 3.5); scroll(-1, 'rgba(255,252,240,0.45)', 2);
+  g.fillStyle = 'rgba(60,55,48,0.35)'; g.fillRect(0, 0, 512, 4); g.fillRect(0, 60, 512, 4);
+  return tex(c);
+}
 
 // Roof tiles: 4 rows of 筒瓦 (cover tubes) over concave 板瓦, 4 courses per tile (uv 1.1 m × 1 m).
-export function tilePBR(base = '#565c63', seed = 3) {
-  const W = 512, Hh = 512, N = makeNoise(seed), H = new Float32Array(W * Hh);
-  const bc = new THREE.Color(base);
-  const col = W / 4;
-  const tileVar = Array.from({ length: 64 }, () => 0.85 + Math.random() * 0.3);
+// One shared 1024² field: the albedo is neutral grey (the material colour tints it), so every roof
+// colour reuses the same map + normal. Per-tile variation, moss, dust and streaks are added in-shader
+// in world space (arch.js tileWeather), which breaks the repetition of this tile.
+let TILE_FIELD = null;
+function tileField() {
+  if (TILE_FIELD) return TILE_FIELD;
+  // Heights are in pixel units (1 px = 1.1 m / 1024 ≈ 1.07 mm across, ~1 mm down the slope), so the
+  // normals follow the true cross-section: a semicircular 筒瓦 (r ≈ 6.5 cm) between shallow concave 板瓦.
+  const W = 1024, Hh = 1024, N = makeNoise(3), H = new Float32Array(W * Hh), col = W / 4, crs = Hh / 4;
+  let s = 77; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const lean = Array.from({ length: 16 }, () => (r() - 0.5) * 0.012); // tubes sit very slightly askew
+  const tr = 0.235, trPx = tr * col;
+  const AO = new Float32Array(W * Hh);
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
-    const cx = (x % col) / col;                 // 0..1 across a row
-    const course = (y % (Hh / 4)) / (Hh / 4);   // 0..1 down a course
-    const tube = Math.abs(cx - 0.5) < 0.26 ? Math.sqrt(1 - ((cx - 0.5) / 0.26) ** 2) : 0;
-    const pan = -Math.cos((cx - 0.5) * Math.PI * 2) * 0.12;
-    const lip = course < 0.08 ? (0.08 - course) * 2.5 : 0;  // overlap step at each course
-    H[y * W + x] = tube * 1.0 + (tube ? 0 : pan) + lip * (tube ? 0.6 : 1) + N(x / 32, y / 32, 3, 16) * 0.05;
+    const ci = Math.floor(x / col), ti = ci + Math.floor(y / crs) * 4;
+    const course = (y % crs) / crs;
+    const cx = (x % col) / col - 0.5 - lean[ti] * (course - 0.5);
+    const u = Math.abs(cx) / tr;
+    // 筒瓦: true half-circle; the lime 夹垄 bead (捉节夹垄) fills the fillet where tube meets pan
+    const pan = -Math.cos(cx * Math.PI * 2) * 13 - 4;                    // shallow concave 板瓦 (~3 cm sag)
+    const foot = 0.18 * trPx;                                               // tube bedded on mortar
+    const tube = foot + (1 - 0.18) * trPx * Math.sqrt(Math.max(0, 1 - u * u));
+    const bead = pan + (foot - pan) * Math.cos(Math.min(1, (u - 1) / 0.2) * Math.PI / 2); // 夹垄 lime fillet
+    // course joints: soft 6–8 mm steps (no hard ledges → no bright grid line when the roof is wet)
+    const lipT = Math.max(0, 1 - course / 0.06), lip = lipT * lipT * (u < 1 ? 7 : 4);
+    const base = u < 1 ? tube : bead;
+    H[y * W + x] = base + lip + N(x / 40, y / 40, 3, 25.6) * 1.6 + N(x / 6, y / 6, 2, 170.67) * 0.35;
+    // cavity AO: gully bottom and the fillet next to each tube are darker, the tube crown lighter
+    const cav = u < 1 ? 0.88 + 0.12 * Math.sqrt(1 - u * u) : 0.72 + 0.12 * Math.min(1, (u - 1) / 0.4) + 0.06 * Math.cos(cx * Math.PI * 2);
+    AO[y * W + x] = cav * (course > 0.94 ? 0.9 + (1 - course) * 1.6 : 1);
   }
   const map = fromPixels(W, Hh, (x, y) => {
-    const h = H[y * W + x];
-    const ti = (Math.floor(x / col) + Math.floor(y / (Hh / 4)) * 4) % 64;
-    const lich = Math.max(0, N(x / 40 + 7, y / 40 + 3, 4, 12.8) - 0.18) * 2.2; // lichen/stain patches
-    const ao = 0.62 + 0.38 * Math.min(1, Math.max(0, h + 0.15));
-    const v = ao * tileVar[ti] * (0.94 + N(x / 6, y / 6, 2, 85.33) * 0.12);
-    return [clamp255((bc.r * v * (1 - lich * 0.25) + lich * 0.18) * 255), clamp255((bc.g * v * (1 - lich * 0.15) + lich * 0.2) * 255), clamp255((bc.b * v * (1 - lich * 0.4) + lich * 0.08) * 255)];
+    // value varies in long strips down each tube row (no per-tile blocks): ±5 %
+    const ci = Math.floor(x / col);
+    const strip = 1 + 0.05 * N(ci * 3.1 + 0.5, y / 220, 2, 4.65);
+    const v = AO[y * W + x] * strip * (0.95 + N(x / 10, y / 10, 2, 102.4) * 0.08) * 200;
+    return [clamp255(v), clamp255(v), clamp255(v)];
   });
-  return { map, normalMap: normalFromHeight(H, W, Hh, 6) };
+  return (TILE_FIELD = { map, normalMap: normalFromHeight(H, W, Hh, 0.5) });
+}
+export function tilePBR(base = '#565c63') {
+  const f = tileField();
+  return { map: f.map, normalMap: f.normalMap, color: new THREE.Color(base) };
 }
 
 // Wood with vertical grain; lacquer=true gives weathered red/green paint over wood.
 export function woodPBR(base = '#6e4a2c', { lacquer = false, seed = 5 } = {}) {
   const W = 256, Hh = 512, N = makeNoise(seed), H = new Float32Array(W * Hh);
-  const bc = new THREE.Color(base), woodC = new THREE.Color('#5a3a22');
+  const bc = srgbColor(base), woodC = srgbColor('#5a3a22');
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
     const grain = Math.sin(x * 0.35 + N(x / 24, y / 96, 3, 10.67) * 9) * 0.5 + 0.5;
     H[y * W + x] = grain * 0.15 + N(x / 8, y / 8, 2, 32) * 0.08;
@@ -555,7 +659,7 @@ export function woodPBR(base = '#6e4a2c', { lacquer = false, seed = 5 } = {}) {
 
 // White plaster: low-frequency mottling (dirt gradient and rain streaks are added in-shader from uv).
 export function plasterTexture(base = '#efebe2', seed = 9) {
-  const N = makeNoise(seed), bc = new THREE.Color(base);
+  const N = makeNoise(seed), bc = srgbColor(base);
   return fromPixels(256, 256, (x, y) => {
     const v = 0.93 + N(x / 40, y / 40, 4, 6.4) * 0.12 + N(x / 4, y / 4, 2, 64) * 0.03;
     return [bc.r * v * 255, bc.g * v * 255, bc.b * v * 255].map(clamp255);
@@ -564,7 +668,7 @@ export function plasterTexture(base = '#efebe2', seed = 9) {
 
 // Grey brick (水磨砖) with recessed mortar: map + normal.
 export function brickPBR(base = '#8c8e8b', seed = 13) {
-  const W = 256, Hh = 256, N = makeNoise(seed), H = new Float32Array(W * Hh), bc = new THREE.Color(base);
+  const W = 256, Hh = 256, N = makeNoise(seed), H = new Float32Array(W * Hh), bc = srgbColor(base);
   const bw = 64, bh = 32;
   const bv = Array.from({ length: 64 }, () => 0.86 + Math.random() * 0.24);
   const inMortar = (x, y) => { const row = Math.floor(y / bh), off = row % 2 ? bw / 2 : 0; return (y % bh) < 3 || ((x + off) % bw) < 3; };
@@ -580,62 +684,162 @@ export function brickPBR(base = '#8c8e8b', seed = 13) {
 
 // Stone with fine speckle (青白石 / 汉白玉) — used world-mapped (triplanar).
 export function stoneTexture(base = '#cfcabd', seed = 21, speck = 0.12) {
-  const N = makeNoise(seed), bc = new THREE.Color(base);
+  const N = makeNoise(seed), bc = srgbColor(base);
   return fromPixels(256, 256, (x, y) => {
     const v = 0.9 + N(x / 30, y / 30, 4, 8.53) * 0.12 + (Math.random() - 0.5) * speck;
     return [bc.r * v * 255, bc.g * v * 255, bc.b * v * 255].map(clamp255);
   });
 }
 
-// Lattice patterns for 槅扇 / 槛窗: bubujin 步步锦, denglong 灯笼框, binglie 冰裂纹, guibei 龟背锦, wanzi 万字.
-export function latticePattern(pattern = 'bubujin', frame = '#5a2a1c', paper = '#efe6cf') {
-  const [c, g] = canvas(256, 512);
-  g.fillStyle = paper; g.fillRect(0, 0, 256, 512);
-  g.strokeStyle = frame; g.lineCap = 'square';
+// Lattice patterns for 槅扇 / 槛窗 (清式): bubujin 步步锦, denglong 灯笼锦, binglie 冰裂纹, guibei 龟背锦,
+// wanzi 万字, linghua 正搭斜交菱花 (palace halls), taofang 套方.
+// One canvas = one leaf. Bars are all the same width (~2 cm at a 0.8 m leaf), straight and evenly
+// spaced; the 格心 is alpha-cut (paper behind, see arch.js latticeShade). skirt: the lower third is a
+// 绦环板 + 裙板 with a plain raised moulding (素面起线), no carving; skirt = false gives a 槛窗 leaf.
+// w, h: the leaf's size in metres. Drawing units are physical (640 per metre: 棂条 11 ≈ 1.7 cm, 边梃 26 ≈
+// 4 cm, cells 9–15 cm) whatever the leaf size, and the canvas is stored 256 px wide (≈ 3 mm/px).
+export function latticePattern(pattern = 'bubujin', frame = '#5a2a1c', paper = '#efe6cf', { skirt = true, w = 0.8, h = 2.4 } = {}) {
+  const CW = Math.round(w * 640), CH = Math.round(h * 640), BW = 11, FR = 26, PX = 256 / CW;
+  const [c, g] = canvas(256, Math.min(1536, Math.round(CH * PX)));
+  g.clearRect(0, 0, c.width, c.height); g.setTransform(PX, 0, 0, PX, 0, 0);
+  g.strokeStyle = frame; g.fillStyle = frame; g.lineCap = 'square'; g.lineJoin = 'miter'; g.lineWidth = BW;
   const L = (x0, y0, x1, y1) => { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
-  const area = [14, 14, 242, 380]; // 格心
-  g.save(); g.beginPath(); g.rect(area[0], area[1], area[2] - area[0], area[3] - area[1]); g.clip();
-  g.lineWidth = 4;
+  const R = (x0, y0, x1, y1) => g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  const top = skirt ? CH - Math.min(CH * 0.4, 600) : CH - FR;          // 裙板 + 绦环板 ≈ 0.95 m on a door
+  const A = [FR, FR, CW - FR, top];                          // 格心 (inside the frame)
+  const [ax0, ay0, ax1, ay1] = A, aw = ax1 - ax0, ah = ay1 - ay0;
+  g.save(); g.beginPath(); g.rect(ax0 - 1, ay0 - 1, aw + 2, ah + 2); g.clip();
+  // 仔边: a thin inner border bar all round the 格心
+  const ZB = 18; R(ax0 + ZB, ay0 + ZB, ax1 - ZB, ay1 - ZB);
+  const B = [ax0 + ZB, ay0 + ZB, ax1 - ZB, ay1 - ZB], [bx0, by0, bx1, by1] = B, bw = bx1 - bx0, bh = by1 - by0;
+  let s = { bubujin: 7, denglong: 11, binglie: 5, guibei: 3, wanzi: 13, linghua: 17, taofang: 19 }[pattern] || 7;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const flower = (x, y, r) => { // 卡子花 / 团花: a small carved rosette clipping two bars together
+    g.beginPath(); for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2; g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.arc(x + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55, r * 0.45, 0, 7); } g.fill();
+    g.beginPath(); g.arc(x, y, r * 0.5, 0, 7); g.fill();
+  };
   if (pattern === 'bubujin') {
-    for (let y = 14; y < 380; y += 36) for (let x = 14; x < 242; x += 36) {
-      const o = ((y / 36) | 0) % 2 ? 18 : 0;
-      L(x + o, y, x + o, y + 22); L(x, y + 22, x + 26, y + 22); L(x + 10, y + 10, x + 30, y + 10);
+    // 步步锦: rings of 棂条 stepping in toward the centre. In each band between two rings the 支条 run
+    // across the band (vertical struts on the top/bottom bands, horizontal on the sides); successive
+    // bands alternate between narrow and wide so the cells read as steps. 工字 blocks hold the corners.
+    // Tall leaves repeat the motif in stacked units, so the whole 格心 is filled.
+    const units = Math.max(1, Math.round(bh / (bw * 1.6))), uh = bh / units;
+    for (let u = 0; u < units; u++) {
+      let [x0, y0, x1, y1] = [bx0, by0 + u * uh, bx1, by0 + (u + 1) * uh];
+      if (u) L(bx0, y0, bx1, y0);
+      for (let k = 0; k < 8; k++) {
+        const dx = k % 2 ? 36 : 50, dy = k % 2 ? 44 : 60;               // 5.5–9 cm bands
+        const nx0 = x0 + dx, ny0 = y0 + dy, nx1 = x1 - dx, ny1 = y1 - dy;
+        if (nx1 - nx0 < 56 || ny1 - ny0 < 64) break;
+        R(nx0, ny0, nx1, ny1);
+        const nsx = Math.max(1, Math.round((nx1 - nx0) / 95)) + (k % 2);
+        for (let i = 1; i <= nsx; i++) { const x = nx0 + ((nx1 - nx0) * i) / (nsx + 1); L(x, y0, x, ny0); L(x, ny1, x, y1); }
+        const nsy = Math.max(1, Math.round((ny1 - ny0) / 110)) + ((k + 1) % 2);
+        for (let i = 1; i <= nsy; i++) { const y = ny0 + ((ny1 - ny0) * i) / (nsy + 1); L(x0, y, nx0, y); L(nx1, y, x1, y); }
+        [x0, y0, x1, y1] = [nx0, ny0, nx1, ny1];
+      }
     }
   } else if (pattern === 'denglong') {
-    g.strokeRect(70, 90, 116, 200);
-    L(128, 14, 128, 90); L(128, 290, 128, 380); L(14, 190, 70, 190); L(186, 190, 242, 190);
-    for (const y of [40, 340]) L(14, y, 242, y);
-    for (const x of [40, 216]) L(x, 14, x, 380);
+    // 灯笼锦: a large open 灯笼 rectangle in the middle (paper shows plain), framed by a ring of short
+    // 棂条 cells; 团花 卡子花 on the four struts that hold the lantern.
+    const ix0 = bx0 + bw * 0.24, ix1 = bx1 - bw * 0.24, iy0 = by0 + bh * 0.2, iy1 = by1 - bh * 0.2;
+    R(ix0, iy0, ix1, iy1);
+    R(ix0 + 26, iy0 + 26, ix1 - 26, iy1 - 26);                              // lantern's own inner frame
+    const mx = (bx0 + bx1) / 2, my = (by0 + by1) / 2;
+    L(mx, by0, mx, iy0); L(mx, iy1, mx, by1); L(bx0, my, ix0, my); L(ix1, my, bx1, my);
+    for (const y of [by0 + (iy0 - by0) / 2, iy1 + (by1 - iy1) / 2]) L(bx0, y, bx1, y);
+    for (const x of [bx0 + (ix0 - bx0) / 2, ix1 + (bx1 - ix1) / 2]) { L(x, by0, x, by1); }
+    for (const [x, y] of [[mx, by0 + (iy0 - by0) / 2], [mx, iy1 + (by1 - iy1) / 2], [bx0 + (ix0 - bx0) / 2, my], [ix1 + (bx1 - ix1) / 2, my]]) flower(x, y, 15);
   } else if (pattern === 'binglie') {
-    let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    const pts = Array.from({ length: 34 }, () => [14 + r() * 228, 14 + r() * 366]);
-    g.lineWidth = 3.5;
-    for (const [x, y] of pts) {
-      const near = pts.map((p) => [Math.hypot(p[0] - x, p[1] - y), p]).sort((a, b) => a[0] - b[0]).slice(1, 4);
-      for (const [, p] of near) L(x, y, p[0], p[1]);
+    // 冰裂纹: a rectangle split again and again by straight cuts running edge to edge of a cell, until
+    // the pieces are 8–14 cm across. Angles stay away from horizontal/vertical, like cracking ice.
+    // Each cut goes through (near) the centroid, roughly across the piece's longest direction, so the
+    // pieces stay chunky (convex polygons, 4–6 sides) instead of turning into slivers.
+    const area = (P) => Math.abs(P.reduce((a, p, i) => { const q = P[(i + 1) % P.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+    const cut = (P, cx, cy, dx, dy) => { // split convex P by the line through (cx,cy) along (dx,dy)
+      const side = (p) => (p[0] - cx) * dy - (p[1] - cy) * dx, A1 = [], A2 = [], hits = [];
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], q = P[(i + 1) % P.length], sp = side(p), sq = side(q);
+        (sp >= 0 ? A1 : A2).push(p);
+        if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq), x = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; A1.push(x); A2.push(x); hits.push(x); }
+      }
+      return hits.length === 2 ? [A1, A2, hits[0], hits[1]] : null;
+    };
+    let polys = [[[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]]];
+    const cuts = [];
+    for (let it = 0; it < 300 && polys.length; it++) {
+      polys.sort((p, q) => area(q) - area(p));
+      const P = polys[0]; if (area(P) < 88 * 88) break;
+      const cx = P.reduce((a, p) => a + p[0], 0) / P.length, cy = P.reduce((a, p) => a + p[1], 0) / P.length;
+      let mx = 0, my = 0; for (const p of P) { const d = Math.hypot(p[0] - cx, p[1] - cy); if (d > Math.hypot(mx, my)) { mx = p[0] - cx; my = p[1] - cy; } }
+      let res = null;
+      for (let tries = 0; tries < 10 && !res; tries++) {
+        const ang = Math.atan2(my, mx) + Math.PI / 2 + (rnd() - 0.5) * 1.1;
+        const dx = Math.cos(ang), dy = Math.sin(ang), off = (rnd() - 0.5) * 0.3;
+        const a2 = Math.abs(Math.atan2(dy, dx)) % (Math.PI / 2), straight = Math.min(a2, Math.PI / 2 - a2);
+        if (straight < 0.2) continue;                                         // ice never cracks square
+        const r = cut(P, cx + mx * off, cy + my * off, dx, dy);
+        if (r && Math.min(area(r[0]), area(r[1])) > 40 * 40) res = r;
+      }
+      polys.shift();
+      if (!res) continue;                                                     // leave this piece as it is
+      polys.push(res[0], res[1]); cuts.push([res[2], res[3]]);
     }
+    g.lineCap = 'round';
+    for (const [p, q] of cuts) L(p[0], p[1], q[0], q[1]);
   } else if (pattern === 'guibei') {
-    const R = 22;
-    for (let y = 0; y < 400; y += R * 1.5) for (let x = 0; x < 270; x += R * Math.sqrt(3)) {
-      const ox = ((y / (R * 1.5)) | 0) % 2 ? (R * Math.sqrt(3)) / 2 : 0;
+    // 龟背锦: octagons with small squares between them, on a regular grid
+    const S = 92, k = S * 0.29;
+    for (let y = by0 - S; y < by1 + S; y += S) for (let x = bx0 - S / 2; x < bx1 + S; x += S) {
       g.beginPath();
-      for (let k = 0; k <= 6; k++) { const a = (k / 6) * Math.PI * 2 + Math.PI / 6; g.lineTo(x + ox + Math.cos(a) * R * 0.8, y + Math.sin(a) * R * 0.8); }
-      g.stroke();
+      g.moveTo(x + k, y); g.lineTo(x + S - k, y); g.lineTo(x + S, y + k); g.lineTo(x + S, y + S - k);
+      g.lineTo(x + S - k, y + S); g.lineTo(x + k, y + S); g.lineTo(x, y + S - k); g.lineTo(x, y + k); g.closePath(); g.stroke();
     }
   } else if (pattern === 'wanzi') {
-    for (let y = 14; y < 380; y += 48) for (let x = 14; x < 242; x += 48) {
-      L(x + 24, y + 4, x + 24, y + 44); L(x + 4, y + 24, x + 44, y + 24);
-      L(x + 24, y + 4, x + 44, y + 4); L(x + 44, y + 24, x + 44, y + 44); L(x + 24, y + 44, x + 4, y + 44); L(x + 4, y + 24, x + 4, y + 4);
+    // 万字: continuous interlocking 卍
+    const U = 84, a = U / 2;
+    for (let y = by0 + a; y < by1 + U; y += U) for (let x = bx0 + a; x < bx1 + U; x += U) {
+      L(x, y - a, x, y + a); L(x - a, y, x + a, y);
+      L(x, y - a, x + a, y - a); L(x + a, y, x + a, y + a); L(x, y + a, x - a, y + a); L(x - a, y, x - a, y - a);
     }
+  } else if (pattern === 'linghua') {
+    // 正搭斜交 (三交) 菱花: vertical 棂条 crossed by two families at ±30°, all through the same nodes of a
+    // triangular lattice; a ring-shaped 菱花 on every node
+    const S = 60, a = (2 * S) / Math.sqrt(3), k = 1 / Math.sqrt(3), x00 = bx0 + S / 2;
+    for (let x = x00; x < bx1; x += S) L(x, by0, x, by1);
+    const c0 = by0 - x00 * k;
+    for (let c = c0 - Math.ceil((bw * k + a) / a) * a; c < by1 + bw * k + a; c += a) { L(bx0, c + bx0 * k, bx1, c + bx1 * k); }
+    const d0 = by0 + x00 * k;
+    for (let d = d0 - Math.ceil((bw * k + a) / a) * a; d < by1 + bw * k * 2 + a; d += a) { L(bx0, d - bx0 * k, bx1, d - bx1 * k); }
+    g.lineWidth = 6;
+    for (let x = x00, i = 0; x < bx1; x += S, i++) for (let y = by0 + (i % 2) * a / 2; y < by1 + a; y += a) { g.beginPath(); g.arc(x, y, S * 0.27, 0, 7); g.stroke(); }
+    g.lineWidth = BW;
+  } else if (pattern === 'taofang') {
+    // 套方: squares set inside squares on a lattice of plain 棂条
+    const U = 92;
+    for (let x = bx0 + U; x < bx1; x += U) L(x, by0, x, by1);
+    for (let y = by0 + U; y < by1; y += U) L(bx0, y, bx1, y);
+    for (let y = by0 + U; y < by1; y += U) for (let x = bx0 + U; x < bx1; x += U) { g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.strokeRect(-U * 0.3, -U * 0.3, U * 0.6, U * 0.6); g.restore(); }
   }
   g.restore();
-  // frame, 绦环板 and carved 裙板
-  g.lineWidth = 10; g.strokeRect(5, 5, 246, 502);
-  g.fillStyle = frame; g.fillRect(0, 380, 256, 132);
-  g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(24, 392, 208, 22); g.fillRect(24, 428, 208, 70);
-  g.strokeStyle = '#b8863b'; g.lineWidth = 2.5; g.strokeRect(28, 396, 200, 14); g.strokeRect(30, 434, 196, 58);
-  g.beginPath(); g.ellipse(128, 463, 52, 20, 0, 0, Math.PI * 2); g.stroke();
-  return tex(c, false);
+  // 边梃 / 抹头 frame
+  g.fillStyle = frame;
+  g.fillRect(0, 0, CW, FR); g.fillRect(0, 0, FR, CH); g.fillRect(CW - FR, 0, FR, CH); g.fillRect(0, top, CW, CH - top);
+  const bevel = (x0, y0, x1, y1, w = 3) => { // raised 线脚: light upper-left, dark lower-right
+    g.lineWidth = w; g.strokeStyle = 'rgba(255,240,220,0.16)'; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y0); g.lineTo(x1, y0); g.stroke();
+    g.strokeStyle = 'rgba(0,0,0,0.38)'; g.beginPath(); g.moveTo(x1, y0); g.lineTo(x1, y1); g.lineTo(x0, y1); g.stroke();
+  };
+  bevel(FR - 2, FR - 2, CW - FR + 2, top + 2, 4);
+  if (skirt) {
+    const t1 = top + FR, t2 = t1 + 110, s1 = t2 + FR, s2 = CH - FR;
+    g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(FR, t1, CW - 2 * FR, t2 - t1); g.fillRect(FR, s1, CW - 2 * FR, s2 - s1);
+    bevel(FR, t1, CW - FR, t2); bevel(FR, s1, CW - FR, s2);
+    bevel(FR + 22, t1 + 14, CW - FR - 22, t2 - 14, 2);       // 起线 on the 绦环板
+    bevel(FR + 26, s1 + 26, CW - FR - 26, s2 - 26, 2);       // 起线 on the 裙板, plain field
+  }
+  ageCanvas(c, { desat: 0.3, dark: 0.85, soot: 0.12, flake: 0.12, seed: 49, sootTop: false });
+  const t = tex(c, false); t.userData.paper = paper;
+  return t;
 }
 
 // Beam paintings: hexi 和玺 (gold 圭线 + dragon roundels on blue/green), su 苏式 (包袱), xuanzi 旋子.
@@ -663,6 +867,7 @@ export function beamPaint(kind = 'su') {
   g.beginPath(); g.arc(380, 40, 12, 0, 7); g.fill();
   for (let x = 400; x < 660; x += 26) { g.beginPath(); g.moveTo(x, 48 + Math.sin((x - 360) * 0.045) * 20); g.lineTo(x + 6, 26 + Math.sin(x) * 6); g.lineTo(x + 12, 48 + Math.sin((x - 348) * 0.045) * 20); g.fill(); }
   g.fillStyle = '#e2b84f'; g.fillRect(0, 0, 1024, 4); g.fillRect(0, 92, 1024, 4);
+  ageCanvas(c, { desat: 0.4, seed: 48 });
   return tex(c);
 }
 
@@ -682,6 +887,7 @@ export function eaveTexture2(base = '#4a4f55') {
     g.fillStyle = '#244f6e'; g.beginPath(); g.arc(x + 15, 112, 10, 0, 7); g.fill();
     g.fillStyle = '#efe6cf'; g.beginPath(); g.arc(x + 15, 112, 4, 0, 7); g.fill();
   }
+  ageCanvas(c, { desat: 0.4, dark: 0.82, soot: 0.25, seed: 45 });
   return tex(c);
 }
 
@@ -696,6 +902,7 @@ export function shanhuaTexture() {
     g.beginPath(); g.moveTo(256 + s * 30, 168); g.bezierCurveTo(256 + s * 90, 230, 256 + s * 150, 120, 256 + s * 210, 220); g.stroke();
   }
   for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; g.beginPath(); g.arc(256 + Math.cos(a) * 20, 150 + Math.sin(a) * 20, 4, 0, 7); g.fill(); }
+  ageCanvas(c, { desat: 0.45, dark: 0.75, soot: 0.4, seed: 47 });
   return tex(c, false);
 }
 

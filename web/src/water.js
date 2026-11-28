@@ -10,10 +10,10 @@ const FX0 = -210, FZ0 = -180, FW = 420, FD = 360, NX = 336, NZ = 288;
 const field = new Float32Array(NX * NZ * 3); // vx, vz (m/s), foam
 let built = false;
 
-const SOURCES = [ // foam hot spots: 沁芳闸 inflow, 蓼汀花溆 cave, 沁芳亭 "石桥三港" confluence
-  { x: 166, z: -127.5, r: 13, k: 1.0 },
-  { x: -102, z: -74, r: 9, k: 0.8 },
-  { x: 2, z: 76, r: 7, k: 0.45 },
+const SOURCES = [ // white water only right below the 沁芳闸 weir, at the 蓼汀花溆 cave mouth and the 三港 spouts
+  { x: 163.5, z: -127, r: 6.5, k: 1.0 },
+  { x: -102, z: -74, r: 4.5, k: 0.55 },
+  { x: 2, z: 76, r: 3.5, k: 0.3 },
 ];
 
 function buildField() {
@@ -116,27 +116,30 @@ export function buildWater(sunDir) {
         uDeep: { value: new THREE.Color('#2e5a52') },
         uShallow: { value: new THREE.Color('#5f8f78') },
         uSky: { value: new THREE.Color('#b9d0dc') },
-        uSkyTop: { value: new THREE.Color('#4f86c6') }, uSkyHor: { value: new THREE.Color('#d3e1e8') },
-        uSnow: { value: 0 },
+        // sky colour seen in the water, pre-linearised (sRGB-encoded; the shader squares them). main.js
+        // writes them from the HDRI's zenith / horizon in setTime (as uSkyTop / uSkyHor, aliases below).
+        uSkyZenith: { value: new THREE.Color('#6d8fae') }, uSkyHorizon: { value: new THREE.Color('#c9d3d6') },
+        uSnow: { value: 0 }, uRain: { value: 0 },
+        uRefl: { value: null }, uReflMat: { value: new THREE.Matrix4() }, uReflK: { value: 0 },
         uFlow: { value: null },
         uFlowRect: { value: new THREE.Vector4(FX0, FZ0, FW, FD) },
         uFlowSpeed: { value: FLOW_SPEED },
       },
     ]),
     vertexShader: /* glsl */ `
-      varying vec3 vWorld;
+      varying vec3 vWorld; varying vec4 vReflUv; uniform mat4 uReflMat;
       #include <fog_pars_vertex>
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorld = wp.xyz;
+        vWorld = wp.xyz; vReflUv = uReflMat * wp;
         vec4 mvPosition = viewMatrix * wp;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uSkyTop; uniform vec3 uSkyHor; uniform float uSnow;
+      uniform float uTime; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uSkyZenith; uniform vec3 uSkyHorizon; uniform float uSnow; uniform float uRain;
       uniform sampler2D uFlow; uniform vec4 uFlowRect; uniform float uFlowSpeed;
-      varying vec3 vWorld;
+      varying vec3 vWorld; varying vec4 vReflUv; uniform sampler2D uRefl; uniform float uReflK;
       #include <fog_pars_fragment>
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vnoise(vec2 p) {
@@ -148,6 +151,24 @@ export function buildWater(sunDir) {
         const float e = 0.08;
         return vec2(hgt(q + vec2(e, 0.0)) - hgt(q - vec2(e, 0.0)), hgt(q + vec2(0.0, e)) - hgt(q - vec2(0.0, e))) / (2.0 * e);
       }
+      // raindrop rings: one drop per cell per cycle, expanding ring whose slope perturbs the normal
+      vec2 drops(vec2 p, float t) {
+        vec2 g = vec2(0.0);
+        for (int L = 0; L < 2; L++) {
+          float sc = L == 0 ? 1.6 : 2.9;
+          vec2 q = p * sc + float(L) * 7.3, c = floor(q);
+          for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+            vec2 cc = c + vec2(i, j);
+            float h = hash(cc), ph = fract(t * (0.9 + 0.5 * h) + h * 7.0);
+            vec2 ctr = cc + 0.2 + 0.6 * vec2(hash(cc + 1.3), hash(cc + 2.7));
+            vec2 dv = q - ctr; float d = length(dv);
+            float r = ph * 0.9, w = d - r;
+            float ring = sin(w * 38.0) * exp(-w * w * 160.0) * (1.0 - ph) * (1.0 - ph);
+            g += dv / max(d, 1e-3) * ring * 0.9;
+          }
+        }
+        return g;
+      }
       vec2 wave(vec2 p, vec2 dir, float freq, float speed) {
         float ph = dot(p, dir) * freq + uTime * speed;
         return dir * cos(ph) * freq;
@@ -158,6 +179,7 @@ export function buildWater(sunDir) {
         vec2 flow = fl.rg * 2.0 - 1.0;
         float speed = length(flow);
         float foamMask = fl.b;
+        float depth = fl.a;                       // 0 at the bank → 1 at ≥ 8 m out
 
         // two-phase flow map: two copies of the ripple field advected along the flow,
         // each reset every cycle and cross-faded so the stretching never shows.
@@ -166,58 +188,110 @@ export function buildWater(sunDir) {
         float w1 = abs(ph0 - 0.5) * 2.0;
         vec2 adv = flow * uFlowSpeed * cyc;
         vec2 q0 = p - adv * ph0, q1 = p - adv * ph1 + vec2(17.3, 9.1);
-        vec2 gf = mix(grad(q0 * 0.55), grad(q1 * 0.55), w1);
-        // fine fast ripples on top of flowing water
-        vec2 gf2 = mix(grad(q0 * 1.7 + 4.0), grad(q1 * 1.7 + 4.0), w1);
+        vec2 gf = mix(grad(q0 * 1.1), grad(q1 * 1.1), w1);
+        vec2 gf2 = vec2(0.0);
+        if (speed + foamMask > 0.08) gf2 = mix(grad(q0 * 3.4 + 4.0), grad(q1 * 3.4 + 4.0), w1);
 
-        vec2 g = (wave(p, normalize(vec2(1.0, 0.3)), 0.9, 1.3) * 0.05
-               + wave(p, normalize(vec2(-0.4, 1.0)), 1.7, 1.9) * 0.03
-               + wave(p, normalize(vec2(0.7, -0.8)), 3.1, 2.7) * 0.015) * (1.0 - 0.6 * speed)
-               + gf * (0.035 + 0.11 * speed) + gf2 * (0.01 + 0.05 * speed + 0.08 * foamMask);
+        // wind: gusts ruffle patches of the pond ("cat's paws") while sheltered water stays glassy
+        float gust = vnoise(p * 0.035 + vec2(uTime * 0.05, -uTime * 0.03)) * 0.7 + vnoise(p * 0.11 - uTime * 0.08) * 0.3;
+        float wind = smoothstep(0.42, 0.78, gust) * smoothstep(0.02, 0.25, depth);
+        vec2 chop = wave(p, normalize(vec2(1.0, 0.3)), 2.3, 2.1) * 0.012
+                  + wave(p, normalize(vec2(-0.4, 1.0)), 4.1, 2.9) * 0.008
+                  + wave(p, normalize(vec2(0.7, -0.8)), 7.3, 3.7) * 0.005;
+        vec2 cats = wave(p, normalize(vec2(0.9, 0.5)), 11.0, 4.3) * 0.5 + wave(p, normalize(vec2(-0.6, 0.8)), 15.0, 5.1) * 0.35 + wave(p, normalize(vec2(0.2, -1.0)), 19.0, 6.2) * 0.25;
+        vec2 g = chop * (0.25 + 0.75 * wind) * (1.0 - 0.6 * speed)
+               + cats * 0.0012 * wind
+               + gf * (0.008 + 0.05 * speed) + gf2 * (0.004 + 0.03 * speed + 0.05 * foamMask);
+        if (uRain > 0.0) g = g * (1.0 - 0.5 * uRain) + drops(p, uTime) * 0.16 * uRain;
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 v = normalize(cameraPosition - vWorld);
-        float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-        // depth: shallow, warm and clear near the banks; deep green-black in the middle
-        float depth = fl.a;
-        vec3 shallowC = vec3(0.24, 0.29, 0.2), midC = uShallow * 0.5, deepC = uDeep * 0.38;
-        vec3 base = mix(shallowC, midC, smoothstep(0.0, 0.25, depth));
-        base = mix(base, deepC, smoothstep(0.25, 0.9, depth));
-        base *= 0.92 + 0.12 * sin(p.x * 0.05) * sin(p.y * 0.04) + 0.1 * speed;
+        float cosT = max(dot(n, v), 0.0);
+        float fres = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);   // Schlick, water F0 = 0.02
+
+        // body colour: dark tea-green in deep water; near the bank the brown bed shows through
+        // unlit constants follow the time-of-day water level (main.js darkens uShallow at night / in rain)
+        float lvl = clamp(dot(uShallow, vec3(0.2126, 0.7152, 0.0722)) / 0.21, 0.03, 1.2);
+        vec3 tea = vec3(0.075, 0.07, 0.035) * lvl;
+        // sky light (pre-linearised: squared here as for the reflection below)
+        vec3 skyZ = uSkyZenith * uSkyZenith, skyH = uSkyHorizon * uSkyHorizon;
+        float skyAmb = dot(skyZ * 0.6 + skyH * 0.4, vec3(0.2126, 0.7152, 0.0722));
+        // light scattered back out of the water column: a fraction of the sky light, tinted by the
+        // time-of-day water colour (luminance-normalised) — grey-green by day, nothing at night
+        vec3 hueD = uDeep / max(dot(uDeep, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+        vec3 hueS = uShallow / max(dot(uShallow, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+        vec3 scatD = skyAmb * mix(hueD, vec3(1.0), 0.3) * 0.15, scatS = skyAmb * mix(hueS, vec3(1.0), 0.25) * 0.19;
+        vec3 deepC = mix(mix(uDeep, tea, 0.6) * 0.2, scatD, 0.8);
+        vec3 midC = mix(mix(uShallow, tea, 0.6) * 0.26, scatS, 0.7);
+        vec3 bedC = vec3(0.13, 0.105, 0.065) * lvl * (depth < 0.15 ? 0.8 + 0.4 * vnoise(p * 0.7) : 1.0);
+        vec3 base = mix(bedC, midC, smoothstep(0.0, 0.12, depth));
+        base = mix(base, deepC, smoothstep(0.12, 0.6, depth));
+        base *= 0.9 + 0.15 * vnoise(p * 0.08) + 0.08 * speed;
         // reflect the actual sky gradient (same curve as the dome, pre-linearised): blue overhead, pale at the horizon
         vec3 rv = reflect(-v, n);
-        vec3 skyG = mix(uSkyHor, uSkyTop, pow(clamp(rv.y, 0.0, 1.0), 0.45)); skyG *= skyG;
+        vec3 skyG = mix(skyH, skyZ, pow(clamp(rv.y, 0.0, 1.0), 0.45));
         vec3 sky = mix(skyG, vec3(0.92), uSnow * 0.5);
-        // fake reflection of the planted banks: the near-shore band mirrors dark foliage
-        vec3 bankRefl = mix(vec3(0.07, 0.1, 0.05), sky * 0.7, smoothstep(0.05, 0.45, depth));
-        vec3 refl = mix(bankRefl, sky, smoothstep(0.0, 0.6, v.y * 0.0 + depth));
-        vec3 col = mix(base, refl, 0.1 + 0.75 * fres);
+        // wind lanes: long soft streaks along the breeze where the surface is ruffled (it reflects a
+        // broader, dimmer patch of sky) beside glassy lanes — large-scale light and dark, not a wave pattern
+        vec2 wd = vec2(0.94, 0.34);
+        vec2 wq = vec2(dot(p, wd), dot(p, vec2(-wd.y, wd.x)));
+        float lane = vnoise(wq * vec2(0.012, 0.055) + vec2(uTime * 0.012, 0.0)) * 0.65 + vnoise(wq * vec2(0.03, 0.12) - vec2(uTime * 0.02, 0.0)) * 0.35;
+        float ruffle = smoothstep(0.38, 0.72, lane) * smoothstep(0.02, 0.2, depth);
+        // without the planar mirror: the banks' foliage mirrored in the near-shore band
+        vec3 bankRefl = mix(vec3(0.035, 0.045, 0.025) * lvl, sky, smoothstep(0.03, 0.4, depth));
+        vec3 refl = bankRefl;
+        if (uReflK > 0.0) {
+          // planar mirror of the garden, wobbled by the ripple slope
+          vec2 ruv = vReflUv.xy / vReflUv.w + g * vec2(0.5, 0.3);
+          vec3 mir = texture2D(uRefl, ruv).rgb;
+          refl = mix(refl, mir, uReflK * (1.0 - uSnow));
+        }
+        // without the mirror (high or mid-quality views) the sky stands in: a broader lobe, slightly more of it
+        // on ruffled patches, so from above the pond reads grey-blue-green rather than black
+        float noMir = 1.0 - uReflK;
+        float fr = mix(fres, max(fres, 0.055 + 0.035 * ruffle), noMir * smoothstep(0.03, 0.3, depth));
+        vec3 skyBroad = mix(sky, (skyZ * 0.5 + skyH * 0.5), 0.5 * ruffle);
+        refl = mix(refl, mix(refl, skyBroad, smoothstep(0.03, 0.4, depth)), noMir * ruffle);
+        vec3 col = mix(base, refl, fr);
+        col *= 1.0 + (ruffle - 0.5) * 0.12 * (1.0 - fr); // ruffled lanes lift a little more light out of the water
         vec3 h = normalize(normalize(uSun) + v);
-        col += vec3(1.0, 0.95, 0.85) * (pow(max(dot(n, h), 0.0), 900.0) * 1.2 + pow(max(dot(n, h), 0.0), 80.0) * 0.06);
-        // wet shoreline band with soft lapping foam
-        float shore = 1.0 - smoothstep(0.0, 0.05, depth);
-        float lap = smoothstep(0.55, 0.95, hgt(p * 1.3 + vec2(uTime * 0.25, -uTime * 0.18)));
-        col = mix(col, vec3(0.82, 0.86, 0.82), shore * lap * 0.45);
+        float nh = max(dot(n, h), 0.0);
+        col += vec3(1.0, 0.95, 0.85) * (pow(nh, 1400.0) * 2.5 + pow(nh, 120.0) * 0.04) * (0.4 + 0.6 * wind + speed);
+        // a dark wet rim right at the bank (mud and shadowed stone)
+        float shore = 1.0 - smoothstep(0.0, 0.035, depth);
+        col *= 1.0 - 0.45 * shore;
 
-        // foam: advected noise, streaky where the current is fast, white water at the sluice & cave
-        float f0 = hgt(q0 * vec2(0.9, 0.9) * 1.4), f1 = hgt(q1 * 1.26);
-        float fn = mix(f0, f1, w1);
-        float streak = smoothstep(1.02, 1.32, fn) * smoothstep(0.35, 0.9, speed) * 0.55;
-        float white = smoothstep(0.9 - foamMask * 0.75, 1.3 - foamMask * 0.5, fn) * foamMask;
-        float foam = clamp(streak + white * 1.3, 0.0, 1.0);
-        vec3 foamCol = mix(vec3(0.9, 0.94, 0.93), sky, 0.25);
-        col = mix(col, foamCol, foam * 0.85);
-        // winter: matte, pale ice with cracks; the fast water at the sluice and cave stays open
-        float openW = smoothstep(0.25, 0.6, foamMask);
-        float crack = smoothstep(0.93, 1.0, abs(sin(dot(p, vec2(0.37, 0.21)) * 3.1 + hgt(p * 0.3) * 4.0)));
-        vec3 ice = mix(vec3(0.80, 0.86, 0.89), vec3(0.60, 0.68, 0.73), smoothstep(0.1, 0.8, depth)) + 0.06 * hgt(p * 0.8) - crack * 0.1;
-        float frozen = uSnow * (1.0 - openW);
-        col = mix(col, ice, frozen);
-        float alpha = clamp(0.5 + 0.38 * smoothstep(0.0, 0.5, depth) + 0.3 * fres + foam * 0.2, 0.0, 0.97);
-        gl_FragColor = vec4(col, mix(alpha, 0.98, frozen));
+        // white water: thin streaks stretched along the current, only where the flow breaks (闸口/洞口/三港)
+        float foam = 0.0;
+        if (foamMask > 0.02) {
+          vec2 fd = speed > 1e-3 ? flow / speed : vec2(1.0, 0.0);
+          vec2 fo = vec2(dot(p, vec2(-fd.y, fd.x)), dot(p, fd));
+          float fn = vnoise(vec2(fo.x * 7.0, (fo.y - uTime * 1.6) * 0.9)) * 0.6 + vnoise(vec2(fo.x * 13.0 + 3.0, (fo.y - uTime * 2.3) * 1.7)) * 0.4;
+          foam = clamp(smoothstep(0.62 - foamMask * 0.22, 0.8 - foamMask * 0.15, fn) * smoothstep(0.08, 0.5, foamMask), 0.0, 1.0);
+          col = mix(col, mix(vec3(0.75, 0.78, 0.76) * lvl, sky, 0.25), foam * 0.8);
+        }
+        // winter: matte, uneven ice under drifted snow; the fast water at the sluice and cave stays open
+        float frozen = 0.0;
+        if (uSnow > 0.0) {
+          float openW = smoothstep(0.35, 0.7, foamMask);
+          float crack = smoothstep(0.93, 1.0, abs(sin(dot(p, vec2(0.37, 0.21)) * 3.1 + hgt(p * 0.3) * 4.0)));
+          float drift = smoothstep(0.45, 0.75, vnoise(p * 0.18) * 0.6 + vnoise(p * 0.9) * 0.4);
+          vec3 ice = mix(vec3(0.36, 0.42, 0.45), vec3(0.22, 0.27, 0.3), smoothstep(0.1, 0.8, depth)) * (0.85 + 0.3 * hgt(p * 0.5)) - crack * 0.06;
+          // polished ice still mirrors the sky at grazing angles, patchily
+          ice = mix(ice, sky * 0.8, fres * 0.6 * (1.0 - drift));
+          vec3 snowC = vec3(0.86, 0.88, 0.9) * (0.92 + 0.08 * vnoise(p * 3.0));
+          ice = mix(ice, snowC, max(drift, 1.0 - smoothstep(0.0, 0.08, depth)));
+          frozen = uSnow * (1.0 - openW);
+          col = mix(col, ice, frozen);
+        }
+        float alpha = clamp(0.55 + 0.45 * smoothstep(0.0, 0.2, depth) + fres * 0.3 + foam * 0.2, 0.0, 1.0);
+        alpha = mix(alpha, 0.6 + 0.4 * smoothstep(0.0, 0.08, depth), 1.0 - smoothstep(0.0, 0.08, depth));
+        gl_FragColor = vec4(col, mix(alpha, 1.0, frozen));
         #include <fog_fragment>
       }`,
   });
   mat.uniforms.uFlow.value = flowTexture();
+  // old names kept as aliases (same uniform objects), so either spelling drives the shader
+  mat.uniforms.uSkyTop = mat.uniforms.uSkyZenith; mat.uniforms.uSkyHor = mat.uniforms.uSkyHorizon;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = 0;
   mesh.name = 'water';

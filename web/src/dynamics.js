@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { floraUniforms, floraInfo } from './flora.js';
 import { flowAt } from './water.js';
+import { MAT } from './arch.js';
+import { masonry } from './details.js';
 
 let C = null;          // ctx
 const systems = [];    // { update(dt, t, night) }
@@ -71,10 +73,12 @@ function buildCascade(L) {
   C.scene.add(upper);
 
   // stone weir sill
-  const sill = new THREE.Mesh(new THREE.BoxGeometry(0.7, lipY + 1.7, W + 0.4), new THREE.MeshStandardMaterial({ color: '#b9b4a6', roughness: 0.95 }));
-  sill.position.set(lip.x - d.x * 0.35, (lipY - 1.7) / 2 - 0.02, lip.y - d.y * 0.35);
-  sill.rotation.y = -Math.atan2(c.y, c.x);
-  sill.castShadow = sill.receiveShadow = true;
+  // dressed-stone weir: coursed 条石 with a coping course at the lip
+  const K = masonry();
+  K.wall(-W / 2 - 0.3, W / 2 + 0.3, -1.7, lipY - 0.22, 0, 0.7, { course: 0.38 });
+  const sill = K.build();
+  sill.position.set(lip.x - d.x * 0.35, 0, lip.y - d.y * 0.35);
+  sill.rotation.y = -Math.atan2(d.y, d.x) - Math.PI / 2; // wall runs across the stream
   C.scene.add(sill);
 
   // the falling curtain: ballistic profile over the lip
@@ -114,9 +118,11 @@ function buildCascade(L) {
         vec2 q = vec2(vUv.x * 46.0, vUv.y * 3.0 - uTime * 2.6);
         float s = n(q) * 0.65 + n(q * vec2(2.3, 1.7) + 5.0) * 0.35;      // vertical streaks
         float edge = smoothstep(0.0, 0.06, vUv.x) * smoothstep(1.0, 0.94, vUv.x);
-        float a = (0.32 + 0.55 * smoothstep(0.35, 0.85, s)) * edge;
-        a += smoothstep(0.7, 1.0, vUv.y) * 0.35 * n(q * 3.0) * edge;       // white water at the foot
-        vec3 col = mix(vec3(0.62, 0.78, 0.78), vec3(0.96, 0.98, 0.97), smoothstep(0.45, 0.9, s));
+        // a thin, broken sheet: mostly clear water (barely there) with fine white threads, and a little
+        // white spray at the foot — not a solid cyan band
+        float a = (0.05 + 0.6 * smoothstep(0.58, 0.92, s)) * edge;
+        a += smoothstep(0.75, 1.0, vUv.y) * 0.4 * smoothstep(0.5, 0.9, n(q * 3.0)) * edge;   // spray at the foot
+        vec3 col = mix(vec3(0.55, 0.6, 0.58), vec3(0.88, 0.9, 0.89), smoothstep(0.5, 0.9, s));
         col *= mix(1.0, 0.35, uNight);
         gl_FragColor = vec4(col, a);
         #include <fog_fragment>
@@ -463,7 +469,7 @@ function koi(L) {
     const a = Math.random() * 6.28, sp = rand(0.25, 0.45);
     return { x, z, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, len: rand(0.4, 0.8), school: i % 6, y: rand(-0.38, -0.14), rise: rand(5, 25), up: 0, wan: Math.random() * 100 };
   });
-  const ringMat = new THREE.MeshBasicMaterial({ color: '#e8f0ee', transparent: true, opacity: 0.5, depthWrite: false });
+  const ringMat = new THREE.MeshStandardMaterial({ color: '#c8d2d0', roughness: 0.2, transparent: true, opacity: 0.45, depthWrite: false }); // lit, so it does not glow at night
   const rings = Array.from({ length: 6 }, () => {
     const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 32).rotateX(-Math.PI / 2), ringMat.clone());
     m.visible = false; m.position.y = 0.04; m.renderOrder = 4; m.userData.t = 0; C.scene.add(m); return m;

@@ -90,3 +90,67 @@
 - 证据：before loop/runs/20261122-191141/ after loop/runs/20261122-192115/（gongdu、qinfangting_eye、xiaoxiang、ouxiang）
 - 指标：fps global 49.2 / min 35.5（上轮全量 min 55 左右；草地视角约 40），errors 0（33 视角）
 - 剩余缺口：草叶不进 GTAO；水面无建筑倒影（可加半分辨率平面反射）；阴影图一张盖全园，近景偏软；夜景天空几乎看不到星
+
+## iter 13 — 真实感重做（对照 The Abduction / three.js）+ 方位对齐原著（2026-11-27）
+- 目标：材质像玩具（平涂程序贴图）、园地是草坪、树木稀疏；缺湿润/雾/倒影这类氛围；若干景点方位与原著不符
+- 改动：
+  - 材质：新增 pbr.js，墙/青砖/槛墙/方砖/汉白玉/石作/石子路换成 Poly Haven CC0 扫描 PBR（三平面世界坐标贴图 + 法线 + 粗糙度/AO，scripts/fetch_cc0.py 下载）；太湖石叠加扫描石材的颜色和法线；园地改为扫描落叶苔藓/泥土 + 原有种植色调，路面换方砖石板
+  - 氛围：atmosphere.js 高度雾（替换 three 的 fog chunk，雾随高度变薄，雾积在水面和低处）；新增「雨」时辰（第四十五回）：雨丝、全园湿润（材质变暗变亮滑、平地积水近镜面）、池面雨点涟漪、灯笼与窗灯点亮、相机附近 4 盏跟随灯笼的点光源；后期加胶片颗粒和镜头色差
+  - 倒影：池水与溪流加半分辨率平面倒影（Reflector，仅高画质、相机离地 28 m 以内）
+  - 植被：均匀撒树改为 95 片树丛 + 林下灌木、路边灌木带、园墙脚灌木；山上林木加密
+  - 方位（据 research 审计，原文已逐条 grep 核对）：怡红院转 180°（院门朝北迎沁芳闸来路，后院临青溪、背倚大山，第十七回）；栊翠庵移到山西麓山脚（第四十九回）；暖香坞移到藕香榭以西、正门朝南（第五十回）；蘅芜苑东移贴主山西坡与西溪（第十七回「穿牆而過」、第四十回）；蓼汀港洞上加土山（第十七回「從山上盤道」）；芦雪广旁加小山（第四十九回「傍山臨水」）；删除无原文依据的南墙后门
+  - 性能：草叶 30 万 → 23 万
+- 证据：before loop/runs/20261122-192115/  after loop/runs/20261127-184153/（全量 38 视角）、loop/runs/20261127-184354/（降草后复测）；新视角 rain_qinfang / rain_xiaoxiang / rain_zhengmen / rain_pond / plan_top
+- 指标：全量 fps global 41.4，errors 0；降草后最差视角 rain_qinfang 31.1 fps（≥30）
+- 剩余缺口：竹子仍是平面卡片（竹竿无节无色差）；屋瓦和木构仍是程序贴图；晴天天空偏卡通蓝、池水偏青；湿地面只有点光高光，没有建筑倒影（可加 SSR）；云步石梯、蜂腰板桥、嘉荫堂、潇湘馆引泉沟未建
+
+## iter 14 — v2 第 1 轮：四包并行写实化（光照天空 / 建筑材质 / 植被地面 / 山石水体场地）整合（2026-11-27）
+- 目标：用户反馈"AI 感严重、不像真实"。对照 The Abduction 的物理曝光、扫描级材质、雾中剪影和灯具光池重做；补原著要素
+- 改动（四个沙箱包合入主树，均未提交）：
+  - A 光照/天空/后期（main.js、atmosphere.js、snow.js，新增 sky.js、backdrop.js）：Poly Haven CC0 HDRI 做 IBL 和可见天空（昼 kloofendal_48d_partly_cloudy_puresky / 暮 belfast_sunset_puresky / 雨雪 kloofendal_overcast_puresky / 夜 qwantani_night_puresky，web/public/hdri 6.3MB）；昼太阳方位改到东南（az 40），坐北朝南的立面受光；阴影视锥跟随相机，normalBias 0.1；远景三层剪影（屋脊/树线/西山）加雾中平原；雨夜 8 盏 2700K 灯笼点光加 2 盏门口溢光，去掉圆形光斑精灵；色差关闭；GTAO 改读主通道深度、半分辨率；Bloom 半分辨率；pixelRatio ≤1.5；反射 0.3 倍，水不在视野时不渲染
+  - B 建筑材质（arch.js、textures.js、pbr.js）：1024 程序瓦面加世界空间做旧（逐瓦明度、垄沟苔尘、顺坡水痕）；朱红降到 #6e2a22，柱脚褪色泥溅；彩画降饱和加烟尘；窗棂两层（棂条镂空、窗纸后退 4.5 cm，夜间只窗纸发光、约 1/3 不亮）；虎皮石改扫描乱石砌；粉墙加返潮和雨痕；修正 canvas 颜色空间 bug 和 WET_APPLY 不生效的 bug；新增 wetRefl，积水处采样水面平面反射
+  - C 植被/地面（flora.js、grass.js、terrain.js）：竹改为分节竹竿（上下色差、顶部弯垂）加披针叶簇，带近/远 LOD；树皮用扫描贴图，树冠卡片 alphaToCoverage，加背光透射；柳条改细长；花树改为粉白花加绿叶；去掉地表条纹，树下落叶泥土、路边踩实土带；地形自己处理雪；墙外地面延伸到 ±1500 m，墙外约 75 丛杂树
+  - D 山石/水/场地（rocks.js、water.js、places.js、props.js、details.js、layout.json×2、loop/config.json）：翠嶂弃用悬空 GLB，改为太湖石叠成的落地石屏，中间留羊肠小径，"曲徑通幽處"刻在镜面白石上（ch017"迎面一帶翠嶂擋在前面""見白石峻嶒""其中微露羊腸小徑"）；cuizhang_hill 从 7 m 降到 1.4 m，layout note 已写；石材改灰白/青灰加扫描岩面、苔和水线；水体按菲涅尔、暗茶绿、岸边见底；白沫只留在闸口；Q 版人物默认关闭（?figures=1 打开）；竹桥/竹篱改枯竹材质；新增云步石梯（ch040"順著雲步石梯上去"）和潇湘馆引泉沟（ch017"開溝僅尺許…繞階緣屋"）；新增 7 个近景视角
+  - 整合者修复：
+    - flora.js windify 用 hasOwnProperty 检测 onBeforeCompile，被 pbr.js 的原型访问器绕过，竹竿和树冠的自定义着色全部丢失（竹竿变红），已改为同时检测 `__obc`
+    - main.js 反射渲染期间先把 wetRefl.k 置 0，防止 GL 反馈环；中画质下也置 0
+    - places.js 正门台基的彩画带换成 xifancaoTexture 石雕（B 的 hook）
+    - dynamics.js 沁芳闸槛石旋转修正为跨溪，并改用 MAT.stone（D 定位）
+    - main.js 昼/暮水色改回 D 调过的基准，避免和 water.js 内部压暗叠加后成黑水
+    - water.js 河床、岸边倒影、茶色、白沫这些不受光的常量按 uShallow 亮度缩放（夜里溪水不再发黄光）
+    - pbr.js 积水粗糙度下限 0.07→0.16、湿膜 0.14→0.22（灯下不再出现圆形 bloom 光球），雾色掠射光泽减半（湿草地不再像结霜）
+  - 素材：fetch_cc0.py 支持 group/id、nature/site 分辨率、HDRI 输出 `<id>_1k.hdr` 和 `<id>_sky.jpg`；CC0_SOURCES.md 已对账；web/public/tex 30MB，hdri 6.3MB
+- 证据：before loop/runs/20261127-203132/，after loop/runs/20261127-220912/（45 视角：原 38 个加新增 bamboo_close / roof_close / wall_base / rock_close / rain_court / hengwu_steps / xiaoxiang_gou）；整合中间检查 20261127-215921、220306、220423、220755、220834
+- 指标：fps global 17.4→60，min 13.9→33.9（cuizhang），errors 0；最慢的几个视角 cuizhang 33.9、night 38.2、rain_qinfang 38.7、rain_xiaoxiang 38.9、dicui/liaoting 39
+- 剩余缺口：
+  - 荷叶仍是亮绿平片
+  - 夜景俯瞰机位高于 28 m 反射上限，水面没有灯影
+  - 翠嶂几块高石形状重复，有点像石林
+  - 怡红院瓦面有淡淡的逐瓦方格
+  - 墙外是平原加稀疏杂树
+  - 柳树干偏暗
+  - 芦苇没有重做
+  - 沁芳亭桥边白柱灯形状怪
+  - 嘉荫堂、蜂腰板桥未建
+
+## iter 15 — v2 第 2 轮：对比/远景/夜雨灯具 + 屋瓦棂格灯笼 + 地被草树柳荷 + 叠山水面石作新景 整合（2026-11-27 23:00）
+- 目标：继续去"AI 感"——白天去灰加接触阴影、远景改雾中街巷树带、湿屋面去方格、真实棂格和灯笼、园内恢复"佳木蘢蔥"、翠嶂改连续叠石山屏、高机位水面反天光；补原著要素嘉荫堂（ch075）、蜂腰扳橋（ch049）
+- 改动（四个沙箱包合入主树，未提交；合入前备份在 scratchpad/backup-r2/）：
+  - A 光照/远景（main.js、atmosphere.js、backdrop.js）：TIMES 加 fogS（雾起始 120 m）/bd/env/fill/fogCool/wk；昼 haze 0.55→0.28；grade 对比 0.18 加 toe；GTAO 半径 1.3；两级阴影（近 4096 跟随 ±60 m + 远 2048 静态全园，改 lights_fragment_begin）；setFog() 打包雾起点；高机位水面天光回退；backdrop 重写为墙外约 1000 栋实例化硬山民居 + 槐柳树卡约 1960 + 远树线/西山着色器噪声剪影 + 灰绿田垄平原；沁芳亭加 4 盏宫灯和桥头 4 盏风灯；元宵 bloom 0.3、阈值 1.4
+  - B 建筑（arch.js、textures.js、pbr.js）：筒瓦真实半圆截面、顺垄长条明度、世界空间垄沟积灰苔；湿瓦压平搭接法线、WET_RMIN 0.3（湿屋面无方格网）；檐口勾头滴水实例几何；灰塑脊加圆脊帽；latticePattern 重写（步步锦/灯笼锦/冰裂纹/龟背/万字/正搭斜交菱花/套方，棂条 1.7 cm），素面裙板；瓜棱竹骨红纱灯与六角宫灯；台明踏跺圆角 + edge 磨损、铺地 joints 苔痕；WET_SHEEN_K/WET_RMIN 宏、粗糙面掠射光泽衰减
+  - C 植被/地面（flora.js、grass.js、terrain.js，新增 CC0 tex/nature/leafy_grass）：地被改低饱和绿、裸土缩小、水岸湿泥带；terrain 定义 WET_SHEEN_K（草/土 0.1）雨天只变暗；草根深梢亮、加宽叶片、岸边莎草；树冠加 core 暗心、冠幅上调；墙外 20~120 m 约 1000 株树带；垂柳条加长近地、灰褐细干；杏/桃/海棠花色调色板（ch017"幾百株杏花，如噴火蒸霞一般"）；荷叶波状浅碟、立叶/浮叶/枯叶、莲蓬花苞；芭蕉叶鞘假茎、中脉和撕裂
+  - D 山石/水/场地（rocks.js、water.js、places.js、details.js、dynamics.js、layout.json×2、loop/config.json）：rocks.js massifGeometry（叠石块层 + 洞壑 + 小径切口），翠嶂 3 段山体 + 6 立峰（8 变体非均匀缩放）+ 贴石细藤；镜面白石改自然形；water.js uSkyZenith/uSkyHorizon（uSkyTop/uSkyHor 为别名）、天光散射体色、风纹；details.js 条石砌筑 kit（masonry/stoneArchBridge），自动拱桥改券脸石+望柱栏板；沁芳闸闸槽石柱、旧木闸板、绞关石；沁芳亭桥白柱怪件移除；新增嘉荫堂（-26,-77，大主山东南麓、面南）和蜂腰板桥（4.5,30.6），note 含回目与可 grep 引文；新增视角 jiayin、fengyao（共 47）
+  - 整合者修复：
+    - main.js 删掉对 uSkyZenith/uSkyHorizon 的线性色赋值（与随后 uSkyTop/uSkyHor 别名的 sRGB 赋值重复，以后者为准）
+    - 首次全量 minFps 24.9（rock_close/cuizhang/rain_qinfang/night < 30）。逐包二分：C 约 -5 fps、A/D 各 -2~-3。处理：grass N_BLADE 300k→230k、FADE [24,37]→[22,34]；垂柳近模条数 1000→800；树丛 125→110、散树 320→290
+    - CC0_SOURCES.md 追加 leafy_grass 行；fetch_cc0.py 登记 'nature/leafy_grass' 1k；web/public/tex 31MB
+- 证据：before loop/runs/20261127-220912/，after loop/runs/20261127-230019/（47 视角；关键：overview、zhengmen_eye、cuizhang、rain_qinfang、yihong_in、ouxiang、roof_close、jiayin、fengyao、yuanxiao）；首次全量 20261127-225303；二分/探针 225548、225638、225720、225757、225849、225937
+- 指标：fps global 60→46.9，min 33.9→30.9（cuizhang；night 31.1、rock_close 32.8、rain_qinfang 33），errors 0；加权满足度自评 7/10
+- 剩余缺口：
+  - 近景草仍是一根根深色尖刺（cuizhang、jiayin 前景），jiayin 草下地面发白
+  - 正门前广场地面仍偏卡其、平
+  - 墙外 terrain 裙边仍是卡其色，overview 远处平原发黄；墙外民居俯视像灰盒子
+  - fps 余量很小（cuizhang 30.9），下一轮加东西前需先做 LOD/合批
+  - 狮子/香炉底座接触阴影仍偏弱（GTAO 屏幕空间法线弱）
+  - 怡红院海棠花卡颗粒感明显；柳帘中距离透、噪点
+  - 竹子未动；Q 版人物仍默认关闭

@@ -4,8 +4,10 @@
 // ambient-occlusion pass baked into vertex colours; moss, lichen and rain streaks are added in
 // the fragment shader from world-space noise.
 import * as THREE from 'three';
+import { texSet, wetUniform, WET_GLSL, WET_APPLY } from './pbr.js';
 import { edgeTable, triTable } from 'three/examples/jsm/objects/MarchingCubes.js';
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const NOISE = new ImprovedNoise();
 const n3 = (x, y, z) => NOISE.noise(x, y, z); // ~[-1,1]
@@ -104,33 +106,40 @@ const CORNER = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1]
 const EDGE = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
 
 function polygonise(sdf, N = 44, B = 1.25) {
-  const S = N + 1, step = (2 * B) / N;
-  const field = new Float32Array(S * S * S);
-  for (let k = 0; k < S; k++) for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-    const x = -B + i * step, y = -B + j * step, z = -B + k * step;
-    // keep a closed shell inside the grid
-    const edge = Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) - (B - step * 1.5);
-    field[i + j * S + k * S * S] = Math.max(sdf(x, y, z), edge);
+  return polygoniseBox(sdf, [-B, -B, -B], [B, B, B], (2 * B) / N);
+}
+
+// Marching cubes over an axis-aligned box [lo, hi] with cubic cells of size `step`. The field is
+// clamped to a closed shell 1.5 cells inside the box, so a shape that touches the box is capped.
+function polygoniseBox(sdf, lo, hi, step) {
+  const Nx = Math.max(2, Math.round((hi[0] - lo[0]) / step)), Ny = Math.max(2, Math.round((hi[1] - lo[1]) / step)), Nz = Math.max(2, Math.round((hi[2] - lo[2]) / step));
+  const Sx = Nx + 1, Sy = Ny + 1, Sz = Nz + 1, SXY = Sx * Sy;
+  const field = new Float32Array(Sx * Sy * Sz);
+  const m = step * 1.5;
+  for (let k = 0; k < Sz; k++) for (let j = 0; j < Sy; j++) for (let i = 0; i < Sx; i++) {
+    const x = lo[0] + i * step, y = lo[1] + j * step, z = lo[2] + k * step;
+    const edge = Math.max(lo[0] + m - x, x - hi[0] + m, lo[1] + m - y, y - hi[1] + m, lo[2] + m - z, z - hi[2] + m);
+    field[i + j * Sx + k * SXY] = Math.max(sdf(x, y, z), edge);
   }
-  const F = (i, j, k) => field[i + j * S + k * S * S];
+  const F = (i, j, k) => field[i + j * Sx + k * SXY];
   const pos = [], idx = [], cache = new Map();
   const vid = (i, j, k, e) => {
     const [a, b] = EDGE[e];
     const ca = CORNER[a], cb = CORNER[b];
     const ia = [i + ca[0], j + ca[1], k + ca[2]], ib = [i + cb[0], j + cb[1], k + cb[2]];
-    const lo = ia[0] + ia[1] + ia[2] <= ib[0] + ib[1] + ib[2] ? ia : ib;
+    const l = ia[0] + ia[1] + ia[2] <= ib[0] + ib[1] + ib[2] ? ia : ib;
     const axis = ca[0] !== cb[0] ? 0 : ca[1] !== cb[1] ? 1 : 2;
-    const key = ((lo[0] * S + lo[1]) * S + lo[2]) * 3 + axis;
+    const key = (l[0] + l[1] * Sx + l[2] * SXY) * 3 + axis;
     let v = cache.get(key);
     if (v !== undefined) return v;
     const va = F(...ia), vb = F(...ib);
     const t = va / (va - vb || 1e-6);
     v = pos.length / 3;
-    pos.push(-B + (ia[0] + (ib[0] - ia[0]) * t) * step, -B + (ia[1] + (ib[1] - ia[1]) * t) * step, -B + (ia[2] + (ib[2] - ia[2]) * t) * step);
+    pos.push(lo[0] + (ia[0] + (ib[0] - ia[0]) * t) * step, lo[1] + (ia[1] + (ib[1] - ia[1]) * t) * step, lo[2] + (ia[2] + (ib[2] - ia[2]) * t) * step);
     cache.set(key, v);
     return v;
   };
-  for (let k = 0; k < N; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+  for (let k = 0; k < Nz; k++) for (let j = 0; j < Ny; j++) for (let i = 0; i < Nx; i++) {
     let ci = 0;
     for (let c = 0; c < 8; c++) if (F(i + CORNER[c][0], j + CORNER[c][1], k + CORNER[c][2]) < 0) ci |= 1 << c;
     if (!edgeTable[ci]) continue;
@@ -163,27 +172,28 @@ function largestPiece(pos, idx) {
   return { pos: P, idx: I };
 }
 
-function buildVariant(kind, seed, res) {
-  const fine = !res || res > 30;
-  const sdf = kind === 'huang' ? makeHuangSDF(seed) : makeTaihuSDF(seed, fine);
-  const raw = polygonise(sdf, res || (kind === 'huang' ? 34 : 54), kind === 'huang' ? 1.25 : 1.45);
-  const { pos, idx } = largestPiece(raw.pos, raw.idx);
+// Normals from the SDF gradient, baked cavity AO in the vertex colour (stone tint × occlusion),
+// uv.x = height fraction above the base (mud band), uv.y = cavity depth 0..1 (moss collects there).
+// `ao` = the probe distances along the normal, in the SDF's own units.
+function shadeSDF(sdf, pos, idx, base, seed, ao = [0.06, 0.14, 0.28], tintF = 3) {
   const n = pos.length / 3;
-  // normals from the SDF gradient (smooth, and consistent winding)
-  const nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
-  const e = 0.01;
-  const base = kind === 'huang' ? new THREE.Color('#b89663') : new THREE.Color('#c3c0b6');
+  const nor = new Float32Array(n * 3), col = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  const e = ao[0] * 0.15;
+  let y0 = Infinity, y1 = -Infinity;
+  for (let v = 0; v < n; v++) { y0 = Math.min(y0, pos[v * 3 + 1]); y1 = Math.max(y1, pos[v * 3 + 1]); }
   for (let v = 0; v < n; v++) {
     const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
     let gx = sdf(x + e, y, z) - sdf(x - e, y, z), gy = sdf(x, y + e, z) - sdf(x, y - e, z), gz = sdf(x, y, z + e) - sdf(x, y, z - e);
     const l = Math.hypot(gx, gy, gz) || 1; gx /= l; gy /= l; gz /= l;
     nor[v * 3] = gx; nor[v * 3 + 1] = gy; nor[v * 3 + 2] = gz;
     // ambient occlusion: how quickly the field opens up along the normal
-    let ao = 0;
-    for (const s of [0.06, 0.14, 0.28]) ao += Math.max(0, s - sdf(x + gx * s, y + gy * s, z + gz * s)) / s;
-    const occ = Math.max(0.5, 1 - ao * 0.3);
-    const tint = 0.92 + 0.12 * n3(x * 3 + seed, y * 3, z * 3);
+    let o = 0;
+    for (const s of ao) o += Math.max(0, s - sdf(x + gx * s, y + gy * s, z + gz * s)) / s;
+    const occ = Math.max(0.28, 1 - o * 0.42);
+    const tint = 0.92 + 0.12 * n3(x * tintF + seed, y * tintF, z * tintF);
     col[v * 3] = base.r * occ * tint; col[v * 3 + 1] = base.g * occ * tint; col[v * 3 + 2] = base.b * occ * tint;
+    uv[v * 2] = (y - y0) / (y1 - y0 || 1);
+    uv[v * 2 + 1] = Math.min(1, Math.max(0, (1 - occ) / 0.55));
   }
   // fix winding against the gradient
   for (let t = 0; t < idx.length; t += 3) {
@@ -197,7 +207,18 @@ function buildVariant(kind, seed, res) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setIndex(idx);
+  return g;
+}
+
+function buildVariant(kind, seed, res) {
+  const fine = !res || res > 30;
+  const sdf = kind === 'huang' ? makeHuangSDF(seed) : makeTaihuSDF(seed, fine);
+  const raw = polygonise(sdf, res || (kind === 'huang' ? 34 : 54), kind === 'huang' ? 1.25 : 1.45);
+  const { pos, idx } = largestPiece(raw.pos, raw.idx);
+  const base = kind === 'huang' ? new THREE.Color('#9a9282') : new THREE.Color('#a2a49e');
+  const g = shadeSDF(sdf, pos, idx, base, seed);
   // sit the stone on y = 0 with a little of it buried
   g.computeBoundingBox();
   const bb = g.boundingBox;
@@ -211,6 +232,130 @@ function buildVariant(kind, seed, res) {
   return g;
 }
 
+// ---------------------------------------------------------------- 叠山 massif
+// A long, low rock mass for a stacked rockery screen (翠嶂), built the way a 叠山 is: blocks of stone
+// (rounded, tilted, each with its own wrinkled surface) laid in rough courses that follow an undulating
+// skyline envelope, wedged against each other with only a slight blend so the joints read as creases,
+// a few blocks jutting out or perched on top; through-caves and pockets cut into the pile. Built in
+// metres in its own frame (x along the screen, y up from the ground at 0, z through it); the base runs
+// ~1.4 m below 0 so it can be sunk into the slope. `carve(x, y, z)` (same frame, > 0 outside) cuts a
+// negative volume, e.g. a path corridor or a cave the path threads. Returns { geometry, sdf }.
+export function massifGeometry({ seed = 1, len = 12, height = 6, depth = 6, step = 0.2, caves = 2, carve = null, tint = '#a3a49d' } = {}) {
+  const r = mulberry(seed);
+  const o = [r() * 50, r() * 50, r() * 50];
+  // skyline: two or three humps with a notch or two
+  const hump = [r() * 6.28, r() * 6.28, 0.6 + r() * 0.8];
+  const env = (x) => {
+    const t = x / len + 0.5;
+    const e = 0.5 + 0.32 * Math.sin(Math.PI * t) + 0.16 * Math.sin(t * 9.0 * hump[2] + hump[0]) + 0.1 * Math.sin(t * 17 + hump[1]);
+    return Math.max(0.25, Math.min(1, e)) * height;
+  };
+  const stones = [];
+  for (let y = -1.2; y < height; ) {
+    const ch = 0.55 + r() * 0.6; // course height
+    let x = -len / 2 + 0.4 + r() * 0.8;
+    while (x < len / 2 - 0.4) {
+      const hx = 0.5 + r() * 0.85;
+      const cx = x + hx;
+      const top = env(cx);
+      if (y + ch * 0.4 < top) {
+        // narrower toward the top of the pile; 1–2 stones through the depth low down
+        const fill = Math.max(0.3, 1 - Math.max(0, y) / (top + 0.01) * 0.6);
+        const nz = y < top * 0.45 && r() < 0.7 ? 2 : 1;
+        for (let k = 0; k < nz; k++) {
+          const hz = (depth * 0.5 * fill) / nz * (0.75 + r() * 0.45);
+          const cz = nz === 2 ? (k ? 1 : -1) * hz * 0.8 : (r() - 0.5) * depth * 0.25 * fill;
+          const hy = ch * (0.5 + r() * 0.25) * (y + ch > top ? 0.85 : 1);
+          const jut = r() < 0.12 ? 0.6 + r() * 0.8 : 0; // a block sticking out of the face
+          stones.push({ c: [cx + (r() - 0.5) * 0.4, y + hy * 0.95, cz + (r() < 0.5 ? -1 : 1) * jut], h: [hx, hy, hz], ry: (r() - 0.5) * 0.7, rz: (r() - 0.5) * 0.35, rx: (r() - 0.5) * 0.25, rad: Math.min(hx, hy, hz) * (0.35 + r() * 0.3), n: r() * 40 });
+        }
+      }
+      x += hx * 2 * (0.82 + r() * 0.2);
+    }
+    y += ch * (0.8 + r() * 0.15);
+  }
+  // perched stones on top for a broken skyline
+  for (let i = 0; i < Math.round(len / 3.5); i++) {
+    const cx = (r() - 0.5) * (len - 2.5), hy = 0.4 + r() * 0.6, top = env(cx);
+    stones.push({ c: [cx, top + hy * 0.5, (r() - 0.6) * depth * 0.25], h: [0.5 + r() * 0.6, hy, 0.5 + r() * 0.6], ry: r() * 3, rz: (r() - 0.5) * 0.5, rx: (r() - 0.5) * 0.4, rad: 0.25, n: r() * 40 });
+  }
+  for (const S of stones) {
+    const cy = Math.cos(S.ry), sy = Math.sin(S.ry), cz = Math.cos(S.rz), sz = Math.sin(S.rz), cx = Math.cos(S.rx), sx = Math.sin(S.rx);
+    S.m = [cy, sy, cz, sz, cx, sx];
+    S.R = Math.hypot(...S.h) + 0.3;
+  }
+  const tunnels = [];
+  for (let i = 0; i < caves; i++) {
+    const c = [(r() - 0.5) * (len - 4), 0.5 + r() * height * 0.3, (r() - 0.5) * 0.6];
+    const th = (r() - 0.5) * 1.1, ph = (r() - 0.5) * 0.4; // mostly through the screen (along z)
+    const d = [Math.sin(th) * Math.cos(ph), Math.sin(ph), Math.cos(th) * Math.cos(ph)], L = depth * 0.8;
+    tunnels.push({ a: [c[0] - d[0] * L, c[1] - d[1] * L, c[2] - d[2] * L], b: [c[0] + d[0] * L, c[1] + d[1] * L, c[2] + d[2] * L], rad: 0.5 + r() * 0.45 });
+  }
+  const pockets = [];
+  for (let i = 0; i < Math.round(len * 1.2); i++) {
+    const S = stones[Math.floor(r() * stones.length)], f = r() < 0.5 ? 1 : -1;
+    pockets.push([S.c[0] + (r() - 0.5) * S.h[0], S.c[1] + (r() - 0.5) * S.h[1], S.c[2] + f * S.h[2] * 0.9, 0.18 + r() * 0.32]);
+  }
+  const K = 0.16; // joint blend: small, so the courses read as separate stones
+  const sdf = (x, y, z) => {
+    const w = 0.22, wx = x + w * n3(x * 0.7 + o[0], y * 0.7, z * 0.7), wy = y + w * 0.7 * n3(x * 0.7, y * 0.7 + o[1], z * 0.7), wz = z + w * n3(x * 0.7, y * 0.7, z * 0.7 + o[2]);
+    let d = 1e9;
+    for (const S of stones) {
+      let px = wx - S.c[0], py = wy - S.c[1], pz = wz - S.c[2];
+      if (px * px + py * py + pz * pz > (S.R + Math.max(0, Math.min(d, 3)) + K + 0.35) ** 2) continue; // margin covers the per-stone noise (no seams)
+      const [cy, sy, cz, sz, cx, sx] = S.m;
+      let t = px * cy - pz * sy; pz = px * sy + pz * cy; px = t;       // yaw
+      t = px * cz - py * sz; py = px * sz + py * cz; px = t;           // roll
+      t = py * cx - pz * sx; pz = py * sx + pz * cx; py = t;           // pitch
+      const qx = Math.abs(px) - S.h[0] + S.rad, qy = Math.abs(py) - S.h[1] + S.rad, qz = Math.abs(pz) - S.h[2] + S.rad;
+      let e = Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - S.rad;
+      e += 0.09 * n3(px * 1.6 + S.n, py * 1.6, pz * 1.6);             // each stone its own lumps
+      const h = Math.max(K - Math.abs(d - e), 0) / K;
+      d = Math.min(d, e) - h * h * K * 0.25;
+    }
+    // weathering: wrinkles and solution grooves at two scales
+    d += 0.07 * fbm(wx * 1.4 + o[1], wy * 1.4, wz * 1.4 + o[2], 3);
+    d += 0.035 * Math.abs(n3(wx * 3.2, wy * 1.2 + o[0], wz * 3.2));
+    for (const T of tunnels) d = Math.max(d, -(capsuleDist(wx, wy, wz, T.a, T.b) - T.rad * (1 + 0.35 * n3(wx * 1.3, wy * 1.3, wz * 1.3))));
+    for (const P of pockets) d = Math.max(d, -(Math.hypot(wx - P[0], wy - P[1], wz - P[2]) - P[3]));
+    if (carve) d = Math.max(d, -carve(x, y, z));
+    return d;
+  };
+  const top = height * 1.12 + 0.8;
+  const raw = polygoniseBox(sdf, [-len / 2 - 0.9, -1.5, -depth / 2 - 1.6], [len / 2 + 0.9, top, depth / 2 + 1.6], step);
+  const { pos, idx } = largestPiece(raw.pos, raw.idx);
+  const g = shadeSDF(sdf, pos, idx, new THREE.Color(tint), seed, [0.15, 0.4, 0.9], 0.9);
+  g.computeBoundingBox(); g.computeBoundingSphere();
+  g.userData.kind = 'massif';
+  return { geometry: g, sdf };
+}
+function smoothClamp(v, a, b) { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); }
+
+// A pale stone with one face dressed flat for an inscription (镜面白石): an irregular, weathered
+// block everywhere except an oval on the front (+z) face that has been ground smooth.
+// Units: metres, base at y ≈ 0, face toward +z. Returns geometry for rockMaterial().
+export function mirrorStoneGeometry(seed = 7, w = 3.8, h = 3.6, t = 1.9) {
+  const r = mulberry(seed), o = [r() * 40, r() * 40, r() * 40];
+  const fz = t * 0.36; // the dressed face plane
+  const sdf = (x, y, z) => {
+    const wx = x + 0.22 * n3(x * 0.6 + o[0], y * 0.6, z * 0.6), wy = y + 0.18 * n3(x * 0.6, y * 0.6 + o[1], z * 0.6);
+    const dx = wx / (w / 2), dy = (wy - h * 0.46) / (h / 2), dz = z / (t / 2);
+    let d = (Math.hypot(dx, dy * 1.05, dz) - 1) * Math.min(w, h, t) * 0.5;
+    d += 0.12 * fbm(x * 1.1 + o[2], y * 1.1, z * 1.1, 3) + 0.05 * Math.sin(y * 7 + 2 * n3(x, y, z)); // weathered, ribbed
+    // the ground face: flat within the oval, blending back into the natural surface outside it
+    const ov = Math.hypot(x / (w * 0.36), (y - h * 0.52) / (h * 0.3));
+    const face = z - fz - 0.35 * smoothClamp(ov, 0.75, 1.35) - 0.08 * smoothClamp(ov, 0.9, 1.3) * n3(x * 2, y * 2, o[0]);
+    d = Math.max(d, face);
+    return d;
+  };
+  const raw = polygoniseBox(sdf, [-w / 2 - 0.6, -0.8, -t / 2 - 0.6], [w / 2 + 0.6, h + 0.5, t / 2 + 0.6], 0.07);
+  const { pos, idx } = largestPiece(raw.pos, raw.idx);
+  const g = shadeSDF(sdf, pos, idx, new THREE.Color('#b9b8b0'), seed, [0.08, 0.2, 0.4], 1.5);
+  g.computeBoundingBox(); g.computeBoundingSphere();
+  g.userData.faceZ = fz;
+  return g;
+}
+
 // ---------------------------------------------------------------- material
 const GLSL_NOISE = /* glsl */ `
   float rk_h(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -220,13 +365,23 @@ const GLSL_NOISE = /* glsl */ `
   float rk_f(vec3 p){ return 0.5 * rk_n(p) + 0.25 * rk_n(p * 2.07) + 0.125 * rk_n(p * 4.13); }
 `;
 
+// 太湖石 / 黄石 surface. Albedo comes from the per-vertex colour (stone tint × baked cavity AO)
+// times the luminance of a photoscanned rock face (site/rock_face_03, desaturated to grey), so the
+// stone reads as weathered grey-white limestone rather than bone china. On top of that:
+//   · pits and crevices darkened again from the scan's own AO and a curvature-ish noise,
+//   · moss/lichen (site/mossy_rock, site/lichen_rock) on top faces and on the shaded north (−z) side,
+//   · a muddy splash band at the foot (uv.x = height fraction, 0 at the base) and a dark, algae-green
+//     waterline for anything standing in the pond (world y ≈ 0),
+//   · rain wetness from pbr.js.
 let MATERIAL = null;
 export function rockMaterial() {
   if (MATERIAL) return MATERIAL;
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+  const rs = texSet('site/rock_face_03'), ms = texSet('site/mossy_rock'), ls = texSet('site/lichen_rock');
   m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uRkMap: { value: rs.map }, uRkNor: { value: rs.normal }, uRkOrm: { value: rs.orm }, uRkMoss: { value: ms.map }, uRkLich: { value: ls.map }, uWet: wetUniform });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN; varying float vRkH; varying float vRkC;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 rkw = vec4(transformed, 1.0);
         mat3 rkm = mat3(modelMatrix);
@@ -234,27 +389,63 @@ export function rockMaterial() {
           rkw = instanceMatrix * rkw; rkm = rkm * mat3(instanceMatrix);
         #endif
         vRkW = (modelMatrix * rkw).xyz;
-        vRkN = normalize(rkm * objectNormal);`);
+        vRkN = normalize(rkm * objectNormal);
+        vRkH = uv.x; vRkC = uv.y;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN;\n' + GLSL_NOISE)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN; varying float vRkH; varying float vRkC; uniform sampler2D uRkMap, uRkNor, uRkOrm, uRkMoss, uRkLich;\n#define wpW vRkW\n#define wnW vRkN\n' + WET_GLSL + GLSL_NOISE + `
+        vec3 rkB(){ vec3 b = pow(abs(normalize(vRkN)), vec3(4.0)); return b / (b.x + b.y + b.z); }
+        vec4 rkT(sampler2D t, float s){ vec3 b = rkB(); vec3 p = vRkW * s; return texture2D(t, p.zy) * b.x + texture2D(t, p.xz) * b.y + texture2D(t, p.xy) * b.z; }
+        // cheap single lookup on the dominant plane, for secondary layers
+        vec4 rkT1(sampler2D t, float s){ vec3 a = abs(vRkN), p = vRkW * s; vec2 uv = a.x > a.y && a.x > a.z ? p.zy : (a.y > a.z ? p.xz : p.xy); return texture2D(t, uv); }
+        vec4 rkOrm;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 rp = vRkW;
+        vec3 Nw = normalize(vRkN);
         float grain = rk_f(rp * 2.6);
-        float speck = rk_n(rp * 38.0);
-        diffuseColor.rgb *= 0.93 + 0.12 * grain;
-        
-        // rain streaks running down vertical faces
-        float streak = rk_n(vec3(rp.x * 7.0, rp.y * 0.6, rp.z * 7.0));
-        diffuseColor.rgb *= 1.0 - 0.12 * smoothstep(0.55, 0.85, streak) * (1.0 - abs(vRkN.y));
-        // moss on upward faces, lichen flecks
-        float up = vRkN.y;
-        float mossMask = smoothstep(0.75, 0.98, up) * smoothstep(0.6, 0.74, rk_f(rp * 0.9 + 7.0));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.48, 0.25) * (0.85 + 0.3 * grain), mossMask * 0.6);
-        float lichen = smoothstep(0.82, 0.86, rk_n(rp * 9.0 + 3.0)) * (0.4 + 0.6 * max(up, 0.0));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.79, 0.66), lichen * 0.35);
-        // waterline darkening (wet stone)
-        float wet = 1.0 - smoothstep(-0.05, 0.12, rp.y);
-        diffuseColor.rgb *= 1.0 - 0.25 * wet;`)
+        // scanned rock face → grey luminance detail at two scales (anti-tiling), mean ≈ 1
+        float l1 = dot(rkT(uRkMap, 0.42).rgb, vec3(0.30, 0.59, 0.11));
+        float l2 = dot(rkT1(uRkMap, 1.37).rgb, vec3(0.30, 0.59, 0.11));
+        float l3 = dot(rkT1(uRkMap, 0.093).rgb, vec3(0.30, 0.59, 0.11));
+        float det = (l1 * 0.6 + l2 * 0.4) / 0.40 * mix(1.0, l3 / 0.40, 0.45);
+        diffuseColor.rgb *= mix(1.0, det, 0.85);
+        rkOrm = rkT(uRkOrm, 0.42);
+        float scanAO = rkOrm.r;
+        diffuseColor.rgb *= 0.55 + 0.45 * scanAO;
+        // large-scale tonal drift: some stones (and parts of stones) bluer, some warmer
+        float drift = rk_f(rp * 0.18 + 11.0);
+        diffuseColor.rgb *= mix(vec3(0.93, 0.98, 1.05), vec3(1.05, 1.0, 0.92), smoothstep(0.3, 0.7, drift));
+        diffuseColor.rgb *= 0.88 + 0.2 * grain;
+        // dark rain streaks running down steep faces
+        float steep = 1.0 - abs(Nw.y);
+        float streak = rk_n(vec3(rp.x * 6.0, rp.y * 0.45, rp.z * 6.0));
+        diffuseColor.rgb *= 1.0 - 0.28 * smoothstep(0.5, 0.85, streak) * steep;
+        // moss: tops and the shaded north (−z) side, broken up by noise; colour from the scan, kept dark and low-sat
+        // moss: the shaded north (−z) side, hollows and overhang lips (baked cavity in vRkC), and only
+        // thin patches on sunny tops — 苔蘚成斑, in spots, never a green coat
+        float north = smoothstep(0.0, 0.75, -Nw.z) * smoothstep(-0.7, 0.3, Nw.y);
+        float cav = smoothstep(0.15, 0.75, vRkC);
+        float mossBase = max(max(smoothstep(0.6, 0.95, Nw.y) * 0.4, north * 0.8), cav * 0.95);
+        float mossN = rk_f(rp * 0.7 + 7.0) + 0.25 * (grain - 0.45) + 0.12 * cav;
+        float moss = mossBase * smoothstep(0.42, 0.6, mossN);
+        if (moss > 0.001) {
+          vec3 mc = rkT1(uRkMoss, 0.6).rgb;
+          mc = mix(vec3(dot(mc, vec3(0.333))), mc, 0.55) * vec3(0.62, 0.72, 0.42);
+          mc *= mix(1.0, 0.7, cav); // moss in the hollows is darker, damper
+          diffuseColor.rgb = mix(diffuseColor.rgb, mc, moss * 0.85);
+        }
+        // lichen crust: pale grey-yellow flecks from the lichen scan, mostly on lit faces
+        vec3 lc = rkT1(uRkLich, 0.9).rgb;
+        float lich = smoothstep(0.30, 0.48, dot(lc, vec3(0.333))) * smoothstep(0.35, 0.65, rk_f(rp * 0.5 + 3.0)) * (0.5 + 0.5 * max(Nw.y, 0.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.42, 0.34), lich * 0.45 * (1.0 - cav));
+        // mud splash at the foot of every stone
+        float mud = (1.0 - smoothstep(0.0, 0.07 + 0.05 * grain, vRkH)) * smoothstep(-0.2, 0.4, rp.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.48, 0.38), mud * 0.8);
+        // waterline: soaked dark stone with an algae band where stones stand in the pond and streams
+        float under = 1.0 - smoothstep(-0.05, 0.08, rp.y);
+        float band = smoothstep(-0.12, 0.02, rp.y) * (1.0 - smoothstep(0.05, 0.32 + 0.12 * grain, rp.y));
+        diffuseColor.rgb *= 1.0 - 0.45 * smoothstep(-0.1, 0.25, -rp.y + 0.3 * (1.0 - smoothstep(0.0, 0.6, rp.y)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.065, 0.035), band * 0.7);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.07, 0.05), under * 0.6);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           // procedural bump from world-space noise (Mikkelsen surface gradient)
@@ -264,14 +455,74 @@ export function rockMaterial() {
           vec3 r1 = cross(dpdy, normal), r2 = cross(normal, dpdx);
           float det = dot(dpdx, r1);
           vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-          normal = normalize(abs(det) * normal - grad * 0.45);
+          normal = normalize(abs(det) * normal - grad * 0.25);
+          // scanned high-frequency normal, triplanar (whiteout blend), two scales
+          vec3 b = rkB(), N = normalize(vRkN);
+          vec3 p = vRkW * 0.42;
+          vec3 tx = texture2D(uRkNor, p.zy).xyz * 2.0 - 1.0, ty = texture2D(uRkNor, p.xz).xyz * 2.0 - 1.0, tz = texture2D(uRkNor, p.xy).xyz * 2.0 - 1.0;
+          vec3 acc = vec3(0.0, tx.y, tx.x) * b.x + vec3(ty.x, 0.0, ty.y) * b.y + vec3(tz.x, tz.y, 0.0) * b.z;
+          // second, finer scale on a rotated lattice (breaks the 2.4 m repeat on big stones)
+          vec3 p2 = vec3(vRkW.x * 0.8 - vRkW.z * 0.6, vRkW.y, vRkW.x * 0.6 + vRkW.z * 0.8) * 1.63 + 0.37;
+          vec3 ux = texture2D(uRkNor, p2.zy).xyz * 2.0 - 1.0, uy = texture2D(uRkNor, p2.xz).xyz * 2.0 - 1.0, uz = texture2D(uRkNor, p2.xy).xyz * 2.0 - 1.0;
+          acc += (vec3(0.0, ux.y, ux.x) * b.x + vec3(uy.x, 0.0, uy.y) * b.y + vec3(uz.x, uz.y, 0.0) * b.z) * 0.55;
+          vec3 wN = normalize(N + acc * 1.15);
+          normal = normalize(normal + (viewMatrix * vec4(wN - N, 0.0)).xyz * (gl_FrontFacing ? 1.0 : -1.0));
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.55, 1.0 - smoothstep(0.02, 0.3, vRkW.y));`);
+        roughnessFactor = clamp(0.82 + 0.16 * rkOrm.g, 0.85, 0.98);
+        roughnessFactor = mix(roughnessFactor, 0.45, 1.0 - smoothstep(-0.05, 0.22, vRkW.y));`)
+      .replace('#include <lights_fragment_begin>', WET_APPLY + '\n#include <lights_fragment_begin>');
   };
-  m.customProgramCacheKey = () => 'rocks-v3';
+  m.customProgramCacheKey = () => 'rocks-v6';
   MATERIAL = m;
   return m;
+}
+
+// For meshes that did not come from the marching-cubes builder (e.g. the generated 玲珑石 GLB):
+// add the attributes rockMaterial() expects — a stone-tint vertex colour darkened in concave
+// regions (mesh-curvature AO) and uv.x = height fraction above the base.
+export function prepareRockGeometry(src, tint = '#a2a49e') {
+  if (src.userData.rkReady) return src;
+  // weld UV seams so the normals (and the curvature estimate) are smooth across the whole stone
+  // (GLTF attributes may be interleaved/quantised: copy positions out as plain floats first)
+  const sp = src.attributes.position, flat = new Float32Array(sp.count * 3);
+  for (let i = 0; i < sp.count; i++) { flat[i * 3] = sp.getX(i); flat[i * 3 + 1] = sp.getY(i); flat[i * 3 + 2] = sp.getZ(i); }
+  let geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(flat, 3));
+  if (src.index) geo.setIndex(Array.from(src.index.array));
+  geo = mergeVertices(geo, 1e-4);
+  geo.computeVertexNormals();
+  const pos = geo.attributes.position, nor = geo.attributes.normal, n = pos.count;
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox, hy = bb.max.y - bb.min.y || 1;
+  const conc = new Float32Array(n), cnt = new Float32Array(n);
+  const idx = geo.index ? geo.index.array : null;
+  const tri = idx ? idx.length / 3 : n / 3;
+  const ed = (a, b) => {
+    const dx = pos.getX(b) - pos.getX(a), dy = pos.getY(b) - pos.getY(a), dz = pos.getZ(b) - pos.getZ(a);
+    const l2 = dx * dx + dy * dy + dz * dz || 1e-9;
+    // (n_b - n_a)·(p_b - p_a) < 0 → concave
+    const k = ((nor.getX(b) - nor.getX(a)) * dx + (nor.getY(b) - nor.getY(a)) * dy + (nor.getZ(b) - nor.getZ(a)) * dz) / Math.sqrt(l2);
+    conc[a] += k; conc[b] += k; cnt[a]++; cnt[b]++;
+  };
+  for (let t = 0; t < tri; t++) {
+    const a = idx ? idx[t * 3] : t * 3, b = idx ? idx[t * 3 + 1] : t * 3 + 1, c = idx ? idx[t * 3 + 2] : t * 3 + 2;
+    ed(a, b); ed(b, c); ed(c, a);
+  }
+  const base = new THREE.Color(tint), col = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  for (let v = 0; v < n; v++) {
+    const k = cnt[v] ? conc[v] / cnt[v] : 0;
+    const occ = THREE.MathUtils.clamp(1 + k * 0.9, 0.35, 1.08);
+    const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
+    const tint2 = 0.92 + 0.12 * n3(x * 3, y * 3, z * 3);
+    col[v * 3] = base.r * occ * tint2; col[v * 3 + 1] = base.g * occ * tint2; col[v * 3 + 2] = base.b * occ * tint2;
+    uv[v * 2] = (y - bb.min.y) / hy;
+    uv[v * 2 + 1] = THREE.MathUtils.clamp((1 - occ) / 0.55, 0, 1);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.userData.rkReady = true;
+  return geo;
 }
 
 // ---------------------------------------------------------------- variants

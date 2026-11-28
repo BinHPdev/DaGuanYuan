@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import * as T from './textures.js';
 import { taihuRock } from './rocks.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { triplanarPBR, wettable, texSet } from './pbr.js';
 
 const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, ...o });
 
@@ -37,64 +39,321 @@ export function worldMapped(mat, scale = 0.5, { grime = false } = {}) {
   return mat;
 }
 
-const tilePbr = T.tilePBR('#646a71'), tileGreenPbr = T.tilePBR('#46604c', 4), tileGoldPbr = T.tilePBR('#b8892c', 6);
-const lacquerRed = T.woodPBR('#8e2b20', { lacquer: true }), lacquerGreen = T.woodPBR('#3d5c3e', { lacquer: true, seed: 8 });
-const woodPlain = T.woodPBR('#6b4a32', { seed: 11 }), woodDark = T.woodPBR('#5a4030', { seed: 12 });
-const brickPbr = T.brickPBR();
-const latticeFor = (pattern, frame, paper) => std({ map: T.latticePattern(pattern, frame, paper), side: THREE.DoubleSide, roughness: 0.75 });
+// ---------------------------------------------------------------- weathering shaders
+// Everything below works in world space (wpW / wnW), so a merged batch of a thousand beams still gets
+// unique dirt. Scans: assets/CC0_SOURCES.md (arch/*).
+const AW_VERT = (vs) => vs
+  .replace('#include <common>', '#include <common>\nvarying vec3 wpW; varying vec3 wnW;')
+  .replace('#include <begin_vertex>', `#include <begin_vertex>
+    { vec4 tw = vec4(transformed, 1.0); mat3 tm = mat3(modelMatrix);
+      #ifdef USE_INSTANCING
+        tw = instanceMatrix * tw; tm = tm * mat3(instanceMatrix);
+      #endif
+      wpW = (modelMatrix * tw).xyz; wnW = normalize(tm * objectNormal); }`);
+const AW_GLSL = `
+varying vec3 wpW; varying vec3 wnW;
+float awH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float awN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(awH(i), awH(i+vec2(1,0)), f.x), mix(awH(i+vec2(0,1)), awH(i+vec2(1,1)), f.x), f.y); }
+float awF(vec2 p){ return awN(p) * 0.5 + awN(p * 2.03 + 1.7) * 0.3 + awN(p * 4.1 + 3.1) * 0.2; }`;
+// Inject GLSL snippets after the given chunks. parts: { common, map (after map_fragment), rough (after
+// roughnessmap_fragment), normal (after normal_fragment_maps), emissive (after emissivemap_fragment), replaceMap }
+function shade(mat, key, uniforms, parts) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = AW_VERT(sh.vertexShader);
+    let fs = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + AW_GLSL + (parts.common || ''));
+    fs = parts.replaceMap ? fs.replace('#include <map_fragment>', parts.replaceMap) : fs.replace('#include <map_fragment>', '#include <map_fragment>\nfloat awRough = -1.0;\n' + (parts.map || ''));
+    if (parts.replaceMap) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\nfloat awRough = -1.0;\n' + (parts.map || ''));
+    fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (awRough >= 0.0) roughnessFactor = awRough;\n' + (parts.rough || ''));
+    if (parts.normal) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + parts.normal);
+    if (parts.emissive) fs = fs.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + parts.emissive);
+    sh.fragmentShader = fs;
+  };
+  mat.customProgramCacheKey = () => 'aw' + key;
+  return mat;
+}
+
+// 屋面: no per-tile value blocks — value varies ±6 % in long strips down each tube row; the course
+// overlaps come from the normal map / AO only. Moss and dust settle in the 板瓦 gullies following
+// large world-space noise (more on north slopes and the flatter eave part), streaks run down the slope,
+// lime bloom near the ridge. Wet: roughness floor 0.3 (WET_RMIN) and the course steps are flattened out
+// of the normal so the sky sheen runs along the tube rows instead of forming a grid.
+const roofScan = texSet('arch/grey_roof_tiles_02');
+function tileWeather(mat, glaze = 0) {
+  mat.defines = { ...(mat.defines || {}), WET_RMIN: '0.3' };
+  return shade(mat, 'tile' + glaze, { uRoofScan: { value: roofScan.map }, uRoofScanO: { value: roofScan.orm } }, {
+    common: 'uniform sampler2D uRoofScan, uRoofScanO; float awGully;',
+    map: `{
+      vec2 tu = vMapUv * 4.0, tid = floor(tu);
+      float cx = fract(tu.x) - 0.5;
+      float tube = 1.0 - smoothstep(0.2, 0.27, abs(cx)), gully = 1.0 - tube;
+      awGully = gully;
+      // long, row-correlated value strips (±6 %) and a faint warm/cool drift between rows
+      float strip = awN(vec2(tid.x * 1.37 + 3.0, tu.y * 0.11)) * 0.7 + awN(vec2(tid.x * 0.61, tu.y * 0.35 + 9.0)) * 0.3;
+      diffuseColor.rgb *= (0.94 + 0.12 * strip) * mix(vec3(1.0), vec3(1.025, 1.0, 0.965), awN(vec2(tid.x * 0.23, tu.y * 0.05)));
+      vec4 sc = texture2D(uRoofScan, wpW.xz * 0.35 + vec2(wpW.y * 0.17, 0.0));
+      diffuseColor.rgb *= mix(1.0, clamp(dot(sc.rgb, vec3(0.33)) / 0.2, 0.75, 1.25), 0.22); /* linear scan, mean ~0.2 */
+      // rain streaks: soft, long, follow the tube rows
+      float streak = smoothstep(0.4, 0.8, awF(vec2(tu.x * 2.6, tu.y * 0.07 + awH(vec2(tid.x, 7.0)) * 13.0)));
+      streak *= 0.6 + 0.4 * awF(wpW.xz * 0.3 + 3.0);
+      diffuseColor.rgb *= 1.0 - streak * 0.3;
+      // moss & dust: world-scale patches, north slopes and the flat eave part, mostly in the gullies
+      float flatS = smoothstep(0.5, 0.9, wnW.y);
+      float north = 0.72 + 0.28 * smoothstep(0.15, -0.5, wnW.z);
+      float mN = awF(wpW.xz * 0.23 + 2.0) * 0.65 + awF(wpW.xz * 0.9 + 7.0) * 0.35;
+      float moss = smoothstep(0.24, 0.52, mN * (0.65 + 0.5 * flatS) * north + 0.16 * flatS) * (gully * 0.95 + 0.3 * tube);
+      moss *= 0.5 + 0.5 * awN(wpW.xz * 6.0);
+      vec3 mossC = mix(vec3(0.05, 0.06, 0.035), vec3(0.09, 0.09, 0.05), awN(wpW.xz * 3.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, mossC, moss * ${(0.8 - glaze * 0.35).toFixed(2)});
+      float dustN = awF(wpW.xz * 0.4 + 11.0);
+      float dust = gully * smoothstep(0.3, 0.6, dustN * (0.75 + 0.45 * flatS)) * (0.5 + 0.5 * awN(vec2(tu.x * 3.0, tu.y * 0.6)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.18, 0.15) * (0.85 + 0.3 * awN(wpW.xz * 7.0)), dust * 0.6); // wind-blown loess in the gullies
+      float lich = tube * smoothstep(0.62, 0.8, awN(wpW.xz * 9.0 + 2.0) * 0.6 + awN(wpW.xz * 23.0) * 0.4) * (0.4 + 0.6 * north);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.033, 0.03), lich * 0.5);                                   // dark lichen spots on the tubes
+      // large patches: sun-bleached areas and darker re-laid / damp areas (several metres across)
+      float patchN = awF(wpW.xz * 0.12 + 31.0);
+      diffuseColor.rgb *= 0.86 + 0.26 * patchN;
+      float ridgeW = smoothstep(0.78, 0.45, wnW.y) * smoothstep(0.45, 0.8, awF(wpW.xz * 1.1 + 5.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.26, 0.26, 0.25), ridgeW * 0.25 * tube);
+      awRough = ${glaze ? 'mix(0.82, 0.38, tube * smoothstep(0.12, 0.0, abs(cx)) * (1.0 - moss))' : 'mix(0.92, 0.8, tube)'} * mix(0.94, 1.05, texture2D(uRoofScanO, wpW.xz * 0.35).g);
+      awRough = clamp(awRough + moss * 0.08 + dust * 0.05, 0.0, 1.0);
+    }`,
+    normal: `
+    #ifdef USE_NORMALMAP_TANGENTSPACE
+    {
+      vec3 mN2 = mapN;
+      mN2.y *= mix(1.0, 0.12, clamp(uWet * 1.5, 0.0, 1.0)); // course steps (v) go flat in the wet; tube curvature (u) stays
+      mN2.xy *= 1.0 - 0.55 * awGully * clamp(uWet, 0.0, 1.0); // water films fill the gullies
+      normal = normalize(tbn * mN2);
+    }
+    #endif`,
+  });
+}
+
+// 灰塑 ridges (正脊 / 垂脊 / 戗脊): lime-plastered, chalky grey with soot, lime runs and weathered tops.
+function ridgeWeather(mat, tone = 0) {
+  mat.defines = { ...(mat.defines || {}), WET_RMIN: '0.45' };
+  return shade(mat, 'rg' + tone, {}, {
+    map: `{
+      float hz = wpW.x + wpW.z;
+      float g1 = awF(vec2(hz * 1.3, wpW.y * 2.0)), g2 = awF(vec2(hz * 6.0, wpW.y * 9.0));
+      diffuseColor.rgb *= 0.8 + 0.35 * g1;
+      float lime = smoothstep(0.55, 0.8, awF(vec2(hz * 4.0, wpW.y * 0.8 + 3.0)));       // lime runs
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.335, 0.32), lime * 0.35);
+      float soot = smoothstep(0.4, 0.75, g2) * 0.3;
+      diffuseColor.rgb *= 1.0 - soot;
+      float topF = smoothstep(0.6, 0.95, wnW.y);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.2, 0.19) * (0.8 + 0.4 * g2), topF * 0.6); // dusty top, no lacquer sheen
+      awRough = clamp(0.88 + 0.1 * g2 + topF * 0.05, 0.0, 1.0);
+    }`,
+  });
+}
+
+// 油饰 (lacquered timber): low-saturation 朱/绿 over 地仗. Scanned peeling paint gives the wear mask,
+// grain normal and roughness; columns (foot = 1) get a faded, mud-splashed, cracked base 0–0.6 m.
+const woodScan = texSet('arch/wood_peeling_paint_weathered');
+function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
+  return shade(mat, 'lq' + foot + paint, { uWd: { value: woodScan.map }, uWdN: { value: woodScan.normal } }, {
+    common: `uniform sampler2D uWd, uWdN;
+      vec3 awTpW(){ vec3 b = pow(abs(normalize(wnW)), vec3(4.0)); return b / (b.x + b.y + b.z); }`,
+    map: `vec3 awTp = awTpW();
+    {
+      vec2 uX = vec2(wpW.y * 0.8, wpW.z * 1.6), uZ = vec2(wpW.y * 0.8, wpW.x * 1.6), uY = wpW.xz * 1.2;
+      vec3 sd = texture2D(uWd, uX).rgb * awTp.x + texture2D(uWd, uY).rgb * awTp.y + texture2D(uWd, uZ).rgb * awTp.z;
+      float sl = dot(sd, vec3(0.33));
+      float gv = vMapUv.y;
+      float foot = ${foot ? '1.0 - smoothstep(0.04, 0.17, gv)' : '0.0'};
+      vec3 paint = diffuseColor.rgb;
+      float pl = dot(paint, vec3(0.3, 0.55, 0.15));
+      // sun- and splash-faded 地仗 at the foot: chalky, grey-brown, blotchy
+      float fb = awF(vec2((wpW.x + wpW.z) * 5.0, wpW.y * 3.0));
+      paint = mix(paint, vec3(pl) * vec3(1.15, 1.0, 0.85) + vec3(0.03, 0.025, 0.02), clamp(foot * (0.75 + 0.5 * fb), 0.0, 0.92)) * (1.0 + 1.1 * foot);
+      // the whole shaft: vertical runs of dirt and uneven fading
+      paint *= 0.78 + 0.4 * awF(vec2((wpW.x + wpW.z) * 9.0, wpW.y * 0.35)) * (0.7 + 0.3 * awF(vec2(wpW.y * 1.5, (wpW.x + wpW.z) * 4.0)));
+      float bare = smoothstep(mix(0.1, 0.045, foot), mix(0.14, 0.075, foot), sl) /* scan is linear: median 0.04 */ * ${paint ? '1.0' : '0.0'};
+      vec3 woodc = vec3(0.13, 0.085, 0.05) * (0.6 + 4.0 * sd.r);
+      diffuseColor.rgb = mix(paint, woodc, bare * 0.85);
+      ${foot ? `float splash = 1.0 - smoothstep(0.0, 0.1, gv);
+      float sp = awN(vec2(wpW.x + wpW.z, wpW.y) * vec2(35.0, 55.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.058, 0.045), splash * smoothstep(0.3, 0.6, sp + splash * 0.5) * 0.9);` : ''}
+      float cr = abs(awF(vec2(wpW.y * 2.5, (wpW.x + wpW.z) * 7.0)) - 0.5);
+      float crack = (1.0 - smoothstep(0.0, 0.014, cr)) * (0.3 + 0.7 * foot) * ${paint ? '1.0' : '0.4'};
+      diffuseColor.rgb *= 1.0 - crack * 0.6;
+      float top = awTp.y * step(0.0, wnW.y);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.16, 0.14), top * 0.55);
+      awRough = clamp(mix(0.5, 0.78, awN(wpW.xz * 3.0 + wpW.y * 2.0)) + bare * 0.15 + foot * 0.12 + top * 0.15, 0.0, 1.0);
+    }`,
+    normal: `{
+      vec3 tx = texture2D(uWdN, vec2(wpW.y * 0.8, wpW.z * 1.6)).xyz * 2.0 - 1.0;
+      vec3 tz = texture2D(uWdN, vec2(wpW.y * 0.8, wpW.x * 1.6)).xyz * 2.0 - 1.0;
+      vec3 nW = inverseTransformDirection(normal, viewMatrix);
+      nW = normalize(nW + 0.55 * (vec3(0.0, tx.x, tx.y) * awTp.x + vec3(tz.y, tz.x, 0.0) * awTp.z));
+      normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+    }`,
+  });
+}
+
+// 彩画 / 斗拱 / 椽头: soot and dust at low frequency in world space, roughness that varies.
+function paintWeather(mat, key = '') {
+  return shade(mat, 'pt', {}, {
+    map: `{
+      float g1 = awF(wpW.xz * 0.6 + wpW.y * 0.9), g2 = awN(vec2(wpW.x + wpW.z, wpW.y) * 3.0);
+      diffuseColor.rgb *= 0.72 + 0.4 * g1;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.05, 1.0, 0.92), 0.25 * g2);
+      awRough = clamp(0.62 + 0.3 * g2, 0.0, 1.0);
+    }`,
+  });
+}
+
+// 门窗: alpha-cut 棂条 in front, 窗纸 4.5 cm behind. One plane: the paper is found by parallax along the
+// view ray; the bars' flanks show at an angle and cast a soft shadow on the paper. At night only the
+// paper glows — unevenly (warm centre, dark corners), per-bay random strength, ~1/3 of bays dark —
+// so the bars read as black silhouettes.
+const glowU = { value: 0 };
+function latticeShade(mat, paper) {
+  const pc = new THREE.Color(paper || '#efe6cf').multiply(new THREE.Color('#d8d0bc'));
+  return shade(mat, 'lat', { uGlow: glowU, uPaper: { value: pc }, uGlowC: { value: new THREE.Color(0.75, 0.33, 0.1) } }, {
+    common: 'uniform float uGlow; uniform vec3 uPaper, uGlowC;',
+    replaceMap: `float lwPaper = 0.0; vec2 lwUvP = vMapUv;
+    {
+      vec4 L = texture2D(map, vMapUv);
+      vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
+      vec2 s0 = dFdx(vMapUv), s1 = dFdy(vMapUv);
+      float det = s0.x * s1.y - s1.x * s0.y;
+      vec2 duv = vec2(0.0);
+      if (abs(det) > 1e-14) {
+        vec3 Pu = (q0 * s1.y - q1 * s0.y) / det, Pv = (q1 * s0.x - q0 * s1.x) / det;
+        vec3 Nn = normalize(cross(Pu, Pv)), V = normalize(vViewPosition);
+        if (dot(Nn, V) < 0.0) Nn = -Nn;
+        float nv = max(dot(Nn, V), 0.2);
+        vec3 lat = -(V - Nn * nv) / nv;
+        duv = vec2(dot(lat, Pu) / max(dot(Pu, Pu), 1e-6), dot(lat, Pv) / max(dot(Pv, Pv), 1e-6));
+        duv = clamp(duv, vec2(-0.3), vec2(0.3));
+      }
+      if (L.a > 0.5) {
+        float e = texture2D(map, vMapUv, 2.0).a;
+        diffuseColor.rgb *= L.rgb * mix(0.5, 1.0, smoothstep(0.6, 0.97, e)); // rounded, shadowed bar edges
+      } else {
+        vec4 sd = texture2D(map, vMapUv + duv * 0.02);
+        if (sd.a > 0.5) diffuseColor.rgb *= sd.rgb * 0.4;                     // flank of a 2 cm deep bar
+        else {
+          lwUvP = vMapUv + duv * 0.045;
+          float shd = texture2D(map, lwUvP + vec2(0.004, 0.012), 3.0).a;
+          float pn = 0.9 + 0.1 * awN(lwUvP * vec2(90.0, 160.0)) - 0.06 * awF(lwUvP * vec2(6.0, 9.0));
+          diffuseColor.rgb *= uPaper * pn * (1.0 - 0.65 * clamp(shd * 1.6, 0.0, 1.0));
+          lwPaper = 1.0 - clamp(shd * 1.2, 0.0, 0.8);
+        }
+      }
+    }`,
+    map: 'awRough = lwPaper > 0.0 ? 0.9 : 0.6;',
+    emissive: `if (uGlow > 0.0 && lwPaper > 0.0) {
+      vec2 bay = floor(vec2(wpW.x * 0.93 + wpW.z * 1.07, wpW.y * 0.3) / 1.6); // roughly one or two leaves
+      float on = step(0.34, awH(bay + 0.5));
+      float inten = 0.3 + 0.8 * awH(bay + 3.1);
+      vec2 c = (lwUvP - vec2(0.5, 0.6)) * vec2(1.6, 1.15);
+      float fall = exp(-dot(c, c) * 7.0);
+      float mottle = 0.75 + 0.5 * awF(lwUvP * vec2(5.0, 7.0) + bay);
+      totalEmissiveRadiance += uGlowC * uGlow * on * inten * fall * mottle * lwPaper;
+    }`,
+  });
+}
+
+function gauzeShade(mat) {
+  return shade(mat, 'gz', {}, {
+    map: `{
+      float wv = awN(vec2(wpW.x + wpW.z, wpW.y) * 260.0) * 0.5 + awN(vec2(wpW.x - wpW.z, wpW.y) * 90.0) * 0.5; // silk weave / slubs
+      diffuseColor.rgb *= 0.86 + 0.22 * wv;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.1, 0.9, 0.85), 0.2 * awF(wpW.xz * 3.0 + wpW.y * 2.0)); // sun-faded
+      awRough = 0.93;
+    }`,
+    emissive: `{
+      float ndv = abs(dot(normalize(normal), normalize(vViewPosition)));
+      float capF = 1.0 - 0.75 * pow(abs(normalize(wnW).y), 2.0);
+      totalEmissiveRadiance *= (0.12 + 0.88 * pow(ndv, 1.6)) * capF;
+    }`,
+  });
+}
+const tileF = T.tilePBR('#8c9198');
+const lacquerRed = T.woodPBR('#6e2a22', { lacquer: true }), lacquerGreen = T.woodPBR('#2c4a36', { lacquer: true, seed: 8 });
+const woodPlain = T.woodPBR('#5e4330', { seed: 11 }), woodDark = T.woodPBR('#4e3828', { seed: 12 });
+const latticeFor = (pattern, frame, paper, skirt = true, w = 0.8, h = 2.4) => {
+  const t = T.latticePattern(pattern, frame, paper, { skirt, w, h });
+  const m = latticeShade(std({ map: t, side: THREE.DoubleSide, roughness: 0.75 }), t.userData.paper);
+  m.userData.lat = [pattern, frame, paper];
+  return m;
+};
+// A leaf's own lattice: same pattern and colours, drawn for the leaf's height/width (bucketed to 0.5)
+// so the 棂条 are equal-width and square. 槛窗 leaves (skirt = false) sit on the 槛墙: all 格心, no 裙板.
+const LEAF = new Map();
+function leafOf(m, w, h, skirt = true) {
+  const L = m?.userData?.lat; if (!L) return m;
+  const qw = Math.max(0.4, Math.round(w * 5) / 5), qh = Math.max(0.4, Math.round(h * 2.5) / 2.5), key = m.uuid + qw + 'x' + qh + skirt;
+  if (!LEAF.has(key)) { const x = latticeFor(L[0], L[1], L[2], skirt, qw, qh); x.name = (m.name || 'lattice') + (skirt ? 'Door' : 'Win') + qw + 'x' + qh; if (m.userData.wettable) wettable(x); LEAF.set(key, x); }
+  return LEAF.get(key);
+}
+const doorFor = (frame, paper) => { const t = T.doorTexture(frame, paper); return latticeShade(std({ map: t, side: THREE.DoubleSide, roughness: 0.75 }), t.userData.paper); };
+const painted = (t, o = {}, key = '') => paintWeather(std({ map: t, normalMap: T.reliefNormal(t, 2.5), normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.75, ...o }), key);
 
 export const MAT = {
-  tile: std({ ...tilePbr, side: THREE.DoubleSide, roughness: 0.62 }),
-  tileGreen: std({ ...tileGreenPbr, side: THREE.DoubleSide, roughness: 0.45 }),
-  tileGold: std({ ...tileGoldPbr, side: THREE.DoubleSide, roughness: 0.4, metalness: 0.15 }),
+  tile: tileWeather(std({ map: tileF.map, normalMap: tileF.normalMap, color: '#5f646a', side: THREE.DoubleSide, roughness: 0.85 })),
+  tileGreen: tileWeather(std({ map: tileF.map, normalMap: tileF.normalMap, color: '#6d7f6c', side: THREE.DoubleSide, roughness: 0.6 }), 1),
+  tileGold: tileWeather(std({ map: tileF.map, normalMap: tileF.normalMap, color: '#9c8656', side: THREE.DoubleSide, roughness: 0.55, metalness: 0.05 }), 1),
   thatch: std({ map: T.thatchTexture(), side: THREE.DoubleSide }),
-  ridge: std({ ...T.tilePBR('#4a4f55', 9), roughness: 0.6 }),
-  column: std({ ...lacquerRed, roughness: 0.55 }),
-  columnPlain: std({ ...woodPlain, roughness: 0.8 }), // 并无朱粉涂饰
-  columnGreen: std({ ...lacquerGreen, roughness: 0.6 }),
-  beam: std({ map: T.beamTexture() }),
-  beamPlain: std({ ...woodDark }),
+  ridge: ridgeWeather(std({ color: '#74777a', roughness: 0.9 })),            // 灰塑 ridge body
+  eaveTile: ridgeWeather(std({ color: '#4e5256', roughness: 0.88 }), 2),     // 檐口 筒瓦/勾头/滴水 (fired clay)
+  eaveTileGreen: std({ color: '#4d6552', roughness: 0.55 }),
+  column: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { foot: 1 }),
+  columnPlain: lacquerWeather(std({ ...woodPlain, roughness: 0.8 }), { foot: 1, paint: 0 }), // 并无朱粉涂饰
+  columnGreen: lacquerWeather(std({ ...lacquerGreen, roughness: 0.6 }), { foot: 1 }),
+  beam: painted(T.beamTexture(), {}, 'b'),
+  beamPlain: lacquerWeather(std({ ...woodDark }), { paint: 0, key: 'bp' }),
   lattice: latticeFor('bubujin', '#6a2418'),
-  latticeGreen: latticeFor('denglong', '#2f4a35', '#f1ecd9'),
-  wall: worldMapped(std({ map: T.plasterTexture(), roughness: 0.95 }), 0.25, { grime: true }),
-  wallMud: worldMapped(std({ map: T.stoneTexture('#b7975c', 25, 0.2), roughness: 1 }), 0.4, { grime: true }),
-  brick: worldMapped(std({ map: brickPbr.map, roughness: 0.9 }), 1.0),
-  tiger: worldMapped(std({ map: T.tigerStoneTexture(), roughness: 0.95 }), 0.45),
-  stone: worldMapped(std({ map: T.stoneTexture('#bdb7a8', 21, 0.16), roughness: 0.95 }), 0.35, { grime: true }),
-  marble: worldMapped(std({ map: T.stoneTexture('#d8d5cb', 22, 0.09), roughness: 0.6 }), 0.3, { grime: true }),
-  wood: std({ ...woodPlain }),
-  redRail: std({ ...lacquerRed, roughness: 0.55 }),
+  latticeGreen: latticeFor('binglie', '#2f4a35', '#f1ecd9'), // 潇湘馆: 冰裂纹
+  wall: triplanarPBR(std({}), 'painted_plaster_wall', { scale: 0.3, tint: '#f7f4ec', grime: true, rough: 1.0, stain: 'arch/worn_mossy_plasterwall' }),
+  wallMud: worldMapped(std({ map: T.stoneTexture('#a88d5e', 25, 0.2), roughness: 1 }), 0.4, { grime: true }),
+  brick: triplanarPBR(std({}), 'brick_wall_08', { scale: 0.45, tint: '#c3c6c9', key: 'b' }),
+  tiger: triplanarPBR(std({}), 'arch/stone_wall', { scale: 0.42, tint: '#b2aca2', desat: 0.6, rough: 1.0, key: 't' }), // 虎皮石: 乱石砌 rubble, grey-brown
+  stone: triplanarPBR(std({}), 'concrete_floor_worn_001', { scale: 0.4, tint: '#cbc5b6', grime: true, edge: true }),
+  marble: triplanarPBR(std({}), 'large_grey_tiles', { scale: 0.4, tint: '#dcd5c3', grime: true, rough: 0.9, desat: 0.2, edge: true, key: 'm' }), // 汉白玉 slabs with joints, 灰黄包浆
+  wood: lacquerWeather(std({ ...woodPlain }), { paint: 0, key: 'w' }),
+  redRail: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { key: 'r' }),
   bamboo: std({ color: '#8a9a50' }),
-  gold: std({ color: '#c9a04a', metalness: 0.45, roughness: 0.4 }),
+  gold: std({ color: '#8c7444', metalness: 0.25, roughness: 0.6 }),
   dark: std({ color: '#2a2622' }),
-  eave: std({ map: T.eaveTexture2(), roughness: 0.7 }),
-  eaveGreen: std({ map: T.eaveTexture2('#46604c'), roughness: 0.6 }),
-  soffit: std({ map: T.soffitTexture(), side: THREE.DoubleSide }),
-  door: std({ map: T.doorTexture(), side: THREE.DoubleSide }),
-  doorGreen: std({ map: T.doorTexture('#2f4a35', '#f1ecd9'), side: THREE.DoubleSide }),
-  hangLattice: std({ map: T.hangingLatticeTexture(), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
-  hangLatticeGreen: std({ map: T.hangingLatticeTexture('#2f4a35'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
-  beamRich: std({ map: T.richBeamTexture() }),
-  beamHexi: std({ map: T.beamPaint('hexi'), roughness: 0.6 }),
-  dianban: std({ ...lacquerRed }),            // 垫板
-  dougong: std({ color: '#2d5a6b', roughness: 0.7 }),
-  dougongTop: std({ color: '#3f7d5c', roughness: 0.7 }),
-  kanqiang: worldMapped(std({ map: brickPbr.map, roughness: 0.9 }), 1.0), // 槛墙: grey brick (86 版)
-  paving: std({ map: T.pavingTexture(), roughness: 0.95 }),
-  pebble: std({ map: T.pebbleTexture(), roughness: 0.95 }),
-  ridgeDark: std({ color: '#33373b', roughness: 0.6 }),
-  latticePlain: latticeFor('bubujin', '#6b4a32'),
-  doorPlain: std({ map: T.doorTexture('#6b4a32', '#efe6cf'), side: THREE.DoubleSide }),
-  hangLatticePlain: std({ map: T.hangingLatticeTexture('#6b4a32'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
-  lantern: std({ color: '#c0281e', emissive: '#ff3a1a', emissiveIntensity: 0.0, roughness: 0.5 }),
+  eave: painted(T.eaveTexture2('#6c7279'), { roughness: 0.8 }, 'e'),
+  eaveGreen: painted(T.eaveTexture2('#5a6a5a'), { roughness: 0.7 }, 'e'),
+  soffit: painted(T.soffitTexture(), { side: THREE.DoubleSide }, 's'),
+  door: doorFor('#5a2218'),
+  doorGreen: doorFor('#2a4230', '#f1ecd9'),
+  hangLattice: std({ map: T.hangingLatticeTexture('#5a2218'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
+  hangLatticeGreen: std({ map: T.hangingLatticeTexture('#2a4230'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
+  beamRich: painted(T.richBeamTexture(), {}, 'r'),
+  beamHexi: painted(T.beamPaint('hexi'), { roughness: 0.65 }, 'h'),
+  dianban: lacquerWeather(std({ ...lacquerRed }), { key: 'd' }),            // 垫板
+  dougong: painted(T.dougongTexture('#2d5a6b'), {}, 'd'),
+  dougongTop: painted(T.dougongTexture('#3f7d5c', 52), {}, 'd'),
+  kanqiang: triplanarPBR(std({}), 'brick_wall_08', { scale: 0.55, tint: '#bfc2c5', key: 'k' }), // 槛墙: grey brick (86 版)
+  paving: triplanarPBR(std({}), 'large_grey_tiles', { scale: 0.42, tint: '#d8d8d4', joints: true, key: 'pv' }),
+  pebble: triplanarPBR(std({}), 'multicolored_pebble_floor', { scale: 0.7 }),
+  ridgeDark: ridgeWeather(std({ color: '#3b3e41', roughness: 0.9 }), 1),  // 吻兽 / 当沟 / 脊帽: dark grey 灰塑, matte
+  latticePlain: latticeFor('bubujin', '#5e4330'),
+  doorPlain: doorFor('#5e4330', '#efe6cf'),
+  hangLatticePlain: std({ map: T.hangingLatticeTexture('#5e4330'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
+  // 纱灯: silk gauze over a bamboo frame. Matte, dull dark red by day; lit, it glows from inside —
+  // brightest where you look through the gauze face-on, darker toward the silhouette and the caps.
+  // main.js still drives MAT.lantern.emissiveIntensity (night / rain / 元宵).
+  lantern: gauzeShade(std({ color: '#4c1913', emissive: '#ff5a26', emissiveIntensity: 0.0, roughness: 0.93 })),
+  lanternRib: std({ color: '#3a2a1c', roughness: 0.7 }),         // 竹骨 / 木圈
+  lanternTassel: std({ color: '#5a1c16', roughness: 0.85 }),     // 流苏
   lanternGold: std({ color: '#c9a04a', metalness: 0.5, roughness: 0.4 }),
-  shanhua: std({ map: T.shanhuaTexture(), roughness: 0.7 }),
-  bofeng: std({ ...lacquerRed, roughness: 0.6 }),   // 博缝板
-  floor: worldMapped(std({ map: T.pavingTexture('#8f8d86'), roughness: 0.9 }), 0.5), // interior 方砖
-  frameRed: std({ ...lacquerRed, roughness: 0.55 }),
-  frameGreen: std({ ...lacquerGreen, roughness: 0.6 }),
-  frameWood: std({ ...woodPlain }),
-  doorStud: std({ color: '#c9a04a', metalness: 0.6, roughness: 0.35 }),
+  shanhua: painted(T.shanhuaTexture(), { roughness: 0.75 }, 'sh'),
+  bofeng: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { key: 'bf' }),   // 博缝板
+  floor: triplanarPBR(std({}), 'large_grey_tiles', { scale: 0.55, tint: '#a8a7a2', rough: 0.8, key: 'f' }), // interior 方砖
+  frameRed: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { key: 'fr' }),
+  frameGreen: lacquerWeather(std({ ...lacquerGreen, roughness: 0.6 }), { key: 'fg' }),
+  frameWood: lacquerWeather(std({ ...woodPlain }), { paint: 0, key: 'fw' }),
+  doorStud: std({ color: '#8c7444', metalness: 0.4, roughness: 0.5 }),
 };
 for (const [k, m] of Object.entries(MAT)) if (m && m.isMaterial) m.name = k;
 // Lattice families by name for hall({ lattice }) — 步步锦, 灯笼框, 冰裂纹, 龟背锦, 万字.
@@ -102,24 +361,29 @@ const LATTICE = {};
 export function latticeMat(pattern = 'bubujin', tone = 'red') { return latticeMat_(pattern, tone); }
 function latticeMat_(pattern = 'bubujin', tone = 'red') {
   const key = pattern + tone;
-  const frames = { red: ['#6a2418', '#efe6cf'], green: ['#2f4a35', '#f1ecd9'], plain: ['#6b4a32', '#efe6cf'], white: ['#8f8a7e', '#f3efe4'] };
-  return (LATTICE[key] ||= latticeFor(pattern, ...(frames[tone] || frames.red)));
+  const frames = { red: ['#5a2218', '#efe6cf'], green: ['#2a4230', '#f1ecd9'], plain: ['#5e4330', '#efe6cf'], white: ['#7f7a70', '#f3efe4'] };
+  return (LATTICE[key] ||= wettable(latticeFor(pattern, ...(frames[tone] || frames.red))));
 }
 const PAINT = { hexi: () => MAT.beamHexi, su: () => MAT.beamRich, xuanzi: () => MAT.beam, plain: () => MAT.beamPlain };
 MAT.louchuang = [0, 1, 2, 3].map((k) => std({ map: T.louchuangTexture(k) }));
+// rain: everything outdoors darkens and turns glossy (triplanar sets already handle it)
+for (const m of Object.values(MAT).flat()) if (m.isMeshStandardMaterial && !m.userData.tp && !m.emissive?.getHex()) wettable(m);
 // Paper windows and door panes glow warm from the lamps inside at night (window paper lets lamplight through).
-export function setWindowGlow(k) {
-  const mats = [MAT.lattice, MAT.latticeGreen, MAT.latticePlain, MAT.door, MAT.doorGreen, MAT.doorPlain, ...Object.values(LATTICE)];
-  for (const m of mats) {
-    if (!m) continue;
-    if (!m.userData.glowReady) { m.emissive = new THREE.Color('#ffb766'); m.emissiveMap = m.map; m.userData.glowReady = true; m.needsUpdate = true; }
-    m.emissiveIntensity = k;
-  }
-}
+// k: 0 off … ~0.5 lamplit night. Only the paper layer glows; see latticeShade.
+export function setWindowGlow(k) { glowU.value = k; }
 // Lanterns light up at night / 元宵: main.js changes MAT.lantern.emissiveIntensity.
 export const lanternSpots = []; // filled from mesh.userData.lantern after placement
 
 const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+const RIDGE_CAP = new THREE.CylinderGeometry(0.24, 0.24, 1, 10, 1, true, 0, Math.PI).rotateZ(Math.PI / 2); // unit length along x, top half
+// Stone blocks with a small rounded arris (~3.5 cm): catches a highlight line and the edge-wear shader.
+const RB = new Map();
+const rbox = (w, h, d, m, r = 0.035) => {
+  if (!m?.userData?.tp) return box(w, h, d, m);
+  const k = [w, h, d, r].map((v) => v.toFixed(3)).join(',');
+  if (!RB.has(k)) RB.set(k, new RoundedBoxGeometry(w, h, d, 1, Math.min(r, h / 2 - 0.001, w / 2 - 0.001, d / 2 - 0.001)));
+  return new THREE.Mesh(RB.get(k), m);
+};
 const cyl = (r, h, m, seg = 10) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), m);
 // Repeat a beam painting once per bay along the beam's long axis (u of the box's long faces).
 function perBay(mesh, n) {
@@ -196,7 +460,10 @@ export function roofGeometry(w, d, H, type = 'xieshan', opts = {}) {
     for (let i = 0; i <= nz; i++) {
       for (let j = 0; j <= nx; j++) {
         const x = -a + (j / nx) * w, z = -b + (i / nz) * d;
-        pos.push(x, yAt(x, z), z);
+        // laid by hand: the tile courses sag and swell by a centimetre or two (not at the eave line)
+        const edge = Math.min(1, (a - Math.abs(x)) / 0.6, (b - Math.abs(z)) / 0.6);
+        const jit = type === 'thatch' ? 0 : 0.014 * edge * (Math.sin(x * 2.3 + z * 0.7) * Math.sin(z * 1.9 - x * 0.4) + 0.5 * Math.sin(x * 5.7 + 1.3) * Math.sin(z * 3.1));
+        pos.push(x, yAt(x, z) + jit, z);
         uv.push(x / 1.1, z / 1.0);
       }
     }
@@ -231,14 +498,14 @@ export function roof(w, d, H, type, mat = MAT.tile, opts = {}) {
     grp.add(new THREE.Mesh(fasciaGeometry(w, d, type, yAt, opts.sides || 4), mat === MAT.tileGreen ? MAT.eaveGreen : MAT.eave));
     // real 筒瓦 tubes with 勾头 ends along the eaves (silhouette scallop)
     const et = opts.eaveTiles === false ? null : eaveTiles(w, d, type, yAt, opts.sides || 4);
-    if (et) grp.add(new THREE.Mesh(et, mat === MAT.tileGreen ? MAT.tileGreen : MAT.ridge));
+    if (et) grp.add(new THREE.Mesh(et, mat === MAT.tileGreen ? MAT.eaveTileGreen : MAT.eaveTile));
   }
   if (detail && type === 'xieshan') grp.add(gable(a, b, H, yAt));
   if (type === 'xieshan' || type === 'yingshan' || type === 'wudian') {
     const rl = type === 'wudian' ? Math.max(0.5, w - d) : type === 'xieshan' ? w - 1.1 * (d / 2) : w;
     const rh = Math.min(0.6, 0.25 + d * 0.02);
     grp.add(at(box(rl, rh, 0.42, MAT.ridge), 0, H + rh / 2 - 0.05, 0));
-    grp.add(at(box(rl, 0.08, 0.5, MAT.ridgeDark), 0, H + rh - 0.02, 0));
+    grp.add(at(new THREE.Mesh(RIDGE_CAP.clone().scale(rl, 1, 1), MAT.ridgeDark), 0, H + rh - 0.1, 0)); // rounded 脊帽 (筒瓦 cap), not a flat glossy strip
     grp.add(at(box(rl, 0.06, 0.46, MAT.ridgeDark), 0, H + rh * 0.35, 0)); // 当沟 band
     for (const sx of [-1, 1]) grp.add(wen(rh * 2.4, sx, sx * rl / 2, H - 0.05));
   }
@@ -368,16 +635,33 @@ const XIANREN_GEO = (() => {
   return g;
 })();
 
-// 筒瓦 tubes with 勾头 discs along every eave edge (merged), giving the scalloped eave silhouette.
+// 檐口 tiles along every eave edge (merged per roof): a half-round 筒瓦 ending in a round 勾头 (瓦当)
+// with a thick rim, and between each pair of tubes a pointed 滴水 hanging from the 板瓦 gully.
+// One template ≈ 60 triangles.
+const EAVE_TILE_GEO = (() => {
+  const len = 0.85, r = 0.078;
+  // built along +y (later turned so +y → +z, the eave end); half tube open underneath
+  const tube = new THREE.CylinderGeometry(r, r, len, 8, 1, true, Math.PI / 2, Math.PI).toNonIndexed();
+  const rim = new THREE.CylinderGeometry(r * 1.12, r * 1.12, 0.035, 10, 1, true).translate(0, len / 2 + 0.0175, 0).toNonIndexed();
+  const face = new THREE.CircleGeometry(r * 1.12, 10).rotateX(-Math.PI / 2).translate(0, len / 2 + 0.035, 0).toNonIndexed();
+  const boss = new THREE.CircleGeometry(r * 0.55, 8).rotateX(-Math.PI / 2).translate(0, len / 2 + 0.045, 0).toNonIndexed(); // raised centre
+  const t = mergeGeometries([tube, rim, face, boss]);
+  t.rotateX(Math.PI / 2); // +y → +z ; the open side of the half tube now faces down (-y)
+  t.translate(0, -0.045, 0); // bedded: the tube's centre line sits just above the roof skin
+  // 滴水: pointed drip plate between this tube and the next (+x side), hanging below the eave line
+  const sh = new THREE.Shape();
+  sh.moveTo(-0.1, 0); sh.lineTo(0.1, 0); sh.lineTo(0.1, -0.035);
+  sh.quadraticCurveTo(0.06, -0.06, 0.0, -0.125); sh.quadraticCurveTo(-0.06, -0.06, -0.1, -0.035); sh.closePath();
+  const drip = new THREE.ExtrudeGeometry(sh, { depth: 0.025, bevelEnabled: false, curveSegments: 2 });
+  drip.rotateX(-0.35); // leans out a little
+  drip.translate(0.1375, -0.02, len / 2 - 0.005);
+  const g = mergeGeometries([t, drip.index ? drip.toNonIndexed() : drip]);
+  return g;
+})();
 function eaveTiles(w, d, type, yAt, sides) {
   if (type === 'thatch') return null;
   const a = w / 2, b = d / 2, step = 0.275, len = 0.85, list = [];
-  // open 5-sided tube + a 勾头 disc at the eave end only (~15 tris per tile)
-  const tube = mergeGeometries([
-    new THREE.CylinderGeometry(0.085, 0.085, len, 5, 1, true).toNonIndexed(),
-    new THREE.CircleGeometry(0.095, 6).rotateX(-Math.PI / 2).translate(0, len / 2, 0).toNonIndexed(),
-  ]);
-  tube.rotateX(Math.PI / 2); // along z, disc at +z
+  const tube = EAVE_TILE_GEO;
   const edges = []; // [x0,z0,x1,z1, inward nx,nz]
   if (type === 'cuanjian') {
     const sector = (Math.PI * 2) / sides, R = a / Math.cos(sector / 2);
@@ -389,7 +673,7 @@ function eaveTiles(w, d, type, yAt, sides) {
     edges.push([-a, b, a, b, 0, -1], [a, -b, -a, -b, 0, 1]);
     if (type === 'xieshan' || type === 'wudian') edges.push([a, b, a, -b, -1, 0], [-a, -b, -a, b, 1, 0]);
   }
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), zAxis = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3();
+  const m = new THREE.Matrix4(), dir = new THREE.Vector3(), upV = new THREE.Vector3(0, 1, 0), xL = new THREE.Vector3(), yL = new THREE.Vector3();
   for (const [x0, z0, x1, z1, nx, nz] of edges) {
     const L = Math.hypot(x1 - x0, z1 - z0), n = Math.floor(L / step);
     const margin = type === 'yingshan' || type === 'juanpeng' ? 0.2 : Math.min(1.2, L * 0.12);
@@ -398,11 +682,12 @@ function eaveTiles(w, d, type, yAt, sides) {
       if (dl < margin || dl > L - margin) continue;
       const px = x0 + (x1 - x0) * t + nx * 0.02, pz = z0 + (z1 - z0) * t + nz * 0.02;
       const qx = px + nx * len, qz = pz + nz * len;
-      const y1 = yAt(px * 0.999, pz * 0.999) + 0.07, y2 = yAt(qx, qz) + 0.07;
+      const y1 = yAt(px * 0.999, pz * 0.999) + 0.05, y2 = yAt(qx, qz) + 0.05;
       dir.set(px - qx, y1 - y2, pz - qz).normalize();
-      q.setFromUnitVectors(zAxis, dir);
-      pos.set((px + qx) / 2, (y1 + y2) / 2, (pz + qz) / 2);
-      list.push(tube.clone().applyMatrix4(m.compose(pos, q, one)));
+      // explicit basis (z = down the slope to the eave, y ≈ up) so the half tubes never come out upside down
+      xL.crossVectors(upV, dir).normalize(); yL.crossVectors(dir, xL);
+      m.makeBasis(xL, yL, dir).setPosition((px + qx) / 2, (y1 + y2) / 2, (pz + qz) / 2);
+      list.push(tube.clone().applyMatrix4(m));
     }
   }
   return list.length ? mergeGeometries(list) : null;
@@ -430,18 +715,66 @@ function gable(a, b, H, yAt) {
   return g;
 }
 
-// Hanging lanterns: 'red' round lantern or 'palace' hexagonal 宫灯.
+// Hanging lanterns: 'red' 瓜棱纱灯 or 'palace' hexagonal 宫灯. Geometry is shared module-wide (batched).
+const LANTERN = (() => {
+  // 瓜棱 body: an ellipsoid of revolution whose 12 bamboo ribs press the gauze in (melon lobes)
+  const prof = [];
+  for (let i = 0; i <= 14; i++) { const t = -Math.PI / 2 + (i / 14) * Math.PI; prof.push(new THREE.Vector2(Math.max(0.1, Math.cos(t) * 0.27), Math.sin(t) * 0.31)); }
+  prof[0].x = prof[14].x = 0.1;
+  const body = new THREE.LatheGeometry(prof, 48);
+  const P = body.attributes.position;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), z = P.getZ(i), y = P.getY(i), phi = Math.atan2(x, z);
+    const rr = Math.hypot(x, z), k = (rr - 0.1) / 0.17;                      // lobes fade into the caps
+    const f = 1 - 0.07 * Math.max(0, k) * (1 - Math.pow(Math.sin(phi * 6), 2));
+    P.setXYZ(i, x * f, y, z * f);
+  }
+  body.computeVertexNormals();
+  const ribs = [];
+  for (let k = 0; k < 12; k++) {
+    const phi = (k / 12) * Math.PI * 2, pts = [];
+    for (let i = 0; i <= 10; i++) { const p = prof[Math.round(i * 1.4)]; const r = p.x * (1 - 0.07 * Math.max(0, (p.x - 0.1) / 0.17)) + 0.004; pts.push(new THREE.Vector3(Math.sin(phi) * r, p.y, Math.cos(phi) * r)); }
+    ribs.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, 0.0045, 3).toNonIndexed());
+  }
+  for (const y of [0.31, -0.31]) { // 上下口 wooden rings
+    ribs.push(new THREE.CylinderGeometry(0.112, 0.112, 0.05, 14, 1, true).translate(0, y, 0).toNonIndexed());
+    ribs.push(new THREE.TorusGeometry(0.112, 0.012, 4, 14).rotateX(Math.PI / 2).translate(0, y + Math.sign(y) * 0.025, 0).toNonIndexed());
+    ribs.push(new THREE.CircleGeometry(0.112, 14).rotateX(Math.sign(y) * -Math.PI / 2).translate(0, y + Math.sign(y) * 0.025, 0).toNonIndexed());
+  }
+  const frame = mergeGeometries(ribs.map((g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); return g; }));
+  // 流苏: a knot and a bundle of fine silk threads, slightly splayed
+  const th = [new THREE.SphereGeometry(0.022, 6, 4).translate(0, -0.37, 0).toNonIndexed(), new THREE.CylinderGeometry(0.016, 0.022, 0.05, 6).translate(0, -0.41, 0).toNonIndexed()];
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2, rr = 0.008 + (k % 3) * 0.004, l = 0.26 + ((k * 7) % 5) * 0.012;
+    const c = new THREE.CylinderGeometry(0.0022, 0.0022, l, 3, 1, true);
+    c.rotateZ(Math.sin(a) * 0.06); c.rotateX(Math.cos(a) * 0.06);
+    th.push(c.translate(Math.sin(a) * rr, -0.435 - l / 2, Math.cos(a) * rr).toNonIndexed());
+  }
+  const tassel = mergeGeometries(th);
+  // 宫灯: hexagonal gauze body with posts, carved top and bottom rims
+  const pBody = new THREE.CylinderGeometry(0.29, 0.29, 0.5, 6, 1, true);
+  const pf = [];
+  for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; pf.push(new THREE.BoxGeometry(0.035, 0.56, 0.035).translate(Math.sin(a) * 0.29, 0, Math.cos(a) * 0.29).toNonIndexed()); }
+  for (const y of [0.29, -0.29]) {
+    pf.push(new THREE.CylinderGeometry(0.34, 0.31, 0.07, 6).translate(0, y, 0).toNonIndexed());
+    pf.push(new THREE.CylinderGeometry(0.2, 0.3, 0.08, 6).translate(0, y + Math.sign(y) * 0.07, 0).toNonIndexed());
+  }
+  const pFrame = mergeGeometries(pf.map((g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); return g; }));
+  const string = new THREE.CylinderGeometry(0.006, 0.006, 0.5, 4).translate(0, 0.25 + 0.31, 0);
+  return { body, frame, tassel, pBody, pFrame, string };
+})();
 export function lantern(kind = 'red') {
   const g = new THREE.Group();
-  const string = cyl(0.015, 0.5, MAT.dark, 4); string.position.y = 0.25; g.add(string);
+  g.add(new THREE.Mesh(LANTERN.string, MAT.dark));
   if (kind === 'palace') {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.55, 6), MAT.lantern); g.add(body);
-    for (const y of [0.3, -0.3]) g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.07, 6), MAT.lanternGold), 0, y, 0));
-    const tassel = cyl(0.03, 0.4, MAT.lantern, 4); tassel.position.y = -0.55; g.add(tassel);
+    g.add(new THREE.Mesh(LANTERN.pBody, MAT.lantern));
+    g.add(new THREE.Mesh(LANTERN.pFrame, MAT.lanternRib));
+    for (let k = 0; k < 6; k += 2) { const t = new THREE.Mesh(LANTERN.tassel, MAT.lanternTassel); const a = (k / 6) * Math.PI * 2; t.position.set(Math.sin(a) * 0.31, -0.02, Math.cos(a) * 0.31); t.scale.setScalar(0.75); g.add(t); }
+    const t = new THREE.Mesh(LANTERN.tassel, MAT.lanternTassel); t.position.y = 0.0; g.add(t);
   } else {
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8), MAT.lantern); body.scale.y = 1.15; g.add(body);
-    for (const y of [0.29, -0.29]) g.add(at(cyl(0.11, 0.06, MAT.lanternGold, 8), 0, y, 0));
-    const tassel = cyl(0.025, 0.3, MAT.lanternGold, 4); tassel.position.y = -0.47; g.add(tassel);
+    g.add(new THREE.Mesh(LANTERN.body, MAT.lantern));
+    g.add(new THREE.Mesh(LANTERN.frame, MAT.lanternRib));
+    g.add(new THREE.Mesh(LANTERN.tassel, MAT.lanternTassel));
   }
   g.children[1].userData.lantern = true;
   return g;
@@ -472,9 +805,13 @@ function doorLeaves(pw, wh, lmat, fmat, open, cx, y0, z) {
   const lw = pw / 4, lh = wh - 0.16;
   const leaf = () => {
     const L = new THREE.Group();
-    L.add(at(new THREE.Mesh(new THREE.PlaneGeometry(lw - 0.1, lh - 0.1), lmat), 0, lh / 2, 0));
+    L.add(at(new THREE.Mesh(new THREE.PlaneGeometry(lw - 0.1, lh - 0.1), leafOf(lmat, lw - 0.1, lh - 0.1, true)), 0, lh / 2, 0));
     frameRect(L, fmat, 0, lh / 2, 0.02, lw, lh, 1);
-    L.add(at(box(lw - 0.1, 0.06, 0.06, fmat), 0, lh * 0.25, 0.03)); // 绦环板 rail
+    { // 抹头 between 绦环板 and 裙板, where latticePattern draws it
+      const pw_ = lw - 0.1, ph_ = lh - 0.1, CH = Math.max(0.4, Math.round(ph_ * 2.5) / 2.5) * 640;
+      const t2 = CH - Math.min(CH * 0.4, 600) + 26 + 110 + 13, f = 1 - t2 / CH;
+      L.add(at(box(pw_, 0.045, 0.05, fmat), 0, 0.05 + f * ph_, 0.03));
+    }
     return L;
   };
   for (let k = 0; k < 4; k++) {
@@ -514,16 +851,17 @@ export function hall({
 } = {}) {
   // paint: 'hexi' | 'su' | 'xuanzi' | 'plain'  ·  lattice: 'bubujin' | 'denglong' | 'binglie' | 'guibei' | 'wanzi'
   if (paint && PAINT[paint]) beamMat = PAINT[paint]();
+  if (lattice === 'wanzi' && paint === 'hexi' && dougong) lattice = 'linghua'; // 和玺 + 斗拱 = the 正殿: palace 正搭斜交菱花
   if (lattice) latticeMat = latticeMat_(lattice, tone || (latticeMat === MAT.latticeGreen ? 'green' : unpainted ? 'plain' : 'red'));
   const frameMat = unpainted || rustic ? MAT.frameWood : (tone === 'green' || latticeMat === MAT.latticeGreen || colMat === MAT.columnGreen) ? MAT.frameGreen : MAT.frameRed;
   const g = new THREE.Group();
   const W = w + corridor * 2, D = d + corridor * 2;
-  g.add(at(box(W + 1.2, platform, D + 1.2, platMat), 0, platform / 2, 0));
+  g.add(at(rbox(W + 1.2, platform, D + 1.2, platMat), 0, platform / 2, 0)); // 台明 with worn arrises
   const y0 = platform;
   const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.3, d - 0.3).rotateX(-Math.PI / 2), MAT.floor); fl.position.y = y0 + 0.01; g.add(fl); // interior 方砖 floor
   if (steps && platform > 0.35) {
     const n = Math.max(2, Math.round(platform / 0.18)), bw0 = Math.min(w / bays, 4.5);
-    for (let k = 0; k < n; k++) g.add(at(box(bw0, platform * (n - k) / n, 0.34, platMat), 0, platform * (n - k) / n / 2, D / 2 + 0.6 + 0.17 + k * 0.34));
+    for (let k = 0; k < n; k++) g.add(at(rbox(bw0, platform * (n - k) / n, 0.34, platMat), 0, platform * (n - k) / n / 2, D / 2 + 0.6 + 0.17 + k * 0.34)); // 踏跺
   }
   const bw = w / bays;
   const colR = Math.max(0.16, h * 0.05);
@@ -590,7 +928,7 @@ export function hall({
         const wy = y0 + 0.92 + (wh - 0.92) / 2, wht = wh - 0.92;
         for (let k = 0; k < 4; k++) {
           const lw = pw / 4;
-          g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(lw - 0.08, wht - 0.1), latticeMat), cx - pw / 2 + (k + 0.5) * lw, wy, d / 2 - 0.06));
+          g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(lw - 0.08, wht - 0.1), leafOf(latticeMat, lw - 0.08, wht - 0.1, false)), cx - pw / 2 + (k + 0.5) * lw, wy, d / 2 - 0.06));
         }
         frameRect(g, frameMat, cx, wy, d / 2 - 0.04, pw, wht, 4);
       }
