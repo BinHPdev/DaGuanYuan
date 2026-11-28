@@ -231,20 +231,28 @@ function latticeShade(mat, paper) {
         duv = vec2(dot(lat, Pu) / max(dot(Pu, Pu), 1e-6), dot(lat, Pv) / max(dot(Pv, Pv), 1e-6));
         duv = clamp(duv, vec2(-0.3), vec2(0.3));
       }
-      if (L.a > 0.5) {
-        float e = texture2D(map, vMapUv, 2.0).a;
-        diffuseColor.rgb *= L.rgb * mix(0.5, 1.0, smoothstep(0.6, 0.97, e)); // rounded, shadowed bar edges
-      } else {
-        vec4 sd = texture2D(map, vMapUv + duv * 0.02);
-        if (sd.a > 0.5) diffuseColor.rgb *= sd.rgb * 0.4;                     // flank of a 2 cm deep bar
-        else {
-          lwUvP = vMapUv + duv * 0.045;
-          float shd = texture2D(map, lwUvP + vec2(0.004, 0.012), 3.0).a;
-          float pn = 0.9 + 0.1 * awN(lwUvP * vec2(90.0, 160.0)) - 0.06 * awF(lwUvP * vec2(6.0, 9.0));
-          diffuseColor.rgb *= uPaper * pn * (1.0 - 0.65 * clamp(shd * 1.6, 0.0, 1.0));
-          lwPaper = 1.0 - clamp(shd * 1.2, 0.0, 0.8);
-        }
+      // Up close the bars are a hard alpha cut; once the 棂条 shrink below a few pixels the mip's alpha
+      // is bar coverage, so bars and paper are blended by it (otherwise dense 菱花 reads as a solid board).
+      vec2 lts = vec2(textureSize(map, 0));
+      float lpx = max(length(dFdx(vMapUv * lts)), length(dFdy(vMapUv * lts)));
+      float lmin = smoothstep(1.2, 3.5, lpx);
+      vec3 lBase = diffuseColor.rgb;
+      float e = texture2D(map, vMapUv, 2.0).a;
+      vec3 lBarRGB = mix(L.rgb, L.rgb / max(L.a, 0.08), lmin);               // un-premultiply the minified bars
+      vec3 lBar = lBase * lBarRGB * mix(mix(0.5, 1.0, smoothstep(0.6, 0.97, e)), 0.85, lmin); // rounded, shadowed bar edges
+      vec3 lPap; float lPapG = 0.0;
+      vec4 sd = texture2D(map, vMapUv + duv * 0.02);
+      if (sd.a > 0.5 && lmin < 0.5) lPap = lBase * sd.rgb * 0.4;              // flank of a 2 cm deep bar
+      else {
+        lwUvP = vMapUv + duv * 0.045;
+        float shd = texture2D(map, lwUvP + vec2(0.004, 0.012), 3.0).a;
+        float pn = 0.9 + 0.1 * awN(lwUvP * vec2(90.0, 160.0)) - 0.06 * awF(lwUvP * vec2(6.0, 9.0));
+        lPap = lBase * uPaper * pn * (1.0 - mix(0.65, 0.3, lmin) * clamp(shd * 1.6, 0.0, 1.0));
+        lPapG = 1.0 - clamp(shd * 1.2, 0.0, 0.8);
       }
+      float lk = mix(step(0.5, L.a), clamp(L.a, 0.0, 1.0), lmin);
+      diffuseColor.rgb = mix(lPap, lBar, lk);
+      lwPaper = lPapG * (1.0 - lk);
     }`,
     map: 'awRough = lwPaper > 0.0 ? 0.9 : 0.6;',
     emissive: `if (uGlow > 0.0 && lwPaper > 0.0) {
@@ -264,13 +272,16 @@ function gauzeShade(mat) {
     map: `{
       float wv = awN(vec2(wpW.x + wpW.z, wpW.y) * 260.0) * 0.5 + awN(vec2(wpW.x - wpW.z, wpW.y) * 90.0) * 0.5; // silk weave / slubs
       diffuseColor.rgb *= 0.86 + 0.22 * wv;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.1, 0.9, 0.85), 0.2 * awF(wpW.xz * 3.0 + wpW.y * 2.0)); // sun-faded
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.1, 0.9, 0.85), 0.1 * awF(wpW.xz * 3.0 + wpW.y * 2.0)); // sun-faded
       awRough = 0.93;
     }`,
     emissive: `{
       float ndv = abs(dot(normalize(normal), normalize(vViewPosition)));
       float capF = 1.0 - 0.75 * pow(abs(normalize(wnW).y), 2.0);
       totalEmissiveRadiance *= (0.12 + 0.88 * pow(ndv, 1.6)) * capF;
+      // 红绢 by day: skylight through the thin silk keeps the face a clear red even in the eave shadow.
+      // Uses the (night-dimmed) albedo, so it fades by itself when main.js darkens the lantern colour.
+      totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.75, 0.7) * 0.22 * (0.35 + 0.65 * pow(ndv, 1.2)) * capF;
     }`,
   });
 }
@@ -341,9 +352,10 @@ export const MAT = {
   doorPlain: doorFor('#5e4330', '#efe6cf'),
   hangLatticePlain: std({ map: T.hangingLatticeTexture('#5e4330'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
   // 纱灯: silk gauze over a bamboo frame. Matte, dull dark red by day; lit, it glows from inside —
-  // brightest where you look through the gauze face-on, darker toward the silhouette and the caps.
+  // brightest where you look through the gauze face-on, darker toward the silhouette and the caps. By day the
+  // red silk lets some skylight through (gauzeShade), so it never goes muddy brown under the eave.
   // main.js still drives MAT.lantern.emissiveIntensity (night / rain / 元宵).
-  lantern: gauzeShade(std({ color: '#4c1913', emissive: '#ff5a26', emissiveIntensity: 0.0, roughness: 0.93 })),
+  lantern: gauzeShade(std({ color: '#93302a', emissive: '#ff5a26', emissiveIntensity: 0.0, roughness: 0.93 })),
   lanternRib: std({ color: '#3a2a1c', roughness: 0.7 }),         // 竹骨 / 木圈
   lanternTassel: std({ color: '#5a1c16', roughness: 0.85 }),     // 流苏
   lanternGold: std({ color: '#c9a04a', metalness: 0.5, roughness: 0.4 }),
@@ -953,7 +965,7 @@ export function hall({
   }
   if (plaque) { // on the 额枋, as tall as the beam stack, overlapping the 楣子 a little
     const stack = top - (beamY - bh / 2), ph = Math.min(1.05, Math.max(0.6, stack + 0.1));
-    addPlaque(g, plaque, { y: top - stack / 2 - 0.08, z: D / 2 + 0.24, height: ph, width: bw * 0.7, style: tone === 'green' || colMat === MAT.columnGreen ? 'wood' : 'lacquer', ...plaqueOpts });
+    addPlaque(g, plaque, { y: top - stack / 2 - 0.08 - ph * 0.14, z: D / 2 + 0.24, height: ph, width: bw * 0.7, style: tone === 'green' || colMat === MAT.columnGreen ? 'wood' : 'lacquer', ...plaqueOpts });
   }
   if (couplet) addCouplet(g, couplet, { y: y0, h: wh, x: bw / 2 * (bays > 1 ? 1 : 0.6), z: D / 2 + colR + 0.04, style: tone === 'green' || colMat === MAT.columnGreen ? 'wood' : 'lacquer' });
   g.userData.top = top + dgH + rH;
@@ -963,6 +975,22 @@ export function hall({
 // 匾额: a board with a little thickness, leaning forward at the top as real plaques hang.
 // Size it by `height` (a hall's plaque is about as tall as the beam stack it sits on); `width` caps it.
 // lamp: an unlit, self-glowing 匾灯 (蓼汀花溆) instead of a lit board.
+// 匾额 face: lacquer board, gilt characters. A faint self-light (plaqueGlowUniform, default 0.1) keeps the
+// gold legible in the eave shadow by day and in the rain; main.js may raise it at night (optional).
+export const plaqueGlowUniform = { value: 0.1 };
+function plaqueFace(t) {
+  const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.45, metalness: 0.05, alphaTest: t.userData.alpha ? 0.5 : 0, emissive: '#ffffff', emissiveMap: t });
+  if (!t.userData.gilt) { m.emissive.set(0); m.emissiveMap = null; return m; }
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uPlaqueGlow = plaqueGlowUniform;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uPlaqueGlow;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        { vec3 ec = totalEmissiveRadiance; float gold = smoothstep(0.08, 0.25, ec.r - ec.b); // only the gilt strokes / border
+          totalEmissiveRadiance = ec * gold * uPlaqueGlow; }`);
+  };
+  m.customProgramCacheKey = () => 'plaqueFace';
+  return m;
+}
 export function addPlaque(g, text, { y, z, height, width, x = 0, lamp = false, tilt = 0.1, ...o }) {
   const t = T.plaqueTexture(text, o);
   const asp = t.userData.aspect;
@@ -970,7 +998,7 @@ export function addPlaque(g, text, { y, z, height, width, x = 0, lamp = false, t
   if (width && wd > width) { wd = width; ht = wd / asp; }
   const face = lamp
     ? new THREE.MeshBasicMaterial({ map: t, toneMapped: false, alphaTest: t.userData.alpha ? 0.5 : 0, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, metalness: 0.05, alphaTest: t.userData.alpha ? 0.5 : 0 });
+    : plaqueFace(t);
   const grp = new THREE.Group(), lean = new THREE.Group(); // callers may yaw grp; the lean stays local
   const m = new THREE.Mesh(new THREE.PlaneGeometry(wd, ht), face);
   m.position.z = 0.04;

@@ -118,9 +118,9 @@ const FONT = '"Kaiti SC","STKaiti","KaiTi","Songti SC","Noto Serif SC","Noto Ser
 // 匾额 styles, after the 87 版 garden: 'lacquer' 黑漆金字 (怡红院), 'wood' 本色木地绿字 (潇湘馆),
 // 'cartouche' 卷书额 with rolled ends (沁芳亭). Characters run right-to-left as on the real boards.
 const PLAQUE = {
-  lacquer: { bg: '#1b1814', fg: '#d6ad55', frame: '#2b2119', line: '#a8823e' },
+  lacquer: { bg: '#1a1714', fg: '#e3bd5e', frame: '#3a2a1e', line: '#c3a253' },
   wood: { bg: '#b9a074', fg: '#3e6b4c', frame: '#7d6440', line: '#5e4a2e' },
-  cartouche: { bg: '#1d1915', fg: '#d6ad55', frame: '#2b2119', line: '#b8913f' },
+  cartouche: { bg: '#1d1915', fg: '#e3bd5e', frame: '#3a2a1e', line: '#c3a253' },
 };
 function grain(g, x, y, w, h, base, k = 0.08) {
   g.fillStyle = base; g.fillRect(x, y, w, h);
@@ -169,7 +169,7 @@ export function plaqueTexture(text, { style = 'lacquer', bg, fg, frame, line, rt
     g.fillStyle = P.fg; g.fillText(ch, x, H / 2 + 4);
   });
   const t = tex(c, false);
-  t.userData = { aspect: W / H, alpha: style === 'cartouche' };
+  t.userData = { aspect: W / H, alpha: style === 'cartouche', gilt: style !== 'wood' && !fg };
   return t;
 }
 
