@@ -292,47 +292,75 @@ function broadleafTexture(kind = 'leaf') {
 //   pear 梨 — white with dark anthers.
 const BLOSSOM_PAL = {
   apricot: { petal: [[252, 230, 230], [246, 212, 216], [255, 240, 238], [240, 196, 204]], blush: 'rgba(214,96,112,0.75)', eye: 'rgba(150,40,45,0.85)', bud: [[214, 92, 104], [226, 128, 138]], budP: 0.3 },
-  peach: { petal: [[246, 182, 196], [238, 160, 182], [250, 204, 214]], blush: 'rgba(205,90,120,0.5)', eye: 'rgba(160,50,70,0.8)', bud: [[214, 100, 130]], budP: 0.22 },
-  haitang: { petal: [[244, 196, 204], [236, 168, 182], [250, 220, 224]], blush: 'rgba(200,70,95,0.5)', eye: 'rgba(225,190,110,0.85)', bud: [[196, 66, 88], [210, 92, 110]], budP: 0.38 },
+  peach: { petal: [[244, 176, 198], [236, 152, 184], [250, 200, 218]], blush: 'rgba(205,90,120,0.5)', eye: 'rgba(160,50,70,0.8)', bud: [[214, 100, 130]], budP: 0.22 },
+  haitang: { petal: [[240, 180, 198], [230, 150, 176], [248, 208, 222]], blush: 'rgba(196,60,100,0.55)', eye: 'rgba(214,180,120,0.8)', bud: [[196, 66, 88], [210, 92, 110]], budP: 0.38 },
   pear: { petal: [[250, 250, 246], [242, 244, 238]], blush: 'rgba(200,210,180,0.35)', eye: 'rgba(90,50,60,0.9)', bud: [[236, 238, 226]], budP: 0.15 },
 };
+// Blossom bunch card (花簇): 4–6 tight bunches of 7–16 open flowers each, packed so a bunch reads as
+// one soft pink/white ball at a distance, but up close as single five-petalled flowers with a blush
+// and stamens. Thin pale twig stubs only (dark twigs average into brown speckle in the mips);
+// 海棠/梨/桃 carry a few fresh leaves under the flowers. Flowers are drawn back to front with
+// darker petal undersides first, so each bunch has depth.
+const BLOSSOM_LEAF = { haitang: [[112, 132, 78], 2], pear: [[124, 146, 84], 2], peach: [[110, 136, 80], 1] };
 function blossomTexture(kind) {
   if (LEAF_TEX['b-' + kind]) return LEAF_TEX['b-' + kind];
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
-  const plum = kind === 'plum', pal = BLOSSOM_PAL[kind];
-  const nT = plum ? 7 : 9;
+  const plum = kind === 'plum', pal = BLOSSOM_PAL[kind], lf = BLOSSOM_LEAF[kind];
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
-  for (let t = 0; t < nT; t++) {
-    const x0 = R(40, 216), y0 = R(40, 216), a = R(0, Math.PI * 2), len = R(50, 110);
-    g.strokeStyle = plum ? 'rgb(58,40,34)' : 'rgb(74,58,46)'; g.lineWidth = plum ? 2.2 : 1.6;
-    g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + Math.cos(a + 0.4) * len * 0.5, y0 + Math.sin(a + 0.4) * len * 0.5, x0 + Math.cos(a) * len, y0 + Math.sin(a) * len); g.stroke();
-    const nf = plum ? 9 : 17;
-    for (let k = 0; k < nf; k++) {
-      const s = R(0.05, 1), px = x0 + Math.cos(a) * len * s + R(-7, 7), py = y0 + Math.sin(a) * len * s + R(-7, 7);
-      if (Math.hypot(px - 128, py - 128) > 112) continue;
-      const fr = plum ? R(4.2, 6.0) : R(4.2, 6.8);
-      const bud = Math.random() < (pal ? pal.budP : 0.25);
+  const rgb = ([r, gg, b], f = 1) => `rgb(${Math.min(255, r * f) | 0},${Math.min(255, gg * f) | 0},${Math.min(255, b * f) | 0})`;
+  const nB = plum ? 7 : 5 + Math.floor(Math.random() * 2);
+  const bunches = [];
+  for (let i = 0; i < nB; i++) {
+    const a = (i / nB) * Math.PI * 2 + R(-0.4, 0.4), d = i === 0 ? R(0, 16) : R(44, 72);
+    bunches.push([128 + Math.cos(a) * d, 128 + Math.sin(a) * d, plum ? R(16, 24) : R(30, 42)]);
+  }
+  // twig stubs: from each bunch toward the card edge (pale, thin)
+  g.strokeStyle = plum ? 'rgb(92,70,60)' : 'rgb(150,132,112)'; g.lineWidth = plum ? 1.8 : 1.1;
+  for (const [bx, by] of bunches) {
+    const a = Math.atan2(by - 128, bx - 128) + R(-0.5, 0.5), l = R(18, 40);
+    g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(bx + Math.cos(a + 0.3) * l * 0.5, by + Math.sin(a + 0.3) * l * 0.5, bx + Math.cos(a) * l, by + Math.sin(a) * l); g.stroke();
+  }
+  for (const [bx, by, br] of bunches) {
+    // leaves under the flowers
+    if (lf) for (let k = 0; k < lf[1]; k++) {
+      const a = R(0, 6.28), L0 = R(20, 30);
+      g.save(); g.translate(bx + Math.cos(a) * br * 0.55, by + Math.sin(a) * br * 0.55); g.rotate(a - Math.PI / 2);
+      g.fillStyle = rgb(lf[0], R(0.85, 1.15));
+      g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(L0 * 0.32, L0 * 0.3, L0 * 0.22, L0 * 0.8, 0, L0); g.bezierCurveTo(-L0 * 0.22, L0 * 0.8, -L0 * 0.32, L0 * 0.3, 0, 0); g.fill();
+      g.restore();
+    }
+    const nf = plum ? 7 + Math.floor(Math.random() * 4) : 22 + Math.floor(Math.random() * 12);
+    const fl = [];
+    for (let k = 0; k < nf; k++) { const a = R(0, 6.28), d = Math.sqrt(Math.random()) * br * 0.8; fl.push([bx + Math.cos(a) * d, by + Math.sin(a) * d, d / br]); }
+    fl.sort((p, q) => q[2] - p[2]); // outer (further back) first, centre on top
+    for (const [px, py, dd] of fl) {
+      const fr = (plum ? R(4.5, 6.0) : R(7.0, 10.0)) * (1 - 0.2 * dd);
+      const bud = Math.random() < (pal ? pal.budP * 0.7 : 0.2) * (0.4 + dd);
       g.save(); g.translate(px, py); g.rotate(R(0, 6.28));
       if (!pal) {
-        const v = Math.floor(R(215, 255));
-        g.fillStyle = `rgb(${v},${v},${v})`;
-        if (bud) { g.beginPath(); g.arc(0, 0, fr * 0.45, 0, 7); g.fill(); }
+        const v = Math.floor(R(205, 250));
+        if (bud) { g.fillStyle = `rgb(${v - 30},${v - 30},${v - 30})`; g.beginPath(); g.arc(0, 0, fr * 0.45, 0, 7); g.fill(); }
         else {
-          for (let p = 0; p < 5; p++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, fr * 0.55, fr * 0.42, fr * 0.55, 0, 0, 7); g.fill(); }
-          g.fillStyle = plum ? 'rgba(255,220,140,0.9)' : 'rgba(225,200,120,0.85)'; g.beginPath(); g.arc(0, 0, fr * 0.22, 0, 7); g.fill();
+          g.fillStyle = `rgb(${v - 40},${v - 40},${v - 40})`; g.beginPath(); g.arc(0, 0, fr * 1.0, 0, 7); g.fill();
+          g.fillStyle = `rgb(${v},${v},${v})`;
+          for (let q = 0; q < 5; q++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, fr * 0.52, fr * 0.44, fr * 0.52, 0, 0, 7); g.fill(); }
+          g.fillStyle = 'rgba(255,214,130,0.95)'; g.beginPath(); g.arc(0, 0, fr * 0.24, 0, 7); g.fill();
         }
       } else if (bud) {
-        const [r, gg, b] = pick(pal.bud), f = R(0.85, 1.05);
-        g.fillStyle = `rgb(${r * f | 0},${gg * f | 0},${b * f | 0})`; g.beginPath(); g.ellipse(0, 0, fr * 0.36, fr * 0.5, 0, 0, 7); g.fill();
+        g.fillStyle = rgb(pick(pal.bud), R(0.9, 1.05)); g.beginPath(); g.ellipse(0, 0, fr * 0.38, fr * 0.52, 0, 0, 7); g.fill();
       } else {
-        const [r, gg, b] = pick(pal.petal), f = R(0.9, 1.0);
-        g.fillStyle = `rgb(${r * f | 0},${gg * f | 0},${b * f | 0})`;
-        for (let p = 0; p < 5; p++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, fr * 0.55, fr * 0.44, fr * 0.56, 0, 0, 7); g.fill(); }
-        const bg = g.createRadialGradient(0, 0, 0, 0, 0, fr * 0.75);
+        const col = pick(pal.petal);
+        // petal undersides / shadow ring first, then the petals, blush, stamens
+        g.fillStyle = rgb(col, 0.8); g.beginPath(); g.arc(0, 0, fr * 1.02, 0, 7); g.fill();
+        g.fillStyle = rgb(col, R(0.95, 1.03));
+        for (let q = 0; q < 5; q++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, fr * 0.52, fr * 0.46, fr * 0.54, 0, 0, 7); g.fill(); }
+        const bg = g.createRadialGradient(0, 0, 0, 0, 0, fr * 0.7);
         bg.addColorStop(0, pal.blush); bg.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = bg; g.beginPath(); g.arc(0, 0, fr * 0.75, 0, 7); g.fill();
-        g.fillStyle = pal.eye; g.beginPath(); g.arc(0, 0, fr * 0.18, 0, 7); g.fill();
+        g.fillStyle = bg; g.beginPath(); g.arc(0, 0, fr * 0.7, 0, 7); g.fill();
+        g.fillStyle = pal.eye; g.beginPath(); g.arc(0, 0, fr * 0.17, 0, 7); g.fill();
+        g.fillStyle = 'rgba(235,205,120,0.9)';
+        for (let q = 0; q < 6; q++) { const a = q * 1.047; g.beginPath(); g.arc(Math.cos(a) * fr * 0.28, Math.sin(a) * fr * 0.28, 0.9, 0, 7); g.fill(); }
       }
       g.restore();
     }
@@ -526,7 +554,7 @@ const SPEC = {
   // 花期: the blossom cards carry their own colour (white/pink petals, red calyx and buds); fl.c only tints.
   // leafK scales the leaf cards — 杏 flowers before it leafs out ("幾百株杏花，如噴火蒸霞一般", 第十七回).
   pear: { t: [2.6, 0.22], lobes: [[1.8, '#7c8f5a', 0, 3.6, 0], [1.4, '#83955e', 1, 3.1, 0.6], [1.3, '#778a55', -0.9, 3.3, -0.5]], tex: 'small', n: 30, fl: { c: '#f6f4ee', k: 1.2, s: 0.9, kind: 'pear' } },
-  haitang: { t: [2.4, 0.25], lobes: [[2.0, '#5f7d41', 0, 3.6, 0, 0.8], [1.6, '#66844a', 1.4, 3.3, 0.4, 0.8], [1.6, '#5a773d', -1.3, 3.2, -0.6, 0.8], [1.1, '#617f43', 0, 2.6, 1.2]], tex: 'leaf', n: 30, leafK: 0.85, fl: { c: '#ffffff', k: 1.3, s: 0.9, kind: 'haitang' } },
+  haitang: { t: [2.4, 0.25], lobes: [[2.0, '#5f7d41', 0, 3.6, 0, 0.8], [1.6, '#66844a', 1.4, 3.3, 0.4, 0.8], [1.6, '#5a773d', -1.3, 3.2, -0.6, 0.8], [1.1, '#617f43', 0, 2.6, 1.2]], tex: 'leaf', n: 30, leafK: 0.55, fl: { c: '#ffffff', k: 1.3, s: 0.9, kind: 'haitang' } },
   peach: { t: [2.0, 0.2], lobes: [[1.6, '#66804a', 0, 2.8, 0], [1.2, '#6c864d', 0.9, 2.5, 0.4], [1.1, '#5f7a45', -0.8, 2.6, -0.3]], tex: 'small', n: 30, leafK: 0.6, fl: { c: '#ffffff', k: 1.4, s: 0.95, kind: 'peach' } },
   apricot: { t: [2.2, 0.2], lobes: [[1.8, '#6c8450', 0, 3.0, 0], [1.4, '#728a54', 1, 2.7, 0.5], [1.3, '#66804a', -0.9, 2.8, -0.5]], tex: 'small', n: 30, leafK: 0.25, fl: { c: '#fff4f4', k: 2.2, s: 1.05, kind: 'apricot' } },
   plum: { t: [1.8, 0.18, '#a08e84', 0.2], lobes: [[1.3, '#c4243b', 0.3, 2.6, 0, 0.8], [1.0, '#d73a50', -0.6, 2.3, 0.4, 0.8], [0.9, '#b51d33', 0.8, 2.1, -0.4, 0.8]], tex: 'small', n: 34, noLeaf: true, twigs: 9, fl: { c: '#cf3048', k: 1.0, s: 0.9 } },
@@ -542,6 +570,40 @@ const SPEC = {
 };
 const BARK = { willow: 'nature/bark_willow' }; // everything else: nature/bark_brown_02
 
+// Blossom bunches (E3): flower cards gathered into clusters on the outer, upper part of each lobe,
+// each cluster on its own thin branch — "成团" pink/white masses on the wood, with gaps between them,
+// instead of an even sprinkle of flower cards through the whole crown.
+function blossomClusters(lobe, color, nCards, cardS, wood, r, bark) {
+  const [lr, , x, y, z, sy = 1] = lobe;
+  const c = desat(color, 0), e = new THREE.Euler(), M4 = new THREE.Matrix4(), out = [];
+  const m = Math.max(3, Math.round(nCards / 4));
+  const base = [x * 0.8, y - lr * sy * 0.3, z * 0.8];
+  let acc = 0;
+  for (let i = 0; i < m; i++) {
+    const az = rnd() * Math.PI * 2, u = -0.3 + rnd() * 1.25, cu = Math.sqrt(Math.max(0, 1 - Math.min(1, u * u))), rf = 0.72 + rnd() * 0.34;
+    const C = [x + Math.cos(az) * cu * rf * lr, y + Math.min(1, u) * rf * lr * sy, z + Math.sin(az) * cu * rf * lr];
+    wood.push(limb(base[0], base[1], base[2], base[0] + (C[0] - base[0]) * 0.9, base[1] + (C[1] - base[1]) * 0.9, base[2] + (C[2] - base[2]) * 0.9, r * 0.13, bark));
+    acc += nCards / m; const k = Math.floor(acc); acc -= k;
+    for (let q = 0; q < k; q++) {
+      const s = cardS * (0.8 + rnd() * 0.4);
+      const g = new THREE.PlaneGeometry(s, s);
+      e.set(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI); g.applyMatrix4(M4.makeRotationFromEuler(e));
+      g.translate(C[0] + (rnd() - 0.5) * s * 0.7, C[1] + (rnd() - 0.5) * s * 0.5, C[2] + (rnd() - 0.5) * s * 0.7);
+      const pa = g.attributes.position, na = g.attributes.normal;
+      for (let j = 0; j < pa.count; j++) {
+        const nx = pa.getX(j) - x, ny = (pa.getY(j) - y) / sy + lr * 0.35, nz = pa.getZ(j) - z, l = Math.hypot(nx, ny, nz) || 1;
+        na.setXYZ(j, nx / l, ny / l, nz / l);
+      }
+      // flowers stay light (dark-shaded pink reads as brown): mild occlusion only
+      const top = (C[1] - (y - lr * sy)) / (2 * lr * sy), shade = (0.8 + 0.2 * sstep(0.6, 1, rf)) * (0.9 + 0.12 * top);
+      const col = new Float32Array(pa.count * 3);
+      for (let j = 0; j < col.length; j += 3) { const v = shade * (0.94 + rnd() * 0.1); col[j] = c.r * v; col[j + 1] = c.g * v; col[j + 2] = c.b * v; }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      out.push(g);
+    }
+  }
+  return mergeGeometries(out);
+}
 function treeTemplate(sp) {
   const [h, r, bark = '#cfc6b8', lean = 0] = sp.t;
   const wood = [], core = [], leaf = [], flower = [];
@@ -571,7 +633,7 @@ function treeTemplate(sp) {
       if (!sp.fl || sp.core) core.push(blob(lr * (sp.core || 0.3), desat(col, 0.35).multiplyScalar(0.34).getStyle(), x, y, z, sy * 0.9));
       leaf.push(cards(lr * 1.05, col, x, y, z, sy, Math.round((sp.n || 44) * (sp.fl ? 1.1 : 1) * (sp.leafK ?? 1)), sp.size || 1.15, false, 0));
     }
-    if (sp.fl) flower.push(cards(lr * 1.1, sp.fl.c, x, y, z, sy, Math.round((sp.n || 44) * sp.fl.k), (sp.size || 1.15) * sp.fl.s, false, 0.6, 0));
+    if (sp.fl) flower.push(blossomClusters([lr, col, x, y, z, sy], sp.fl.c, Math.round((sp.n || 44) * sp.fl.k * 1.5), lr * 0.62 * sp.fl.s, wood, r, bark));
   }
   return {
     wood: mergeGeometries(wood), core: core.length ? mergeGeometries(core) : null, leaf: leaf.length ? mergeGeometries(leaf) : null,
