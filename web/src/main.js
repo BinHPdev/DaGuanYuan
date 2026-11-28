@@ -181,6 +181,8 @@ function applyTime(i) {
     // separates cool from the warm sunlit faces instead of washing everything milky yellow
     const fogC = st.horizon.clone();
     if (t.fogCool) fogC.lerp(_c2.copy(st.zenith).multiplyScalar(dot3(st.horizon) / Math.max(dot3(st.zenith), 1e-4)), t.fogCool);
+    // 元宵: the lamp smoke over the garden takes a faint warm glow
+    if (t.yuanxiao) fogC.lerp(_c2.setRGB(1.0, 0.55, 0.3).multiplyScalar(dot3(fogC) * 1.4), 0.45);
     scene.fog.color.copy(fogC);
     skySys.setLook({ ...look, fog: fogC, ground: fogC.clone().multiplyScalar(0.92) });
     waterSky.hor.copy(st.horizon); waterSky.zen.copy(st.zenith); waterSky.ok = true;
@@ -207,14 +209,14 @@ function applyTime(i) {
   // the only things above the bloom threshold, so they (and their reflections) are what glows.
   // lamp bodies: bright enough to read as lit paper, not so bright that the tone curve flattens them
   // into a red blob (the shape and the gold caps must stay visible)
-  MAT.lantern.emissiveIntensity = t.yuanxiao ? 0.75 : t.night ? 0.6 : t.rain ? 0.7 : i === 1 ? 0.25 : 0;
+  MAT.lantern.emissiveIntensity = t.yuanxiao ? 1.6 : t.night ? 0.6 : t.rain ? 0.7 : i === 1 ? 0.25 : 0;
   // a lit lantern is seen by its own glow; its point light sits a hand below it and would otherwise
   // blow the red gauze out to pink-white, so the body's diffuse colour drops out when it is lit
   if (!MAT.lantern.userData.dayColor) MAT.lantern.userData.dayColor = MAT.lantern.color.clone();
   MAT.lantern.color.copy(MAT.lantern.userData.dayColor).multiplyScalar(t.night || t.rain ? 0.12 : 1);
   if (ARCH.lanternGlowUniform) ARCH.lanternGlowUniform.value = MAT.lantern.emissiveIntensity; // if arch.js drives lamp glow by a shared uniform
   if (fengdeng) fengdeng.setLevel(t.rain ? 1 : t.yuanxiao ? 1 : t.night ? 0.8 : 0);
-  setWindowGlow(t.yuanxiao ? 0.55 : t.night ? 0.35 : t.rain ? 0.45 : i === 1 ? 0.06 : 0);
+  setWindowGlow(t.yuanxiao ? 0.8 : t.night ? 0.35 : t.rain ? 0.45 : i === 1 ? 0.06 : 0);
   setInteriorLight(!!(t.night || t.rain), !!t.yuanxiao);
   snowUniform.value = t.snow ? 1 : 0;
   water.material.uniforms.uSnow.value = t.snow ? 1 : 0; // pond and streams freeze
@@ -224,9 +226,10 @@ function applyTime(i) {
   if (grassRef) grassRef.visible = !t.snow; // 雪盖住草地
   if (lotusGroup) lotusGroup.forEach((o) => (o.visible = !t.snow)); // 荷叶 gone in winter
   if (lanternField) { lanternField.mesh.visible = !!t.yuanxiao; fieldGlow.visible = false; buildingGlow.visible = false; }
+  if (festival) festival.visible = !!t.yuanxiao;
   $('b-time').textContent = '时辰：' + t.name;
   updateShadowFrustum(true);
-  if (bloomPass) { bloomPass.enabled = !!(t.night || t.rain); bloomPass.strength = t.yuanxiao ? 0.3 : t.rain ? 0.35 : 0.3; bloomPass.threshold = t.yuanxiao ? 1.4 : 1.5; bloomPass.radius = 0.45; }
+  if (bloomPass) { bloomPass.enabled = !!(t.night || t.rain); bloomPass.strength = t.yuanxiao ? 0.55 : t.rain ? 0.35 : 0.3; bloomPass.threshold = t.yuanxiao ? 0.95 : 1.5; bloomPass.radius = 0.45; }
   waterSky.base[0].set(t.water[0]); waterSky.base[1].set(t.water[1]);
   sunFar.shadow.needsUpdate = true;
 }
@@ -388,6 +391,77 @@ scene.add(rain);
   }
 }
 lanternLights.setSpots(lanternSpots);
+// 第十八回「處處燈光相映」: on 元宵 night every hall carries a string of small gauze lamps along its front
+// eave (on the line of its hanging lanterns, a little above and past both ends), every bridge a row on
+// each railing, and the bank lamps glow warm amber instead of party colours. One InstancedMesh, emissive
+// only (no extra point lights); the lamp bodies sit just over the bloom threshold, so they glow and
+// mirror in the pond without blowing out into discs.
+const festival = (() => {
+  const pts = [];
+  // rows of hanging lanterns under one eave (same height, chained < 6 m apart)
+  const used = new Uint8Array(lanternSpots.length);
+  for (let i = 0; i < lanternSpots.length; i++) {
+    if (used[i]) continue;
+    const row = [lanternSpots[i]]; used[i] = 1;
+    for (let grow = true; grow;) {
+      grow = false;
+      for (let j = 0; j < lanternSpots.length; j++) {
+        if (used[j]) continue; const q = lanternSpots[j];
+        if (row.some((r) => Math.abs(r[1] - q[1]) < 0.3 && (r[0] - q[0]) ** 2 + (r[2] - q[2]) ** 2 < 36)) { row.push(q); used[j] = 1; grow = true; }
+      }
+    }
+    if (row.length < 2) continue;
+    let a = row[0], b = row[1], best = -1;
+    for (const p of row) for (const q of row) { const d = (p[0] - q[0]) ** 2 + (p[2] - q[2]) ** 2; if (d > best) { best = d; a = p; b = q; } }
+    const len = Math.sqrt(best), dx = (b[0] - a[0]) / len, dz = (b[2] - a[2]) / len, ext = 1.6, step = 0.85;
+    const n = Math.max(2, Math.round((len + 2 * ext) / step));
+    for (let k = 0; k <= n; k++) {
+      const t = -ext + (len + 2 * ext) * k / n, f = (k % 4) / 4; // sag between hooks every 4 lamps
+      pts.push([a[0] + dx * t, a[1] + 1.05 - 0.16 * Math.sin(Math.PI * f), a[2] + dz * t]);
+    }
+  }
+  // courtyard walls (3.2 m): a string under the coping on the outer face, the gate gap left dark
+  for (const pl of L.places) {
+    if (pl.type !== 'courtyard' || !pl.w) continue;
+    const y = heightAt(pl.x, pl.z) + 2.85, cs = Math.cos(pl.rot || 0), sn = Math.sin(pl.rot || 0), hw = pl.w / 2 + 0.45, hd = pl.d / 2 + 0.45;
+    const sides = [[-hw, hd, hw, hd], [hw, hd, hw, -hd], [hw, -hd, -hw, -hd], [-hw, -hd, -hw, hd]];
+    for (const [x0, z0, x1, z1] of sides) {
+      const len = Math.hypot(x1 - x0, z1 - z0), n = Math.round(len / 1.5);
+      for (let k = 0; k <= n; k++) {
+        const lx = x0 + (x1 - x0) * k / n, lz = z0 + (z1 - z0) * k / n;
+        if (lz > 0 && Math.abs(lz - hd) < 0.01 && Math.abs(lx) < 2.6) continue; // gate
+        pts.push([pl.x + lx * cs + lz * sn, y - 0.12 * Math.sin(Math.PI * (k % 3) / 3), pl.z - lx * sn + lz * cs]);
+      }
+    }
+  }
+  // bridges: a lamp on every other baluster of both railings
+  const box = new THREE.Box3(), inv = new THREE.Matrix4(), v = new THREE.Vector3();
+  for (const br of bridges.children) {
+    br.updateMatrixWorld(true);
+    inv.copy(br.matrixWorld).invert(); box.makeEmpty();
+    br.traverse((o) => { if (o.isMesh) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld).applyMatrix4(inv); box.union(bb); } });
+    if (box.isEmpty()) continue;
+    const L0 = box.max.x - box.min.x, n = Math.max(2, Math.round(L0 / 1.6));
+    for (const zz of [box.min.z + 0.15, box.max.z - 0.15]) for (let k = 0; k <= n; k++) {
+      const x = box.min.x + L0 * k / n;
+      v.set(x, 0, zz).applyMatrix4(br.matrixWorld);
+      pts.push([v.x, Math.max(heightAt(v.x, v.z), 0.6) + 1.35, v.z]);
+    }
+  }
+  const geo = new THREE.SphereGeometry(0.22, 8, 6); geo.scale(1, 1.3, 1);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: '#ffffff' }), Math.max(1, pts.length));
+  const M = new THREE.Matrix4(), c = new THREE.Color();
+  pts.forEach(([x, y, z], i) => { M.makeTranslation(x, y, z); mesh.setMatrixAt(i, M); mesh.setColorAt(i, c.setRGB(1.0, 0.24 + 0.1 * ((i * 7) % 5) / 4, 0.04).multiplyScalar(3.4)); });
+  mesh.count = pts.length; mesh.visible = false; mesh.name = 'festivalLamps'; mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+})();
+// the bank / willow lamps (details.js): warm amber and red gauze, not party colours
+if (lanternField?.mesh?.instanceColor) {
+  const c = new THREE.Color(), warm = ['#ff7a2a', '#ffa848', '#ff5a24', '#ff8c38'];
+  for (let i = 0; i < lanternField.mesh.count; i++) lanternField.mesh.setColorAt(i, c.set(warm[i % warm.length]).multiplyScalar(2.2));
+  lanternField.mesh.instanceColor.needsUpdate = true;
+}
 // doorway spill for gates and courtyard entrances (the front is +z rotated by rot, as in viewFor)
 lanternLights.setDoors(L.places.filter((p) => ['gate', 'courtyard', 'palace', 'temple', 'thatch_hall', 'hilltop_hall', 'village'].includes(p.type)).map((p) => {
   const off = (p.d ? p.d / 2 : p.type === 'gate' ? 3.5 : 6) + 1.2, x = p.x + Math.sin(p.rot || 0) * off, z = p.z + Math.cos(p.rot || 0) * off;
@@ -702,7 +776,9 @@ function waterInView() {
 // lamps move in it); while it moves, every frame.
 const reflLast = { p: new THREE.Vector3(1e9, 0, 0), q: new THREE.Quaternion(), n: 0, vis: true, vf: 0 };
 function renderReflection() {
-  const low = camera.position.y - Math.max(heightAt(camera.position.x, camera.position.z), 0) < 28;
+  // 元宵: the lamp strings mirror in the pond even from a pavilion-roof / low-flight height
+  const camH = camera.position.y - Math.max(heightAt(camera.position.x, camera.position.z), 0);
+  const low = camH < (TIMES[timeIdx].yuanxiao ? 60 : 28);
   const wr = PBR.wetRefl;
   const wetOn = !!(wr && low && TIMES[timeIdx].rain);
   if (wr) wr.k.value = 0; // wet materials must not sample the target being rendered (GL feedback loop); set again below
@@ -715,7 +791,9 @@ function renderReflection() {
   if (still && ++reflLast.n % 3 !== 0) { if (wr && wr.tex.value) wr.k.value = wetOn ? 1 : 0; return; }
   // the mirror skips what is invisible or sub-pixel in it: grass blades, rain / snow particles, the dome
   // (the fog colour stands in for the sky). Lanterns and lit windows stay — they are what reflects at night.
-  const hide = [water, grassRef, rain, snowfall, sky, backdrop].filter((o) => o && o.visible);
+  // from above 28 m (元宵 only) the dark night trees and bank stones are left out too: what has to
+  // mirror there is the lamps and the lit halls
+  const hide = [water, grassRef, rain, snowfall, sky, backdrop, ...(camH >= 28 ? [floraGroup, bankRocks] : [])].filter((o) => o && o.visible);
   hide.forEach((o) => (o.visible = false));
   const bg = scene.background; scene.background = reflBg.copy(scene.fog.color);
   reflector.onBeforeRender(renderer, scene, camera);
