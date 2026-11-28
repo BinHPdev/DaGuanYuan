@@ -180,7 +180,11 @@ const grass = new THREE.Color('#5e7040'), grass2 = new THREE.Color('#6a7a48'), m
 const dry = new THREE.Color('#7f7d50'), lush = new THREE.Color('#52663a'), earth = new THREE.Color('#6c6248');
 const path = new THREE.Color('#bdb5a2'), bank = new THREE.Color('#4f4b3c'), rockC = new THREE.Color('#7f7d6c');
 const field = new THREE.Color('#8a9c48'), field2 = new THREE.Color('#5e5036');
-const wildG = new THREE.Color('#5a6a42'), wildD = new THREE.Color('#6f6e4c'), wildE = new THREE.Color('#5f5946'), wildL = new THREE.Color('#4a5a3a');
+// large-scale variation (A4): a grey-green meadow broken by dry olive drifts, darker damp hollows, weedy hill
+// slopes, trodden earth along the paths and a mossy damp ring above the wet mud at the water
+const meadowDry = new THREE.Color('#6f7256'), meadowDamp = new THREE.Color('#4b5a3e'), weedDry = new THREE.Color('#716b4f'), weedG = new THREE.Color('#5a6143');
+const trodden = new THREE.Color('#6e6553'), bankMoss = new THREE.Color('#3f4d33');
+const wildG = new THREE.Color('#5a6a42'), wildD = new THREE.Color('#686a4e'), wildE = new THREE.Color('#5f5946'), wildL = new THREE.Color('#4a5a3a');
 
 // Outside the wall: rough grass, dry stalks and bare earth in large, soft patches.
 function outsideColor(c, x, z) {
@@ -191,7 +195,7 @@ function outsideColor(c, x, z) {
   c.copy(wildG).lerp(wildD, smooth(0.45, 0.7, n1)).lerp(wildL, smooth(0.5, 0.25, n1) * 0.8).lerp(wildE, smooth(0.55, 0.75, n2) * 0.6);
   const d = Math.max(Math.abs(x) - 200, Math.abs(z) - 170);
   if (d > 40) c.lerp(strip < 0.4 ? wildL : strip < 0.75 ? wildG : wildE, 0.6 * smooth(40, 120, d) * (0.6 + 0.4 * n2));
-  return desat(c, 0.14);
+  return desat(c, 0.22);
 }
 
 // 大方石错缝铺地: courses 0.8 m deep, slabs 0.9–1.5 m long with jittered ends, so each course is offset
@@ -259,16 +263,25 @@ export function buildTerrain() {
     c.lerp(dry, smooth(0.62, 0.82, f2) * 0.3).lerp(lush, smooth(0.45, 0.2, f2) * 0.5).lerp(earth, smooth(0.7, 0.86, f3) * 0.2);
     c.multiplyScalar(0.94 + (f3 - 0.5) * 0.12);
     desat(c, 0.1);
+    {
+      const f4 = fbm(x * 0.009 + 7.3, z * 0.009 - 2.1), f5 = fbm(x * 0.027 - 4.4, z * 0.027 + 8.8);
+      c.lerp(meadowDry, smooth(0.55, 0.78, f4) * 0.35).lerp(meadowDamp, smooth(0.42, 0.22, f5) * 0.5);
+      desat(c, 0.16);                                      // 园内草地整体降饱和成灰绿
+      c.multiplyScalar(1.04 + (f5 - 0.5) * 0.16);
+    }
     const inside = Math.abs(x) < L.bounds.x[1] && Math.abs(z) < L.bounds.z[1];
     if (!inside) outsideColor(c, x, z);
     const hillness = y - GROUND;
+    if (inside && hillness > 1.2) c.lerp(f3 > 0.5 ? weedDry : weedG, smooth(1.2, 5, hillness) * (0.35 + 0.3 * f3)); // 山坡杂草
     if (hillness > 3) c.lerp(rockC, smooth(4, 10, hillness) * 0.3 * (0.4 + 0.6 * f3));
     // fields of 稻香村 ("分畦列亩")
     const fx = x - (village.x - 30), fz = z - (village.z + 30);
     if (fx > -20 && fx < 22 && fz > -6 && fz < 22) desat(c.copy(Math.floor((fx + 20) / 3) % 2 ? field : field2).lerp(grass, 0.15), 0.25);
     const w = waterDepthMetric(x, z);
+    if (inside && w > -5 && w < -0.8) c.lerp(bankMoss, 0.55 * smooth(-5, -3, w) * (1 - smooth(-1.6, -0.8, w)) * (0.6 + 0.4 * f3)); // damp moss ring above the mud
     if (w > -2.2 && w < 1) c.lerp(bank, 0.75 * smooth(-2.2, -0.8, w));   // 湿泥: dark wet mud at the waterline
     let pd = Infinity; for (const p of L.paths) pd = Math.min(pd, polyDist(x, z, p));
+    if (inside && pd < 3.5) c.lerp(trodden, (1 - smooth(1.2, 3.5, pd)) * 0.4);  // 路缘踩实土
     if (pd < 1.4) c.lerp(path, 1 - smooth(0.9, 1.4, pd));
     mask[i * 4] = 1 - smooth(0.9, 1.6, pd);                       // flagstone path
     mask[i * 4 + 1] = w > -3.5 && w < 1.5 ? smooth(-3.5, -0.6, w) : 0; // wet band toward the water
@@ -320,7 +333,7 @@ export function buildTerrain() {
         float far = smoothstep(80.0, 300.0, vViewPosition.z);
         vec3 g = mix(lawn, soilC * 0.85, bare * 0.35 * (1.0 - far * 0.6));
         // leaf litter and bare earth under the trees, a little darker (canopy occlusion)
-        g = mix(g, mix(mudC * vec3(0.9, 0.9, 0.84), lawn * 0.7, 0.4), under * 0.6);
+        g = mix(g, mix(mudC * vec3(0.72, 0.72, 0.68), mix(litC * vec3(0.62, 0.6, 0.52), lawn * 0.7, 0.4), 0.35 + 0.3 * wtNoise(tw * 0.4)), under * 0.68);   // 树冠下裸土加落叶
         g *= mix(1.0, 0.74, smoothstep(0.25, 1.0, can));
         // trodden earth beside the paths; dirt roads outside the wall (through the main gate, and along the south wall)
         float rdA = (wpW.z > ${L.bounds.z[1]}.0 - 1.0) ? 1.0 - smoothstep(1.6, 3.0, abs(wpW.x - 4.0 * sin(wpW.z * 0.013))) : 0.0;
@@ -328,7 +341,13 @@ export function buildTerrain() {
         float road = max(rdA, rdB) * (0.75 + 0.25 * wtNoise(tw * 0.9));
         float trod = clamp(max(vMask.w * (0.45 + 0.55 * wtNoise(tw * 0.7)), road), 0.0, 1.0);
         g = mix(g, soilC * vec3(1.05, 1.0, 0.92), vMask.w * 0.8 * (0.45 + 0.55 * wtNoise(tw * 0.7)));
-        g = mix(g, dot(soilC, vec3(0.333)) * vec3(1.5, 1.4, 1.22), road * 0.85);   // dusty, pale cart tracks
+        { // 墙外土路: grey-brown packed earth, two darker wheel ruts, weeds along the crown and the verges
+          float off = rdA > rdB ? abs(wpW.x - 4.0 * sin(wpW.z * 0.013)) : abs(wpW.z - ${L.bounds.z[1] + 18}.0 - 3.0 * sin(wpW.x * 0.011));
+          vec3 dirt = dot(soilC, vec3(0.333)) * vec3(1.18, 1.1, 0.98);
+          dirt *= 1.0 - 0.22 * (1.0 - smoothstep(0.15, 0.45, abs(off - 0.85)));        // ruts
+          float weeds = (1.0 - smoothstep(0.2, 0.45, off)) * smoothstep(0.35, 0.65, wtNoise(tw * 1.7)) * 0.8;
+          g = mix(g, mix(dirt, g, weeds), road * 0.85);
+        }
         vec3 slabC = texture2D(uSlab, tw * 0.45, mb * 0.6).rgb * 0.92;
         float pathK = smoothstep(0.15, 0.85, vMask.x);  // widened to the paved yards below
         g = mix(g, slabC, pathK);
@@ -402,7 +421,7 @@ export function buildTerrain() {
           gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(700.0, 1450.0, max(abs(wpW.x), abs(wpW.z))));
         #endif`);
   };
-  mat.customProgramCacheKey = () => 'terrain-pbr4';
+  mat.customProgramCacheKey = () => 'terrain-pbr5';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.name = 'terrain';
