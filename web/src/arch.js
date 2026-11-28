@@ -168,7 +168,7 @@ function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
       float pl = dot(paint, vec3(0.3, 0.55, 0.15));
       // sun- and splash-faded 地仗 at the foot: chalky, grey-brown, blotchy
       float fb = awF(vec2((wpW.x + wpW.z) * 5.0, wpW.y * 3.0));
-      paint = mix(paint, vec3(pl) * vec3(1.15, 1.0, 0.85) + vec3(0.03, 0.025, 0.02), clamp(foot * (0.75 + 0.5 * fb), 0.0, 0.92)) * (1.0 + 1.1 * foot);
+      paint = mix(paint, mix(vec3(pl) * vec3(1.15, 1.0, 0.85), vec3(0.3, 0.27, 0.23), 0.6) * (0.8 + 0.4 * fb), clamp(foot * (0.7 + 0.5 * fb), 0.0, 0.85)); // 磨白: rubbed down to the chalky 地仗
       // the whole shaft: vertical runs of dirt and uneven fading
       paint *= 0.78 + 0.4 * awF(vec2((wpW.x + wpW.z) * 9.0, wpW.y * 0.35)) * (0.7 + 0.3 * awF(vec2(wpW.y * 1.5, (wpW.x + wpW.z) * 4.0)));
       float bare = smoothstep(mix(0.1, 0.045, foot), mix(0.14, 0.075, foot), sl) /* scan is linear: median 0.04 */ * ${paint ? '1.0' : '0.0'};
@@ -275,7 +275,7 @@ function gauzeShade(mat) {
   });
 }
 const tileF = T.tilePBR('#8c9198');
-const lacquerRed = T.woodPBR('#6e2a22', { lacquer: true }), lacquerGreen = T.woodPBR('#2c4a36', { lacquer: true, seed: 8 });
+const lacquerRed = T.woodPBR('#8c323d', { lacquer: true }), lacquerGreen = T.woodPBR('#356663', { lacquer: true, seed: 8 });
 const woodPlain = T.woodPBR('#5e4330', { seed: 11 }), woodDark = T.woodPBR('#4e3828', { seed: 12 });
 const latticeFor = (pattern, frame, paper, skirt = true, w = 0.8, h = 2.4) => {
   const t = T.latticePattern(pattern, frame, paper, { skirt, w, h });
@@ -308,8 +308,8 @@ export const MAT = {
   columnGreen: lacquerWeather(std({ ...lacquerGreen, roughness: 0.6 }), { foot: 1 }),
   beam: painted(T.beamTexture(), {}, 'b'),
   beamPlain: lacquerWeather(std({ ...woodDark }), { paint: 0, key: 'bp' }),
-  lattice: latticeFor('bubujin', '#6a2418'),
-  latticeGreen: latticeFor('binglie', '#2f4a35', '#f1ecd9'), // 潇湘馆: 冰裂纹
+  lattice: latticeFor('bubujin', '#7e2c34'),
+  latticeGreen: latticeFor('binglie', '#2f5a58', '#f1ecd9'), // 潇湘馆: 冰裂纹
   wall: triplanarPBR(std({}), 'painted_plaster_wall', { scale: 0.3, tint: '#f7f4ec', grime: true, rough: 1.0, stain: 'arch/worn_mossy_plasterwall' }),
   wallMud: worldMapped(std({ map: T.stoneTexture('#a88d5e', 25, 0.2), roughness: 1 }), 0.4, { grime: true }),
   brick: triplanarPBR(std({}), 'brick_wall_08', { scale: 0.45, tint: '#c3c6c9', key: 'b' }),
@@ -324,15 +324,15 @@ export const MAT = {
   eave: painted(T.eaveTexture2('#6c7279'), { roughness: 0.8 }, 'e'),
   eaveGreen: painted(T.eaveTexture2('#5a6a5a'), { roughness: 0.7 }, 'e'),
   soffit: painted(T.soffitTexture(), { side: THREE.DoubleSide }, 's'),
-  door: doorFor('#5a2218'),
-  doorGreen: doorFor('#2a4230', '#f1ecd9'),
-  hangLattice: std({ map: T.hangingLatticeTexture('#5a2218'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
-  hangLatticeGreen: std({ map: T.hangingLatticeTexture('#2a4230'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
+  door: doorFor('#7e2c34'),
+  doorGreen: doorFor('#2f5a58', '#f1ecd9'),
+  hangLattice: std({ map: T.hangingLatticeTexture('#7e2c34'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
+  hangLatticeGreen: std({ map: T.hangingLatticeTexture('#2f5a58'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
   beamRich: painted(T.richBeamTexture(), {}, 'r'),
   beamHexi: painted(T.beamPaint('hexi'), { roughness: 0.65 }, 'h'),
   dianban: lacquerWeather(std({ ...lacquerRed }), { key: 'd' }),            // 垫板
-  dougong: painted(T.dougongTexture('#2d5a6b'), {}, 'd'),
-  dougongTop: painted(T.dougongTexture('#3f7d5c', 52), {}, 'd'),
+  dougong: painted(T.dougongTexture('#3e5c88'), {}, 'd'),
+  dougongTop: painted(T.dougongTexture('#3a7468', 52), {}, 'd'),
   kanqiang: triplanarPBR(std({}), 'brick_wall_08', { scale: 0.55, tint: '#bfc2c5', key: 'k' }), // 槛墙: grey brick (86 版)
   paving: triplanarPBR(std({}), 'large_grey_tiles', { scale: 0.42, tint: '#d8d8d4', joints: true, key: 'pv' }),
   pebble: triplanarPBR(std({}), 'multicolored_pebble_floor', { scale: 0.7 }),
@@ -361,7 +361,7 @@ const LATTICE = {};
 export function latticeMat(pattern = 'bubujin', tone = 'red') { return latticeMat_(pattern, tone); }
 function latticeMat_(pattern = 'bubujin', tone = 'red') {
   const key = pattern + tone;
-  const frames = { red: ['#5a2218', '#efe6cf'], green: ['#2a4230', '#f1ecd9'], plain: ['#5e4330', '#efe6cf'], white: ['#7f7a70', '#f3efe4'] };
+  const frames = { red: ['#7e2c34', '#efe6cf'], green: ['#2f5a58', '#f1ecd9'], plain: ['#5e4330', '#efe6cf'], white: ['#7f7a70', '#f3efe4'] };
   return (LATTICE[key] ||= wettable(latticeFor(pattern, ...(frames[tone] || frames.red))));
 }
 const PAINT = { hexi: () => MAT.beamHexi, su: () => MAT.beamRich, xuanzi: () => MAT.beam, plain: () => MAT.beamPlain };

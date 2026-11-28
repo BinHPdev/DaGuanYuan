@@ -345,7 +345,7 @@ function openDoor(g, { d, w, platform: y0, h }, bays) {
     }
   }));
   const dw = bw * 0.82, ht = top - y0 - 0.15;
-  const m2 = leafMat || mat({ color: '#6a2418' });
+  const m2 = leafMat || mat({ color: '#7e2c34' });
   for (const s of [-1, 1]) {
     const leaf = plane(dw / 2, ht, m2);
     leaf.geometry.translate(-s * dw / 4, 0, 0);
@@ -435,8 +435,8 @@ const ROOMS = {
     blind(g, 0, cy - 0.1, d / 2 - 0.2, bw * 0.8);
     // 碧纱橱 between the bright centre bay and the two dark side bays
     for (const sx of [-1, 1]) {
-      partition(g, 'grid', sx * bw / 2, -d / 4 + 0.2, Math.PI / 2, d / 2 - 0.4, cy - y0, y0, '#2f4a35');
-      partition(g, 'grid', sx * bw / 2, d / 4 - 0.2, Math.PI / 2, d / 2 - 0.4, cy - y0, y0, '#2f4a35');
+      partition(g, 'grid', sx * bw / 2, -d / 4 + 0.2, Math.PI / 2, d / 2 - 0.4, cy - y0, y0, '#2f5a58');
+      partition(g, 'grid', sx * bw / 2, d / 4 - 0.2, Math.PI / 2, d / 2 - 0.4, cy - y0, y0, '#2f5a58');
     }
     // centre bay: qin table and an ink landscape on the back wall
     slot(g, 'f_qinzhuo', 0, y0, -d / 2 + 0.75, 0, S('f_qinzhuo'));
