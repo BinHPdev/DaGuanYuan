@@ -11,6 +11,7 @@ import { taihuRock, rockMaterial, rockVariants, massifGeometry, mirrorStoneGeome
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { stoneArchBridge, masonry, oldWoodMat } from '../details.js';
+import { triplanarPBR } from '../pbr.js';
 import {
   B, BAMBOO, P, addFlora, addProp, animatedTextures, bambooTexture, carvedText, collide, colliderOwners, crawlVines, flora, inscription, label, labels, lateFlora, levels, place, props, rockery, sdfGrad, sdfTop, toWorld, tuftGeometry, vineLeafTexture, wineFlag,
 } from './_kit.js';
@@ -269,12 +270,159 @@ B.zhengdian = (p, g) => {
   label(p, 24);
 };
 
+// ---- 玉石牌坊 ------------------------------------------------------------------------------
+// 第十七回「只見正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就」。形制依北京大观园实景
+// (research/refs_web/realsee/shengqinbieshu)：四柱三间冲天式，无屋顶；方柱出头戴云罐，柱前后夹
+// 卷云戗石（抱鼓）；明间大额枋上是字牌和上枋，次间低一级；额为白石刻字填金。
+// 次额「芳岸」「玉津」与背面「國恩家慶」「雲影」「波光」借自北京实景园（1987 年剧组所建），非原著。
+let _pfMats = null;
+function paifangMaterials() {
+  if (_pfMats) return _pfMats;
+  // plain dressed marble: scanned marble, desaturated toward old 汉白玉 (#d9d6cf, grey-yellow patina, grime low down)
+  const plain = triplanarPBR(new THREE.MeshStandardMaterial({ roughness: 0.85 }), 'marble_rock_02',
+    { scale: 0.45, tint: '#ccc8be', desat: 0.85, grime: true, rough: 0.86, normalScale: 0.6, key: 'pf' });
+  // carved faces (额枋、花板、戗石): relief drawn into a canvas used as albedo shading + bump
+  const carve = (w, h, draw) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.fillStyle = '#808080'; x.fillRect(0, 0, w, h);
+    draw(x, w, h);
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 8; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  };
+  // 额枋: a sunk panel with 旋子-style whorls at each end and a running 螭 scroll in the middle
+  const beamBump = carve(1024, 128, (x, w, h) => {
+    x.strokeStyle = '#d8d8d8'; x.lineWidth = 6; x.strokeRect(10, 10, w - 20, h - 20);
+    x.fillStyle = '#5a5a5a'; x.fillRect(22, 22, w - 44, h - 44);
+    x.lineCap = 'round';
+    for (const cx of [90, w - 90]) for (const r of [40, 27, 14]) { x.strokeStyle = '#c8c8c8'; x.lineWidth = 7; x.beginPath(); x.arc(cx, h / 2, r, 0, Math.PI * 2); x.stroke(); }
+    x.strokeStyle = '#bdbdbd'; x.lineWidth = 9;
+    for (let i = 0; i < 10; i++) { // 卷草 scroll
+      const x0 = 170 + i * 69;
+      x.beginPath(); x.moveTo(x0, h / 2 + 22);
+      x.bezierCurveTo(x0 + 20, h / 2 - 34, x0 + 52, h / 2 - 30, x0 + 46, h / 2 - 2);
+      x.bezierCurveTo(x0 + 42, h / 2 + 18, x0 + 22, h / 2 + 10, x0 + 28, h / 2 - 6);
+      x.stroke();
+    }
+  });
+  // 戗石 side faces: a big rolled scroll near the foot, cloud tails running up the slope
+  const scrollBump = carve(256, 384, (x, w, h) => {
+    x.strokeStyle = '#cfcfcf'; x.lineWidth = 10; x.lineCap = 'round';
+    const sx = w * 0.42, sy = h * 0.76;
+    x.beginPath();
+    for (let a = 0; a < Math.PI * 5; a += 0.08) { const r = 64 * (1 - a / (Math.PI * 5.4)); x.lineTo(sx + Math.cos(a) * r, sy - Math.sin(a) * r); }
+    x.stroke();
+    for (let k = 0; k < 3; k++) {
+      x.beginPath(); x.moveTo(sx + 30 - k * 14, sy - 80 - k * 70);
+      x.bezierCurveTo(sx - 10 - k * 14, sy - 120 - k * 70, sx + 40 - k * 14, sy - 150 - k * 70, sx + 6 - k * 18, sy - 170 - k * 70);
+      x.stroke();
+    }
+  });
+  const carved = (bump, foot = false) => {
+    const m = new THREE.MeshStandardMaterial({ color: '#bcb8ae', roughness: 0.9, bumpMap: bump, bumpScale: 2.2 });
+    m.onBeforeCompile = (sh) => { // let the relief read as carving: recesses darker
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        #ifdef USE_BUMPMAP
+          float rel = texture2D(bumpMap, vBumpMapUv).r;
+          diffuseColor.rgb *= 0.66 + 0.4 * rel;${foot ? '\n          diffuseColor.rgb *= mix(vec3(0.66, 0.63, 0.57), vec3(1.0), smoothstep(0.0, 0.3, vBumpMapUv.y)); // splash and grime at the foot' : ''}
+        #endif`);
+    };
+    m.customProgramCacheKey = () => 'pf-carve' + (foot ? 'f' : '');
+    return m;
+  };
+  _pfMats = { plain, beam: carved(beamBump), scroll: carved(scrollBump, true) };
+  return _pfMats;
+}
+// White-stone inscription board: characters cut in and filled with gold, read right to left.
+function stoneGoldPlaque(text, w, h) {
+  const chars = [...text], n = chars.length;
+  const H = 220, W = Math.round(H * w / h);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#d3cfc5'; x.fillRect(0, 0, W, H);
+  for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '90,86,78' : '250,248,240'},${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * W, Math.random() * H, 2 + Math.random() * 10, 1 + Math.random() * 4); }
+  // raised frame with a sunk field
+  x.strokeStyle = 'rgba(255,255,255,0.55)'; x.lineWidth = 5; x.strokeRect(12, 12, W - 24, H - 24);
+  x.strokeStyle = 'rgba(60,56,50,0.45)'; x.lineWidth = 3; x.strokeRect(19, 19, W - 38, H - 38);
+  const cw = Math.min((W - 60) / n, H * 0.82);
+  x.font = `bold ${Math.round(cw * 0.8)}px "Kaiti SC","STKaiti","KaiTi",serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  chars.forEach((ch, i) => {
+    const cx = W / 2 + ((n - 1) / 2 - i) * cw; // 右起
+    x.fillStyle = 'rgba(40,34,24,0.7)'; x.fillText(ch, cx + 4, H / 2 + 5);   // cut edge in shadow
+    x.fillStyle = '#a07a26'; x.fillText(ch, cx, H / 2);                     // 填金
+    x.fillStyle = 'rgba(255,236,170,0.35)'; x.fillText(ch, cx - 1.5, H / 2 - 2);
+  });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.7, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.userData.keepSeparate = true;
+  return m;
+}
+function paifangGeometry() {
+  const plain = [], beam = [], scroll = [];
+  const boxAt = (list, w, h, d, x, y, z) => { const b = new THREE.BoxGeometry(w, h, d); b.translate(x, y, z); list.push(b); return b; };
+  const PW = 0.66;                                   // 方柱 0.66 m
+  const cols = [[-5.05, 5.7], [-2.05, 7.1], [2.05, 7.1], [5.05, 5.7]]; // [x, shaft height]
+  for (const [cx, hgt] of cols) {
+    boxAt(plain, PW, hgt, PW, cx, hgt / 2, 0);
+    boxAt(plain, PW + 0.5, 0.3, PW + 0.5, cx, 0.15, 0);     // 柱础 / 夹杆石座
+    // 云罐: bellied lathe pot with a cloud collar
+    const prof = [[0, 0], [0.36, 0], [0.38, 0.08], [0.3, 0.14], [0.36, 0.3], [0.4, 0.5], [0.34, 0.7], [0.22, 0.8], [0.26, 0.86], [0.12, 0.98], [0, 1.02]].map(([r, y]) => new THREE.Vector2(r, y));
+    const pot = new THREE.LatheGeometry(prof, 12); pot.translate(cx, hgt, 0); plain.push(pot.toNonIndexed ? pot : pot);
+    const collar = new THREE.CylinderGeometry(0.5, 0.5, 0.12, 8); collar.translate(cx, hgt + 0.1, 0); plain.push(collar);
+    // 戗石 front and back: a tall wedge whose face rolls into a scroll at the foot
+    const sh = new THREE.Shape();
+    const L = hgt > 6 ? 1.9 : 1.6, Ht = hgt > 6 ? 3.1 : 2.6;
+    sh.moveTo(0, 0); sh.lineTo(L, 0); sh.lineTo(L, 0.32);
+    sh.bezierCurveTo(L + 0.05, 0.85, L * 0.55, 0.75, L * 0.55, 1.1);
+    sh.bezierCurveTo(L * 0.5, 1.6, 0.25, Ht * 0.7, 0.12, Ht); sh.lineTo(0, Ht); sh.lineTo(0, 0);
+    const ex = new THREE.ExtrudeGeometry(sh, { depth: 0.46, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1, curveSegments: 10 });
+    // shape (u,v) metres → texture 0..1
+    const uv = ex.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (L + 0.1), uv.getY(i) / Ht);
+    for (const s of [1, -1]) {
+      const g = ex.clone();
+      g.translate(0, 0, -0.23);                 // centre the slab on the column axis
+      g.rotateY(s > 0 ? -Math.PI / 2 : Math.PI / 2); // shape u runs along ±z
+      g.translate(cx, 0, s * PW / 2);
+      scroll.push(g);
+    }
+  }
+  // 明间: 大额枋 · 字牌 · 上枋 (出头 past the columns)
+  const cIn = 2.05 - PW / 2, sIn = 5.05 - PW / 2;
+  boxAt(beam, 4.1 + PW + 0.6, 0.62, 0.5, 0, 5.05, 0);
+  boxAt(plain, cIn * 2, 0.9, 0.34, 0, 5.81, 0);     // 字牌 back plate
+  boxAt(beam, 4.1 + PW + 0.9, 0.42, 0.56, 0, 6.47, 0);
+  boxAt(plain, 4.1 + PW + 1.0, 0.1, 0.62, 0, 6.73, 0);
+  // 花板 under the 大额枋 (thin openwork-looking slab) and 雀替 at the column heads
+  boxAt(beam, cIn * 2, 0.32, 0.26, 0, 4.58, 0);
+  for (const s of [-1, 1]) {
+    const q = new THREE.Shape(); q.moveTo(0, 0); q.lineTo(0.9, 0); q.bezierCurveTo(0.6, -0.08, 0.3, -0.25, 0, -0.5); q.lineTo(0, 0);
+    const qg = new THREE.ExtrudeGeometry(q, { depth: 0.22, bevelEnabled: false, curveSegments: 6 }); qg.translate(0, 0, -0.11);
+    if (s > 0) qg.rotateY(Math.PI);
+    qg.translate(s * cIn, 4.42, 0); plain.push(qg);
+  }
+  // 次间: 额枋 · 字牌 · 上枋, one step lower
+  for (const s of [-1, 1]) {
+    const cx = s * 3.55, span = 3.0 - PW;
+    boxAt(beam, span + 0.2, 0.5, 0.44, cx, 3.75, 0);
+    boxAt(plain, span, 0.72, 0.3, cx, 4.36, 0);
+    boxAt(beam, span + 0.9, 0.36, 0.5, cx + s * 0.35, 4.9, 0);
+    boxAt(plain, span + 1.0, 0.08, 0.56, cx + s * 0.35, 5.12, 0);
+  }
+  const merge = (l) => mergeGeometries(l.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); return g; }));
+  return { plain: merge(plain), beam: merge(beam), scroll: merge(scroll) };
+}
+
 B.paifang = (p, g) => {
-  addProp(p, 'paifang', 0, 0, 9.5, 0);
-  const pl = A.addPlaque(g, '省親別墅', { y: 6.1, z: 0.65, width: 3.1, bg: '#1d3a5a' }); // 元妃命将'天仙宝境'换作'省亲别墅'（第十八回）
-  // 次额与背面额依北京大观园(1987 剧组所建)牌坊：正面'芳岸''玉津'，背面'国恩家庆''云影''波光'（research/refs.md）
-  for (const [t, x] of [['芳岸', -3.3], ['玉津', 3.3]]) A.addPlaque(g, t, { y: 4.7, z: 0.6, x, width: 1.4, bg: '#1d3a5a' });
-  for (const [t, x, w] of [['國恩家慶', 0, 3.1], ['雲影', 3.3, 1.4], ['波光', -3.3, 1.4]]) A.addPlaque(g, t, { y: x ? 4.7 : 6.1, z: -0.65, x, width: w, bg: '#1d3a5a' }).rotation.y = Math.PI;
+  const M = paifangMaterials(), G = paifangGeometry();
+  for (const k of ['plain', 'beam', 'scroll']) {
+    const m = new THREE.Mesh(G[k], M[k]); m.userData.keepSeparate = true; m.userData.shadow = true; g.add(m);
+  }
+  // 额: white stone, carved and gilded. 元妃命将'天仙寶境'换作'省親別墅'（第十八回）
+  const pl = stoneGoldPlaque('省親別墅', 3.0, 0.78); pl.position.set(0, 5.81, 0.175); g.add(pl);
+  for (const [t, x] of [['芳岸', -3.55], ['玉津', 3.55]]) { const m = stoneGoldPlaque(t, 2.0, 0.62); m.position.set(x, 4.36, 0.155); g.add(m); }
+  for (const [t, x, w, y, h] of [['國恩家慶', 0, 3.0, 5.81, 0.78], ['雲影', 3.55, 2.0, 4.36, 0.62], ['波光', -3.55, 2.0, 4.36, 0.62]]) {
+    const m = stoneGoldPlaque(t, w, h); m.position.set(x, y, -(x ? 0.155 : 0.175)); m.rotation.y = Math.PI; g.add(m);
+  }
   pl.userData.paifangPlaque = true;
   label(p, 13);
 };
