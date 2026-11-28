@@ -397,7 +397,11 @@ export function rockMaterial() {
         vec4 rkT(sampler2D t, float s){ vec3 b = rkB(); vec3 p = vRkW * s; return texture2D(t, p.zy) * b.x + texture2D(t, p.xz) * b.y + texture2D(t, p.xy) * b.z; }
         // cheap single lookup on the dominant plane, for secondary layers
         vec4 rkT1(sampler2D t, float s){ vec3 a = abs(vRkN), p = vRkW * s; vec2 uv = a.x > a.y && a.x > a.z ? p.zy : (a.y > a.z ? p.xz : p.xy); return texture2D(t, uv); }
-        vec4 rkOrm;`)
+        vec4 rkOrm;
+        // 横向层理: bedding planes of the limestone, roughly level but wandering; returns 1 on a seam
+        float rkBedY(vec3 p){ return p.y * 1.5 + 1.3 * rk_n(vec3(p.x * 0.22, 0.0, p.z * 0.22)) + 0.35 * rk_n(p * 0.9); }
+        // a soft darker parting between courses (no drawn seam lines: thin seams read as pencil dashes)
+        float rkPart(float by){ float f = fract(by), fw = fwidth(by); return (1.0 - smoothstep(0.0, 0.16 + fw, min(f, 1.0 - f))) * (1.0 - smoothstep(0.1, 0.35, fw)); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 rp = vRkW;
         vec3 Nw = normalize(vRkN);
@@ -412,13 +416,27 @@ export function rockMaterial() {
         float scanAO = rkOrm.r;
         diffuseColor.rgb *= 0.55 + 0.45 * scanAO;
         // large-scale tonal drift: some stones (and parts of stones) bluer, some warmer
-        float drift = rk_f(rp * 0.18 + 11.0);
-        diffuseColor.rgb *= mix(vec3(0.93, 0.98, 1.05), vec3(1.05, 1.0, 0.92), smoothstep(0.3, 0.7, drift));
+        // 冷暖交杂: blue-grey, warm grey and iron-stained ochre stones side by side, drifting within a stone
+        float drift = rk_n(rp * 0.2 + 11.0), drift2 = rk_n(rp * 0.075 + 23.0); // low-frequency: single octave is enough
+        vec3 tone = mix(vec3(0.89, 0.97, 1.08), vec3(1.08, 1.0, 0.88), smoothstep(0.3, 0.7, drift));
+        tone = mix(tone, vec3(1.13, 0.97, 0.78), smoothstep(0.52, 0.74, drift2) * 0.8);
+        diffuseColor.rgb *= tone;
+        // bedding: alternate courses a shade lighter/darker on the steep faces, with dark seams between them
+        float steepB = 1.0 - abs(Nw.y);
+        float bedW = smoothstep(0.3, 0.75, steepB);
+        if (bedW > 0.001) {
+          float by = rkBedY(rp);
+          float bedK = rk_h(vec3(floor(by), 3.1, 7.7));
+          diffuseColor.rgb *= mix(1.0, (0.94 + 0.12 * bedK) * (1.0 - 0.1 * rkPart(by)), bedW);
+        }
         diffuseColor.rgb *= 0.88 + 0.2 * grain;
         // dark rain streaks running down steep faces
         float steep = 1.0 - abs(Nw.y);
         float streak = rk_n(vec3(rp.x * 6.0, rp.y * 0.45, rp.z * 6.0));
-        diffuseColor.rgb *= 1.0 - 0.28 * smoothstep(0.5, 0.85, streak) * steep;
+        diffuseColor.rgb *= 1.0 - 0.34 * smoothstep(0.48, 0.85, streak) * steep;
+        // 水渍: tea-coloured run-off stains below ledges and hollows (cavity above → streak below)
+        float runoff = smoothstep(0.55, 0.9, rk_n(vec3(rp.x * 3.0, rp.y * 0.3 + 4.0, rp.z * 3.0))) * steep * (0.4 + 0.6 * smoothstep(0.1, 0.6, vRkC));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.66, 0.56), runoff * 0.55);
         // moss: tops and the shaded north (−z) side, broken up by noise; colour from the scan, kept dark and low-sat
         // moss: the shaded north (−z) side, hollows and overhang lips (baked cavity in vRkC), and only
         // thin patches on sunny tops — 苔蘚成斑, in spots, never a green coat
@@ -435,11 +453,17 @@ export function rockMaterial() {
         }
         // lichen crust: pale grey-yellow flecks from the lichen scan, mostly on lit faces
         vec3 lc = rkT1(uRkLich, 0.9).rgb;
-        float lich = smoothstep(0.30, 0.48, dot(lc, vec3(0.333))) * smoothstep(0.35, 0.65, rk_f(rp * 0.5 + 3.0)) * (0.5 + 0.5 * max(Nw.y, 0.0));
+        float lich = smoothstep(0.30, 0.48, dot(lc, vec3(0.333))) * smoothstep(0.35, 0.65, rk_n(rp * 0.5 + 3.0)) * (0.5 + 0.5 * max(Nw.y, 0.0));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.42, 0.34), lich * 0.45 * (1.0 - cav));
         // mud splash at the foot of every stone
         float mud = (1.0 - smoothstep(0.0, 0.07 + 0.05 * grain, vRkH)) * smoothstep(-0.2, 0.4, rp.y);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.48, 0.38), mud * 0.8);
+        // 石根入土: a wider soil-and-moss collar where the stone goes into the ground, so it reads as sunk, not set down
+        float rootB = (1.0 - smoothstep(0.0, 0.16 + 0.08 * grain, vRkH)) * smoothstep(-0.2, 0.4, rp.y);
+        if (rootB > 0.001) {
+          vec3 soil = mix(vec3(0.16, 0.13, 0.09), vec3(0.12, 0.14, 0.08), smoothstep(0.4, 0.7, rk_n(rp * 1.7 + 5.0)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, soil, rootB * rootB * 0.6);
+        }
         // waterline: soaked dark stone with an algae band where stones stand in the pond and streams
         float under = 1.0 - smoothstep(-0.05, 0.08, rp.y);
         float band = smoothstep(-0.12, 0.02, rp.y) * (1.0 - smoothstep(0.05, 0.32 + 0.12 * grain, rp.y));
@@ -471,9 +495,11 @@ export function rockMaterial() {
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = clamp(0.82 + 0.16 * rkOrm.g, 0.85, 0.98);
         roughnessFactor = mix(roughnessFactor, 0.45, 1.0 - smoothstep(-0.05, 0.22, vRkW.y));`)
-      .replace('#include <lights_fragment_begin>', WET_APPLY + '\n#include <lights_fragment_begin>');
+      .replace('#include <lights_fragment_begin>', WET_APPLY + '\n#include <lights_fragment_begin>')
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
+      .replace('(gl_FrontFacing ? 1.0 : -1.0)', '1.0');
   };
-  m.customProgramCacheKey = () => 'rocks-v6';
+  m.customProgramCacheKey = () => 'rocks-v7';
   MATERIAL = m;
   return m;
 }

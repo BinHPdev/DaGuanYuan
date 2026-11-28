@@ -416,7 +416,7 @@ function koi(L) {
   for (let i = 0; i < N; i++) {
     phase[i] = Math.random() * 6.28;
     const r = Math.random();
-    pat[i] = r < 0.22 ? 0 : r < 0.36 ? 1 : r < 0.48 ? 2 : r < 0.6 ? 3 : r < 0.68 ? 4 : r < 0.76 ? 5 : r < 0.86 ? 6 : 7;
+    pat[i] = r < 0.2 ? 0 : r < 0.3 ? 1 : r < 0.42 ? 2 : r < 0.5 ? 3 : r < 0.53 ? 4 : r < 0.62 ? 5 : r < 0.8 ? 6 : 7; // fewer white-bodied fish
     beat[i] = 1;
   }
   geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
@@ -448,10 +448,13 @@ function koi(L) {
       .replace('#include <common>', '#include <common>\nvarying float vKoiDepth;')
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         // seen through the water: fade toward the water colour with depth
-        float kd = clamp(0.05 + vKoiDepth * 0.6, 0.0, 0.35);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.16, 0.30, 0.27), kd);`);
+        // murky green water absorbs fast: at 0.3 m only a dark shadow is left; this scales the lit colour
+        // (not a fixed water tint), so on a rainy or moonlit night the fish stay as dark as the water
+        float kd = smoothstep(0.02, 0.32, vKoiDepth);
+        gl_FragColor.rgb *= mix(vec3(1.0), vec3(0.16, 0.24, 0.2), kd);
+        gl_FragColor.a *= 1.0 - 0.45 * kd;`);
   };
-  mat.customProgramCacheKey = () => 'koi-v2';
+  mat.customProgramCacheKey = () => 'koi-v3';
   const im = new THREE.InstancedMesh(geo, mat, N);
   im.frustumCulled = false;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -467,11 +470,13 @@ function koi(L) {
       if (deep(x, z) > 4) break;
     }
     const a = Math.random() * 6.28, sp = rand(0.25, 0.45);
-    return { x, z, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, len: rand(0.4, 0.8), school: i % 6, y: rand(-0.38, -0.14), rise: rand(5, 25), up: 0, wan: Math.random() * 100 };
+    return { x, z, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, len: rand(0.3, 0.5), school: i % 6, y: rand(-0.55, -0.3), rise: rand(5, 25), up: 0, wan: Math.random() * 100 };
   });
-  const ringMat = new THREE.MeshStandardMaterial({ color: '#c8d2d0', roughness: 0.2, transparent: true, opacity: 0.45, depthWrite: false }); // lit, so it does not glow at night
+  const ringMat = new THREE.MeshStandardMaterial({ color: '#b9c4c2', roughness: 0.2, transparent: true, opacity: 0.2, depthWrite: false }); // lit, so it does not glow at night
+  // where a fish mouths the surface: two thin, faint concentric wavelets, well under a metre across
+  const ringGeo = mergeGeoms([new THREE.RingGeometry(0.93, 1, 40), new THREE.RingGeometry(0.6, 0.65, 32)].map((g) => g.rotateX(-Math.PI / 2)));
   const rings = Array.from({ length: 6 }, () => {
-    const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 32).rotateX(-Math.PI / 2), ringMat.clone());
+    const m = new THREE.Mesh(ringGeo, ringMat.clone());
     m.visible = false; m.position.y = 0.04; m.renderOrder = 4; m.userData.t = 0; C.scene.add(m); return m;
   });
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3();
@@ -521,7 +526,7 @@ function koi(L) {
           if (r) { r.visible = true; r.userData.t = 0; r.position.x = f.x; r.position.z = f.z; }
         }
         f.up = Math.max(0, f.up - dt);
-        const y = f.y + Math.sin(Math.min(1, f.up / 1.6) * Math.PI) * (-f.y - 0.04);
+        const y = f.y + Math.sin(Math.min(1, f.up / 1.6) * Math.PI) * (-f.y - 0.07); // a back just breaks the surface
         const heading = Math.atan2(f.vx, f.vz);
         Q.setFromEuler(E.set(-Math.sin(Math.min(1, f.up / 1.6) * Math.PI) * 0.25, heading, 0));
         im.setMatrixAt(i, M.compose(V.set(f.x, y, f.z), Q, S.setScalar(f.len)));
@@ -532,8 +537,8 @@ function koi(L) {
         if (!r.visible) continue;
         r.userData.t += dt;
         const k = r.userData.t / 2.2;
-        r.scale.setScalar(0.2 + k * 1.6);
-        r.material.opacity = 0.5 * (1 - k);
+        r.scale.setScalar(0.08 + k * 0.42);
+        r.material.opacity = 0.2 * (1 - k) * (1 - k);
         if (k >= 1) r.visible = false;
       }
     },
@@ -731,8 +736,8 @@ function fireflies(L) {
   C.scene.add(pts);
   return {
     update(dt, t, night) {
-      pts.visible = night;
-      if (!night) return;
+      pts.visible = night && C.getTimeMode?.() !== '雨'; // no fireflies abroad in a downpour
+      if (!pts.visible) return;
       mat.uniforms.uT.value = t;
       mat.uniforms.uScale.value = window.devicePixelRatio || 1;
     },

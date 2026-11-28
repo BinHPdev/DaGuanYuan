@@ -120,7 +120,8 @@ B.hengwu = (p, g) => {
       let top = Math.max(y0 + (y1 - y0) * t, Math.min(ground + 0.3, y1), prevTop + 0.08);
       top = Math.min(top, y1); prevTop = top;
       const vi = k % 2, H = R.height(vi);
-      const sy = Math.max(0.22, (top - Math.max(ground, -lv - 0.6) + 0.2) / H);
+      // tread stones stay slab-like (≤ 0.85 m thick): a deep bank used to stretch the bottom one into a tall box
+      const sy = Math.min(0.85 / H, Math.max(0.22, (top - Math.max(ground, -lv - 0.6) + 0.2) / H));
       R.add(vi, c.x + (r() - 0.5) * 0.2, top - H * sy, c.z, 0.95 + r() * 0.25, sy, 0.5 + r() * 0.1, Math.atan2(tg.x, tg.z) + (r() - 0.5) * 0.3, (r() - 0.5) * 0.04, (r() - 0.5) * 0.04);
       // 山石 flanking the stair
       for (const side of [-1, 1]) if (r() < 0.6) {
