@@ -122,11 +122,11 @@ const TP_VERT = (sh) => sh.vertexShader
 // Triplanar sampling of a photoscanned set in world space (no UV stretching on walls, rocks, terrain).
 // opts: scale (repeats per metre), tint (multiplies albedo), normalScale, rough (multiplier),
 //   grime (plaster weathering from uv.v: rising damp, rain streaks below the coping, large water stains),
-//   desat (0..1 pulls the scan toward grey), stain ('group/id' scan whose albedo modulates at low frequency)
+//   desat (0..1 pulls the tinted result toward grey), scanDesat (same, on the scan only, so the tint survives), stain ('group/id' scan whose albedo modulates at low frequency)
 //   edge: worn, lighter, rougher arrises wherever the geometry is bevelled (found from normal curvature, so
 //     it survives batching and any yaw); joints: moss/grime in the scan's joints (low AO) on up-facing
 //     paving, hairline cracks and a few settled, darker slabs
-export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 1, rough = 1, grime = false, desat = 0, stain = null, edge = false, joints = false, key = '' } = {}) {
+export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 1, rough = 1, grime = false, desat = 0, scanDesat = 0, stain = null, edge = false, joints = false, key = '' } = {}) {
   const s = texSet(id), st = stain ? texSet(stain) : null;
   mat.map = s.map; // so USE_MAP and vMapUv exist
   mat.userData.tp = s;
@@ -145,13 +145,15 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           return texture2D(t, p.zy) * b.x + texture2D(t, p.xz) * b.y + texture2D(t, p.xy) * b.z; }`)
       .replace('#include <map_fragment>', `
         vec3 tpB = tpW();
-        diffuseColor *= tpSample(map, tpB);
+        { vec4 tpS = tpSample(map, tpB);
+          ${scanDesat ? `tpS.rgb = mix(tpS.rgb, vec3(dot(tpS.rgb, vec3(0.3, 0.55, 0.15))), ${scanDesat.toFixed(3)});` : ''}
+          diffuseColor *= tpS; }
         ${desat ? `diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), ${desat.toFixed(3)});` : ''}
         ${st ? `{ // low-frequency stains from a weathered-plaster scan (vertical faces only)
           vec3 p = wpW * uTpScale * 0.33;
           vec3 sc = texture2D(uTpStain, p.zy + 0.37).rgb * tpB.x + texture2D(uTpStain, p.xy).rgb * tpB.z + vec3(0.62) * tpB.y;
           float sl = dot(sc, vec3(0.33));
-          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), sc / max(sl, 0.01), 0.5) * clamp(sl / 0.24, 0.45, 1.12), 0.6); // linear scan, mean ~0.24
+          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), sc / max(sl, 0.01), 0.3) * clamp(sl / 0.24, 0.45, 1.12), 0.6); // linear scan, mean ~0.24
         }` : ''}
         ${grime ? `{
           float gv = vMapUv.y, side = 1.0 - tpB.y;
@@ -159,7 +161,7 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           // 返潮: rising damp — a dark, faintly green band whose upper edge wanders
           float dampTop = 0.14 + 0.22 * wtNoise(vec2(hz * 0.3, 1.3)) + 0.08 * wtNoise(vec2(hz * 1.7, 4.1));
           float damp = 1.0 - smoothstep(dampTop - 0.06, dampTop + 0.05, gv);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.45, 0.37) * (0.8 + 0.4 * wtNoise(vec2(hz * 3.0, gv * 8.0))), damp * side * 0.9);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.45, 0.37) * (0.8 + 0.4 * wtNoise(vec2(hz * 3.0, gv * 8.0))), damp * side * 0.95);
           diffuseColor.rgb *= 1.0 - 0.18 * side * (1.0 - smoothstep(0.0, 0.05, abs(gv - dampTop))) ; // tide line
           diffuseColor.rgb *= mix(1.0, mix(0.7, 1.0, smoothstep(0.0, 0.06, gv)), side); // splash line at the foot
           // 雨痕: streaks hanging from the coping, varying length and strength along the wall
@@ -213,7 +215,7 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
         }`)
       .replace('#include <lights_fragment_begin>', WET_APPLY + '\n#include <lights_fragment_begin>');
   };
-  mat.customProgramCacheKey = () => 'tpPBR' + id + (grime ? 'g' : '') + (edge ? 'e' : '') + (joints ? 'j' : '') + (stain || '') + desat + key;
+  mat.customProgramCacheKey = () => 'tpPBR' + id + (grime ? 'g' : '') + (edge ? 'e' : '') + (joints ? 'j' : '') + (stain || '') + desat + 's' + scanDesat + key;
   return mat;
 }
 

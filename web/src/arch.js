@@ -356,6 +356,10 @@ export const MAT = {
   doorStud: std({ color: '#8c7444', metalness: 0.4, roughness: 0.5 }),
 };
 for (const [k, m] of Object.entries(MAT)) if (m && m.isMaterial) m.name = k;
+// 冷白粉墙 (#dcdbe0 lit): the plaster scan is warm grey (linear mean ≈ 0.4), so it is mostly desaturated and
+// lifted to a lime-wash albedo of ≈ 0.6 with a faint blue cast; 返潮 and 雨痕 come from grime.
+MAT.wall = triplanarPBR(std({}), 'painted_plaster_wall', { scale: 0.3, grime: true, rough: 1.0, scanDesat: 0.9, stain: 'arch/worn_mossy_plasterwall', key: 'cw' });
+MAT.wall.color.setRGB(1.36, 1.44, 1.76); MAT.wall.name = 'wall';
 // Lattice families by name for hall({ lattice }) — 步步锦, 灯笼框, 冰裂纹, 龟背锦, 万字.
 const LATTICE = {};
 export function latticeMat(pattern = 'bubujin', tone = 'red') { return latticeMat_(pattern, tone); }
