@@ -127,7 +127,7 @@ const TIMES = [
   // the sunlit level, colour around #8fafda…#97a3ba) with a little warm ground bounce; contrast comes from
   // the direct sun, not from a dark exposure.
   { name: '昼', hdri: 'day', elev: 42, az: 40, sun: '#fff0dc', int: 9.0, sky: 0.24, exp: 1.12, sat: 0.5, haze: 0.34, ground: '#6d6a55', cloud: 0.5,
-    fogD: 0.0011, fogH: 9, fogS: 120, bd: 0.0012, env: 1.8, fill: ['#93a6c6', 0.7, '#6e6656'], water: ['#2e5a52', '#5f8f78'], grade: { sat: 1.0, vig: 0.12, grain: 0.015 } },
+    fogD: 0.0011, fogH: 9, fogS: 120, bd: 0.0012, env: 1.8, fill: ['#93a6c6', 0.7, '#6e6656'], water: ['#2e5a52', '#5f8f78'], grade: { sat: 1.1, vig: 0.12, grain: 0.015 } },
   { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffa86e', int: 7.5, sky: 0.2, exp: 1.25, sat: 0.62, haze: 0.32, ground: '#5e5548', cloud: 0.6,
     fogD: 0.0013, fogH: 9, fogS: 120, bd: 0.0015, env: 0.6, fill: ['#7f97c4', 0.22], fogCool: 0.45, wk: 0.25,
     water: ['#26363a', '#46585a'], grade: { sat: 0.95, vig: 0.13, grain: 0.02 } },
