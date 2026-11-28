@@ -185,3 +185,94 @@ B.jiayin = (p, g) => {
   addFlora(p, 'osmanthus', 8, -4, 3, 3); // 中秋：桂花
   label(p, 10);
 };
+
+// 折带朱栏板桥 —— 第十七回「忽見柳陰中又露出一個折帶朱欄板橋來，度過橋去，諸路可通，便見一所清涼瓦舍」。
+// Three plank spans folded in plan, laid low over the 西溪 (deck 0.45 m above the water) on stone piers,
+// with a vermilion 寻杖 railing (0.9 m) and stone treads down to each bank. Spans the stream square to
+// its flow, on the 蓼汀花溆 → 蘅芜苑 path.
+B.zhedai = (p, g) => {
+  const st = L.water.streams[1].pts;
+  // the stream segment under the bridge
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < st.length - 1; i++) {
+    const [ax, az] = st[i], [bx, bz] = st[i + 1], l2 = (bx - ax) ** 2 + (bz - az) ** 2;
+    const t = Math.max(0, Math.min(1, ((p.x - ax) * (bx - ax) + (p.z - az) * (bz - az)) / l2));
+    const d = Math.hypot(p.x - ax - t * (bx - ax), p.z - az - t * (bz - az));
+    if (d < bd) { bd = d; best = i; }
+  }
+  const [ax, az] = st[best], [bx, bz] = st[best + 1];
+  const flow = Math.atan2(bz - az, bx - ax);
+  const yaw = -(flow + Math.PI / 2) - (p.rot || 0);       // local +x runs across the stream
+  const W = 1.8, DECK = 0.45, RAIL = 0.9;
+  const pts = [[-7.4, 0.3], [-2.6, 1.8], [2.5, -1.7], [7.4, -0.2]]; // 三折
+  const parts = { red: [], wood: [], stone: [] };
+  const Mx = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), Yax = new THREE.Vector3(0, 1, 0);
+  const put = (list, geo, x, y, z, ry = 0) => { geo.applyMatrix4(Mx.compose(V.set(x, y, z), Q.setFromAxisAngle(Yax, ry), S1)); list.push(geo); };
+  const bx_ = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
+    const len = Math.hypot(x1 - x0, z1 - z0), a = -Math.atan2(z1 - z0, x1 - x0), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const c = Math.cos(a), s = Math.sin(a);
+    const at = (u, v) => [cx + u * c + v * s, cz - u * s + v * c]; // segment-local (u along, v across) → bridge-local
+    // deck: transverse planks over two stringers
+    const nP = Math.round((len + 0.2) / 0.3);
+    for (let k = 0; k < nP; k++) {
+      const u = -len / 2 - 0.1 + (k + 0.5) * ((len + 0.2) / nP), [x, z] = at(u, 0);
+      put(parts.wood, bx_(((len + 0.2) / nP) - 0.025, 0.07, W + 0.1), x, DECK - 0.035 + ((k * 37) % 5) * 0.003, z, a);
+    }
+    for (const v of [-W / 2 + 0.18, W / 2 - 0.18]) { const [x, z] = at(0, v); put(parts.wood, bx_(len + 0.3, 0.22, 0.16), x, DECK - 0.18, z, a); }
+    // vermilion railing: 望柱 every ~1.3 m, 寻杖 (top rail), 中枋, 地栿 and short 栏杆 bars between
+    for (const v of [-W / 2 + 0.05, W / 2 - 0.05]) {
+      const n = Math.max(2, Math.round(len / 1.3));
+      for (let k = 0; k <= n; k++) {
+        if (i > 0 && k === 0) continue; // shared post at the fold
+        const [x, z] = at(-len / 2 + (k / n) * len, v);
+        put(parts.red, bx_(0.11, RAIL + 0.12, 0.11), x, DECK + (RAIL + 0.12) / 2, z, a);
+        put(parts.red, bx_(0.15, 0.06, 0.15), x, DECK + RAIL + 0.15, z, a);
+      }
+      const [x, z] = at(0, v);
+      put(parts.red, bx_(len, 0.075, 0.09), x, DECK + RAIL - 0.04, z, a);
+      put(parts.red, bx_(len, 0.07, 0.06), x, DECK + 0.42, z, a);
+      put(parts.red, bx_(len, 0.08, 0.1), x, DECK + 0.04, z, a);
+      const nb = Math.round(len / 0.32);
+      for (let k = 1; k < nb; k++) { const [bx2, bz2] = at(-len / 2 + (k / nb) * len, v); put(parts.red, bx_(0.035, 0.42, 0.035), bx2, DECK + 0.63, bz2, a); }
+    }
+  }
+  // stone piers (条石墩) under every fold and pier pairs at mid-span
+  for (let i = 0; i < pts.length; i++) {
+    const [x, z] = pts[i];
+    if (i === 0 || i === pts.length - 1) continue;
+    put(parts.stone, bx_(0.7, 1.9, W + 0.4), x, DECK - 0.25 - 0.95, z, 0);
+    put(parts.stone, bx_(0.85, 0.12, W + 0.55), x, DECK - 0.26, z, 0);
+  }
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1], x = (x0 + x1) / 2, z = (z0 + z1) / 2, a = -Math.atan2(z1 - z0, x1 - x0);
+    put(parts.stone, bx_(0.45, 1.7, W - 0.2), x, DECK - 0.25 - 0.85, z, a);
+  }
+  // bank ends: an abutment block and stone treads stepping to the ground on each side
+  const grp = new THREE.Group(); grp.rotation.y = yaw; g.add(grp);
+  grp.updateMatrixWorld(true);
+  const cY = Math.cos(yaw + (p.rot || 0)), sY = Math.sin(yaw + (p.rot || 0));
+  const world = (x, z) => [p.x + x * cY + z * sY, p.z - x * sY + z * cY];
+  for (const end of [0, pts.length - 1]) {
+    const [x, z] = pts[end], dir = end === 0 ? -1 : 1;
+    put(parts.stone, bx_(1.3, DECK + 1.4, W + 0.7), x + dir * 0.35, (DECK + 1.4) / 2 - 1.4 - 0.02, z, 0);
+    // treads: walk outward until the ground reaches deck height (or 4 treads)
+    let top = DECK - 0.02;
+    for (let k = 0; k < 5; k++) {
+      const tx = x + dir * (1.15 + k * 0.42), [wx, wz] = world(tx, z), gy = heightAt(wx, wz);
+      if (Math.abs(gy - top) < 0.1 && k > 0) break;
+      const next = gy > top ? Math.min(gy, top + 0.17) : Math.max(gy, top - 0.17);
+      const h = Math.max(0.18, next - Math.min(gy, next) + 0.3);
+      put(parts.stone, bx_(0.46, h, W + 0.5 - k * 0.06), tx, next - h / 2, z, (k % 2 ? 0.03 : -0.02));
+      top = next;
+      if (Math.abs(gy - next) < 0.04) break;
+    }
+  }
+  const strip = (l) => mergeGeometries(l.map((q) => { const n = q.index ? q.toNonIndexed() : q; for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(k)) n.deleteAttribute(k); return n; }));
+  const mats = { red: MAT.redRail, wood: oldWoodMat ? oldWoodMat() : MAT.wood, stone: MAT.stone };
+  for (const k of ['stone', 'wood', 'red']) { const m = new THREE.Mesh(strip(parts[k]), mats[k]); m.userData.keepSeparate = true; m.userData.shadow = true; grp.add(m); }
+  // 柳陰: the bridge stands in the 两行垂柳 that B.liaoting plants along this reach of the stream (no extra
+  // flora requests here: any new request shifts the seeded garden-wide scatter in flora.js)
+  label(p, 4);
+};

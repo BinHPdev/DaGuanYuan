@@ -81,7 +81,7 @@ export function buildPlaces() {
     if (g.userData.world) { root.add(g.userData.world); continue; }
     let y = levels[p.id] ?? heightAt(p.x, p.z);
     if (['ouxiang', 'zhuijin', 'xingye', 'dicui'].includes(p.id)) y = 0;
-    if (p.id === 'qinfangting' || p.id === 'liaoting' || p.id === 'qinfangzha' || p.id === 'fengyao') y = 0;
+    if (p.id === 'qinfangting' || p.id === 'liaoting' || p.id === 'qinfangzha' || p.id === 'fengyao' || p.id === 'zhedai') y = 0;
     g.position.set(p.x, y, p.z);
     g.rotation.y = p.rot || 0;
     root.add(g);

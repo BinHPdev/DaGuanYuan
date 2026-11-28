@@ -177,7 +177,8 @@ function segIntersect(a, b, c, d) {
 export function buildBridges() {
   const g = new THREE.Group(); g.name = 'bridges';
   const fy = L.places.find((q) => q.id === 'fengyao');
-  const skip = [[0, 76], [163, -126.5], [-102, -74], ...(fy ? [[fy.x, fy.z]] : [])]; // 沁芳桥, 沁芳闸, 蓼汀花溆 港洞, 蜂腰板桥 built in places.js
+  const zd = L.places.find((q) => q.id === 'zhedai');
+  const skip = [[0, 76], [163, -126.5], [-102, -74], ...(fy ? [[fy.x, fy.z]] : []), ...(zd ? [[zd.x, zd.z]] : [])]; // 沁芳桥, 沁芳闸, 蓼汀花溆 港洞, 蜂腰板桥, 折带朱栏板桥 built in places/
   const done = [];
   for (const path of L.paths) for (let i = 0; i < path.length - 1; i++) {
     for (const s of L.water.streams) for (let k = 0; k < s.pts.length - 1; k++) {
