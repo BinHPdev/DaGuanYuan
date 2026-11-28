@@ -45,6 +45,9 @@ renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.AgXToneMapping; // softer highlight roll-off than ACES, no hue shift on foliage
 renderer.toneMappingExposure = 1.0;
 renderer.domElement.className = 'gl';
+// per-frame totals (the composer renders several passes; info is reset once per frame in tick())
+renderer.info.autoReset = false;
+const frameInfo = { calls: 0, triangles: 0 };
 app.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -770,7 +773,9 @@ function tick() {
   }
   updateLabels();
   drawMinimap();
+  renderer.info.reset();
   if (quality === 'high') { renderReflection(); composer.render(dt); } else { water.material.uniforms.uReflK.value = 0; if (PBR.wetRefl) PBR.wetRefl.k.value = 0; renderer.render(scene, camera); }
+  frameInfo.calls = renderer.info.render.calls; frameInfo.triangles = renderer.info.render.triangles;
   requestAnimationFrame(tick);
 }
 addEventListener('resize', () => {
@@ -787,5 +792,25 @@ propsReady.then((g) => { renderer.shadowMap.needsUpdate = true; snowifyScene(sce
   Promise.resolve(skyReady).catch(() => {}).then(() => { const l = $('loading'); l.style.opacity = 0; setTimeout(() => (l.hidden = true), 700); }); });
 // ?time=雨 / 暮 / 元宵 / 雪 / 月夜 opens straight into that time of day
 { const q = new URLSearchParams(location.search).get('time'); const i = q ? TIMES.findIndex((t) => t.name === q) : -1; if (i > 0) setTime(i); }
+// Frame statistics for the loop harness: draw calls / triangles of the last frame, and the luminance
+// percentiles (sRGB 0–255, Rec.709 luma) and mean HSV saturation of what is on screen. The canvas keeps
+// its drawing buffer, so it is read back once, scaled down to 320 px wide.
+const statsCv = document.createElement('canvas');
+function frameStats() {
+  const src = renderer.domElement, W = 320, H = Math.max(1, Math.round(320 * src.height / src.width));
+  statsCv.width = W; statsCv.height = H;
+  const g = statsCv.getContext('2d', { willReadFrequently: true });
+  g.drawImage(src, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, n = W * H, hist = new Uint32Array(256);
+  let satSum = 0;
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 4], gg = px[i * 4 + 1], b = px[i * 4 + 2];
+    hist[Math.min(255, Math.round(0.2126 * r + 0.7152 * gg + 0.0722 * b))]++;
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    satSum += mx > 0 ? (mx - mn) / mx : 0;
+  }
+  const pct = (q) => { let acc = 0; const k = q * n; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= k) return v; } return 255; };
+  return { calls: frameInfo.calls, triangles: frameInfo.triangles, p5: pct(0.05), p50: pct(0.5), p95: pct(0.95), sat: +(satSum / n).toFixed(3) };
+}
 // _dbg: perf probes for the loop harness (toggle AO / bloom / MSAA from page.evaluate)
-window.__dgy = { camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, get flight() { return flight; } };
+window.__dgy = { camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };

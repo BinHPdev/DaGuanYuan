@@ -114,11 +114,13 @@ for (const v of views) {
   }, v));
   if (!res.ok || (v.optional && !res.timeOk)) { shots.push({ ...v, skipped: res.why || 'time mode not available' }); continue; }
   await page.waitForTimeout(cfg.settleMs);
-  const fps = await measureFps(800);
+  const fps = await measureFps(1500);
   const file = `${v.id}.png`;
   await retry(() => page.screenshot({ path: path.join(outDir, file) }));
-  shots.push({ ...v, file, fps: +fps.toFixed(1) });
-  process.stdout.write(`  ${v.id.padEnd(18)} ${fps.toFixed(0).padStart(3)} fps\n`);
+  // frame statistics (draw calls, triangles, luminance p5/p50/p95, mean saturation); older builds lack __dgy.stats
+  const stats = await page.evaluate(() => { try { return window.__dgy?.stats?.() ?? null; } catch { return null; } }).catch(() => null);
+  shots.push({ ...v, file, fps: +fps.toFixed(1), ...(stats || {}) });
+  process.stdout.write(`  ${v.id.padEnd(18)} ${fps.toFixed(0).padStart(3)} fps` + (stats ? `  L ${stats.p5}/${stats.p50}/${stats.p95}  sat ${stats.sat}  calls ${stats.calls}  tris ${(stats.triangles / 1e6).toFixed(2)}M` : '') + '\n');
 }
 await page.evaluate(() => window.__dgy?.applyTime(0)).catch(() => {});
 await browser.close();
@@ -128,7 +130,7 @@ const manifest = {
   stamp, url, tag, loadMs, globalFps: +globalFps.toFixed(1), fpsBudget: cfg.fpsBudget,
   minFps: Math.min(...shots.filter((s) => s.fps).map((s) => s.fps)),
   errors: [...new Set(errors)], diff: diffDir ? path.basename(diffDir) : null,
-  shots: shots.map(({ id, label, spot, file, fps, skipped }) => ({ id, label, spot, file, fps, skipped })),
+  shots: shots.map(({ id, label, spot, file, fps, skipped, calls, triangles, p5, p50, p95, sat }) => ({ id, label, spot, file, fps, skipped, calls, triangles, p5, p50, p95, sat })),
 };
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
 const prevManifest = diffDir ? JSON.parse(fs.readFileSync(path.join(diffDir, 'manifest.json'), 'utf8')) : null;
@@ -147,7 +149,8 @@ const card = (spot) => {
     const imgs = prev
       ? `<div class="pair"><div><img src="${esc(relPrev(prev.file))}" loading="lazy"><small>之前 ${esc(prevManifest.stamp)}</small></div><div><img src="${esc(s.file)}" loading="lazy"><small>本次</small></div></div>`
       : `<a href="${esc(s.file)}" target="_blank"><img src="${esc(s.file)}" loading="lazy"></a>`;
-    return `<figure>${imgs}<figcaption>${esc(s.label)} · <code>${esc(s.id)}</code> · <span class="${s.fps < cfg.fpsBudget ? 'bad' : ''}">${s.fps} fps</span></figcaption></figure>`;
+    const st = s.p50 !== undefined ? ` · 亮度 p5/p50/p95 ${s.p5}/${s.p50}/${s.p95} · 饱和 ${s.sat} · ${s.calls} calls · ${(s.triangles / 1e6).toFixed(2)}M tris` : '';
+    return `<figure>${imgs}<figcaption>${esc(s.label)} · <code>${esc(s.id)}</code> · <span class="${s.fps < cfg.fpsBudget ? 'bad' : ''}">${s.fps} fps</span>${esc(st)}</figcaption></figure>`;
   }).join('');
   const refs = refsFor(spot);
   return `<section data-spot="${esc(spot)}"><h2>${esc(spot)} <span class="score" data-spot="${esc(spot)}"></span></h2>
@@ -174,10 +177,12 @@ textarea{width:100%;min-height:54px;font:inherit} .note{display:block;margin-top
 .score{font-size:13px;color:var(--ok);font-weight:400} .skip{opacity:.6}
 #sum{position:sticky;top:0;background:var(--bg);padding:6px 0;border-bottom:1px solid var(--line);z-index:2}
 pre{white-space:pre-wrap;font-size:12px}
+table.stats{border-collapse:collapse;font-size:12px;margin:6px 0} .stats td,.stats th{border:1px solid var(--line);padding:2px 8px;text-align:right} .stats td:first-child{text-align:left}
 </style></head><body>
 <h1>大观园 · loop 报告 ${esc(stamp)} ${tag ? '· ' + esc(tag) : ''}</h1>
 <div class="meta">url ${esc(url)} · 加载 ${(loadMs / 1000).toFixed(1)} s · 全局 fps <span class="${manifest.globalFps < cfg.fpsBudget ? 'bad' : ''}">${manifest.globalFps}</span> · 最低视角 fps <span class="${manifest.minFps < cfg.fpsBudget ? 'bad' : ''}">${manifest.minFps}</span>（预算 ≥ ${cfg.fpsBudget}）${prevManifest ? ' · 对比 ' + esc(prevManifest.stamp) : ''}</div>
 ${manifest.errors.length ? `<details open><summary class="bad">控制台错误 ${manifest.errors.length}</summary><pre>${esc(manifest.errors.join('\n'))}</pre></details>` : '<div class="meta">控制台无错误</div>'}
+<details><summary class="meta">逐视角测量（亮度为 sRGB 0–255 的 Rec.709 亮度分位）</summary><table class="stats"><tr><th>视角</th><th>fps</th><th>p5</th><th>p50</th><th>p95</th><th>饱和</th><th>calls</th><th>三角形</th></tr>${shots.filter((s) => s.file).map((s) => `<tr><td>${esc(s.id)}</td><td>${s.fps}</td><td>${s.p5 ?? ''}</td><td>${s.p50 ?? ''}</td><td>${s.p95 ?? ''}</td><td>${s.sat ?? ''}</td><td>${s.calls ?? ''}</td><td>${s.triangles !== undefined ? (s.triangles / 1e6).toFixed(2) + 'M' : ''}</td></tr>`).join('')}</table></details>
 <div id="sum" class="meta"></div>
 ${spots.map(card).join('')}
 <h2>导出</h2><button id="exp">生成未满足清单（按权重）</button><pre id="out"></pre>
