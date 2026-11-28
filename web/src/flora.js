@@ -46,7 +46,7 @@ export function windify(mat, params) {
   mat.onBeforeCompile = (sh, r) => {
     Object.assign(sh.uniforms, floraUniforms, u);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime, uWind, uAmp, uH, uFreq, uDroop, uBob, uFlut, uFlutF;' + (hang ? '\nattribute float aHang; varying float vHang;' : ''))
+      .replace('#include <common>', '#include <common>\nuniform float uTime, uWind, uAmp, uH, uFreq, uDroop, uBob, uFlut, uFlutF;' + (hang ? '\nattribute float aHang; attribute float aPh; varying float vHang;' : ''))
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 wIp = instanceMatrix[3].xyz;
@@ -70,16 +70,16 @@ export function windify(mat, params) {
         // 柳条: each strand swings like a pendulum chain — amplitude and lag grow toward its tip
         vHang = aHang;
         float hk = aHang * aHang;
-        float hw = sin(uTime * uFreq * 1.3 + wPh + aHang * 1.8 + position.x * 0.7) * 0.75 + sin(uTime * uFreq * 2.7 + wPh * 1.3 + aHang * 3.1) * 0.25;
+        float hw = sin(uTime * uFreq * 1.3 + wPh + aHang * 1.8 + aPh) * 0.75 + sin(uTime * uFreq * 2.7 + wPh * 1.3 + aHang * 3.1) * 0.25;
         transformed.x += uDroop * 1.6 * hk * hw * wGust * uWind;
-        transformed.z += uDroop * 1.1 * hk * cos(uTime * uFreq * 1.05 + wPh + aHang * 2.2 + position.z * 0.6) * wGust * uWind;
+        transformed.z += uDroop * 1.1 * hk * cos(uTime * uFreq * 1.05 + wPh + aHang * 2.2 + aPh * 1.3) * wGust * uWind;
         transformed.y += uDroop * 0.25 * hk * abs(hw) * wGust;` : ''));
     if (hang) {
       // strands thin out toward their tips: leaves drop out in rows as aHang → 1
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vHang;')
         .replace('#include <alphatest_fragment>', `{ float hr = fract(sin(floor(vMapUv.y * 46.0) * 91.7 + floor(vMapUv.x * 2.0) * 13.1) * 43758.5);
-          diffuseColor.a *= step(vHang * vHang * vHang * 0.55, hr); }
+          diffuseColor.a *= step(vHang * vHang * vHang * 0.3, hr); }
         #include <alphatest_fragment>`);
     }
     if (hasPrev) prev.call(mat, sh, r);
@@ -583,45 +583,86 @@ const SPECIES = {
   crops: () => mergeGeometries([blob(0.35, '#86a83e', 0, 0.2, 0, 0.8, 1), blob(0.25, '#e3d14a', 0.3, 0.25, 0, 0.8, 1)]),
 };
 
-// ---------------------------------------------------------------- 垂柳
-// Strand texture: a thin twig with narrow lanceolate leaves (柳叶) hanging close along it, unevenly spaced.
-let STRAND_TEX = null;
-function strandTexture() {
-  if (STRAND_TEX) return STRAND_TEX;
-  const c = document.createElement('canvas'); c.width = 32; c.height = 512;
+// ---------------------------------------------------------------- 垂柳 (Salix babylonica)
+// A short, thick, leaning trunk forks at 2–3 m into 4–6 limbs rising at 45–70°; each limb throws
+// secondary branches that arch outward and bend down. The 柳条 hang in locks (绺) of 4–9 from
+// the whole arc of every secondary branch — so the curtain falls in several layers with gaps
+// between them, outer locks longest (to about a metre above the ground), inner ones short.
+//
+// Spray texture: 4 columns (64 × 1024 px each ≈ 30 cm × 4.8 m); each is one hanging 柳条 — a
+// thin twig with a few lateral twiglets that hang alongside it, all set with narrow 8–12 cm
+// leaves pointing down and out. Tip at the bottom (v = 0), thinning out over the last metre.
+const WILLOW_COLS = 4, WILLOW_TEXLEN = 16; // texture length = 16 × ribbon width (isotropic)
+// dense: the far model's texture — more twiglets and broader leaves, so a few wide ribbons still
+// read as a full curtain at a distance.
+const STRAND_TEX = {};
+function strandTexture(dense = false) {
+  if (STRAND_TEX[dense]) return STRAND_TEX[dense];
+  const CW = 64, H = 1024, c = document.createElement('canvas'); c.width = CW * WILLOW_COLS; c.height = H;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 32, 512);
-  g.strokeStyle = 'rgb(128,118,84)'; g.lineWidth = 1.0;
-  g.beginPath(); g.moveTo(16, 0); for (let y = 0; y <= 512; y += 16) g.lineTo(16 + Math.sin(y * 0.02) * 1.2, y); g.stroke();
-  // 柳叶: narrow, 6–10 cm, close-set along the twig (dense and small, a curtain rather than a ladder)
-  for (let y = 2; y < 512;) {
-    const side = Math.random() < 0.5 ? -1 : 1, len = R(16, 28), ang = side * R(0.12, 0.45);
-    const x0 = 16 + Math.sin(y * 0.02) * 1.2;
-    g.save(); g.translate(x0, y); g.rotate(ang);
-    const v = Math.floor(R(150, 250));
+  const leafAt = (x, y, dirA, len, wid, v) => {
+    g.save(); g.translate(x, y); g.rotate(dirA);
     g.fillStyle = `rgb(${v},${v},${v})`;
-    const wd = R(1.5, 2.4);
-    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(side * wd, len * 0.4, 0, len); g.quadraticCurveTo(-side * wd * 0.5, len * 0.5, 0, 0); g.fill();
+    g.beginPath(); g.moveTo(0, 0);
+    g.quadraticCurveTo(wid, len * 0.35, 0, len); g.quadraticCurveTo(-wid, len * 0.35, 0, 0); g.fill();
     g.restore();
-    y += R(2.5, 6.5);
+  };
+  // twig from (x0, y0) hanging down to yEnd; returns nothing, draws leaves along it
+  const twig = (ox, x0, y0, yEnd, lw, sway) => {
+    const pts = [];
+    for (let y = y0; y <= yEnd; y += 8) pts.push([x0 + Math.sin(y * 0.011 + sway) * 3 + Math.sin(y * 0.031 + sway * 2) * 1.2, y]);
+    if (pts.length < 2) return;
+    g.strokeStyle = 'rgb(120,112,82)';
+    for (let i = 1; i < pts.length; i++) {
+      const f = (pts[i][1] - y0) / Math.max(1, yEnd - y0);
+      g.lineWidth = lw * (1 - 0.6 * f); g.beginPath(); g.moveTo(ox + pts[i - 1][0], pts[i - 1][1]); g.lineTo(ox + pts[i][0], pts[i][1]); g.stroke();
+    }
+    // leaves: alternate, close-set; smaller and sparser toward the tip of the strand (canvas bottom)
+    let side = Math.random() < 0.5 ? -1 : 1;
+    for (let y = y0 + 3; y < yEnd - 4;) {
+      const tipK = Math.max(0, (y - H * 0.78) / (H * 0.22)); // 0 … 1 over the last ~1 m
+      const i = Math.min(pts.length - 1, Math.floor((y - y0) / 8)), x = ox + pts[i][0];
+      if (Math.random() > tipK * 0.75) {
+        const len = R(16, 26) * (1 - 0.35 * tipK), wid = R(1.7, 2.8) * (dense ? 1.5 : 1) * (1 - 0.25 * tipK);
+        const a = side * R(0.18, 0.6);            // angle off straight down, toward the side
+        leafAt(x, y, a, len, wid, Math.floor(R(150, 248)));
+      }
+      side = -side;
+      y += R(3, 6.5) * (1 + tipK * 0.8);
+    }
+  };
+  for (let col = 0; col < WILLOW_COLS; col++) {
+    const ox = col * CW, sw = R(0, 6);
+    g.save(); g.beginPath(); g.rect(ox + 2, 0, CW - 4, H); g.clip();
+    twig(ox, 32, 0, H - 6, 1.6, sw);
+    // lateral twiglets: branch off and hang alongside, offset sideways
+    for (let y = R(30, 90); y < H * 0.8; y += dense ? R(50, 110) : R(110, 230)) {
+      const off = (Math.random() < 0.5 ? -1 : 1) * R(10, 19);
+      const len = R(140, 420) * (1 - 0.5 * y / H);
+      g.strokeStyle = 'rgb(120,112,82)'; g.lineWidth = 1.0;
+      g.beginPath(); g.moveTo(ox + 32, y); g.quadraticCurveTo(ox + 32 + off * 0.6, y + 14, ox + 32 + off, y + 34); g.stroke();
+      twig(ox, 32 + off, y + 30, Math.min(H - 20, y + 30 + len), 1.0, sw + off);
+    }
+    g.restore();
   }
-  STRAND_TEX = bledTexture(c, { repeat: true, cutoff: 0.25 });
-  return STRAND_TEX;
+  const t = bledTexture(c, { cutoff: 0.3 });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return (STRAND_TEX[dense] = t);
 }
 
-// Strand ribbons widen with distance (a few pixels wide stays a curtain, not sparkle).
-function strandMaterial() {
-  const mat = a2c(new THREE.MeshStandardMaterial({ vertexColors: true, map: strandTexture(), alphaTest: 0.25, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.35 }));
+// Strand ribbons widen a little with distance (a few pixels wide stays a curtain, not sparkle).
+function strandMaterial(dense = false) {
+  const mat = a2c(new THREE.MeshStandardMaterial({ vertexColors: true, map: strandTexture(dense), alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.9, envMapIntensity: 0.4 }));
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aSide;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
         { vec3 ww = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
-          transformed += aSide * clamp((distance(ww, cameraPosition) - 12.0) / 30.0, 0.0, 1.2); }
+          transformed += aSide * clamp((distance(ww, cameraPosition) - 18.0) / 40.0, 0.0, 0.6); }
         #endif`);
   };
-  mat.customProgramCacheKey = () => 'willow-strand';
+  mat.customProgramCacheKey = () => 'willow-strand2';  // same program for both textures
   return mat;
 }
 
@@ -636,75 +677,202 @@ function gnarledTrunk(h, r, bark, lean) {
     const bump = 1 + 0.16 * Math.sin(ang * 3 + t * 7 + salt) + 0.1 * Math.sin(ang * 5 - t * 11);
     const flare = 1 + 0.55 * Math.exp(-Math.max(0, y) / 0.35);
     x *= bump * flare; z *= bump * flare;
-    x += Math.sin(t * 2.4 + salt) * h * 0.06 + lean * Math.max(0, y) ** 2 / h; z += Math.cos(t * 1.9 + salt) * h * 0.05;
+    x += lean * Math.max(0, y) ** 2 / h;
     p.setXYZ(i, x, y, z);
   }
   g.computeVertexNormals();
   return barkTint(g, bark, 2.0);
 }
 
-function willowTemplate() {
-  const H = 3.0 + rnd() * 0.4, lean = 0.12;
-  const bark = '#b4aea4';   // grey-brown, furrowed (the bark scan carries the colour; keep it from going orange)
-  const solid = [gnarledTrunk(H, 0.22, bark, lean)];
-  const top = [lean * H, H, 0];
-  // main limbs arching up and out (the "head" of a pollarded garden willow)
-  for (let k = 0; k < 5; k++) {
-    const a = (k / 5) * Math.PI * 2 + rnd() * 0.6, Rr = 1.6 + rnd() * 1.2, y = H + 1.6 + rnd() * 1.4;
-    const mid = [top[0] + Math.cos(a) * Rr * 0.45, H + 1.3 + rnd() * 0.6, Math.sin(a) * Rr * 0.45];
-    const tip = [top[0] + Math.cos(a) * Rr, y, Math.sin(a) * Rr];
-    solid.push(limb(top[0], H - 0.2, top[2], mid[0], mid[1], mid[2], 0.12, bark, 1.6));
-    solid.push(limb(mid[0], mid[1], mid[2], tip[0], tip[1], tip[2], 0.07, bark, 1.6));
+// Bark tube along a polyline (radius tapering r0 → r1); keeps UVs for the triplanar bark shader.
+function tubeAlong(pts, r0, r1, sides, bark, gain) {
+  const pos = [], uv = [], idx = [];
+  const up = new THREE.Vector3(0, 1, 0), t = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0; i < pts.length; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[Math.min(pts.length - 1, i + 1)];
+    t.subVectors(p1, p0).normalize();
+    a.crossVectors(t, Math.abs(t.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up).normalize(); b.crossVectors(t, a);
+    const r = r0 + (r1 - r0) * i / (pts.length - 1);
+    for (let j = 0; j <= sides; j++) {
+      const q = (j / sides) * Math.PI * 2, cq = Math.cos(q), sq = Math.sin(q);
+      pos.push(pts[i].x + (a.x * cq + b.x * sq) * r, pts[i].y + (a.y * cq + b.y * sq) * r, pts[i].z + (a.z * cq + b.z * sq) * r);
+      uv.push(j / sides, i);
+    }
+    if (i) for (let j = 0; j < sides; j++) { const o = (i - 1) * (sides + 1) + j, n = o + sides + 1; idx.push(o, n, o + 1, o + 1, n, n + 1); }
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return barkTint(g, bark, gain);
+}
+
+// Ribbon strands → one geometry. Each strand: integrated path that leaves its anchor rising along
+// the branch, arches over and falls under gravity; the ribbon's width vector is horizontal (facing
+// out of the crown) with a slow twist, so the curtain is neither a comb nor a flat sheet.
+function strandGeometry(strands, C) {
+  const pos = [], uv = [], col = [], hangA = [], side = [], ph = [], nrm = [], idx = [];
+  const c = new THREE.Color();
+  for (const s of strands) {
+    const { ax, ay, az, ox, oz, L, th0, bend, w, yaw, twist, colU, base, lit, phase, segA, segH } = s;
+    const texLen = Math.max(L * 1.02, w * WILLOW_TEXLEN);
+    // sample the path: segA segments through the arch, segH down the hanging part
+    const sb = Math.min(L * 0.6, (th0 + Math.PI / 2) / bend); // arc length until hanging straight down
+    const ss = [];
+    for (let k = 0; k <= segA; k++) ss.push(sb * k / segA);
+    for (let k = 1; k <= segH; k++) ss.push(sb + (L - sb) * k / segH);
+    let px = ax, py = ay, pz = az, sPrev = 0;
+    const v0 = pos.length / 3;
+    for (let k = 0; k < ss.length; k++) {
+      const sCur = ss[k];
+      // integrate in small steps from sPrev to sCur
+      for (let st = sPrev; st < sCur - 1e-6;) {
+        const ds = Math.min(0.1, sCur - st), th = Math.max(-Math.PI / 2, th0 - (st + ds / 2) * bend);
+        px += ox * Math.cos(th) * ds; pz += oz * Math.cos(th) * ds; py += Math.sin(th) * ds; st += ds;
+      }
+      sPrev = sCur;
+      const t = sCur / L, yw = yaw + twist * t;
+      const sx = Math.cos(yw) * w / 2, sz = Math.sin(yw) * w / 2;
+      pos.push(px - sx, py, pz - sz, px + sx, py, pz + sz);
+      side.push(-sx, 0, -sz, sx, 0, sz);
+      const v = (L - sCur) / texLen;
+      uv.push(colU, v, colU + 1 / WILLOW_COLS, v);
+      // crown-volume normal: from the crown centre, biased up; soft volumetric lighting
+      let nx = px - C[0], ny = (py - C[1]) * 0.6 + 1.2, nz = pz - C[2]; const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      nrm.push(nx, ny, nz, nx, ny, nz);
+      // colour: lit outer locks yellow-green, inner shaded; the tips go a touch yellower and paler
+      c.copy(base).offsetHSL(0.012 * t, 0.02 * t, 0.03 * t).multiplyScalar(lit * (0.92 + 0.12 * t));
+      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      hangA.push(t, t); ph.push(phase, phase);
+      if (k) { const a = v0 + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aHang', new THREE.Float32BufferAttribute(hangA, 1));
+  g.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 3));
+  g.setAttribute('aPh', new THREE.Float32BufferAttribute(ph, 1));
+  g.setIndex(idx);
+  return g;
+}
+
+function willowTemplate() {
+  const V3 = THREE.Vector3;
+  const H = 2.6 + rnd() * 0.6, lean = 0.3 + rnd() * 0.25, rT = 0.26;
+  const bark = '#b4aea4';   // grey-brown, furrowed (the bark scan carries the colour; keep it from going orange)
+  const solid = [gnarledTrunk(H, rT, bark, lean)];
+  const top = new V3(lean * H, H, 0);
   // 柳绿: a yellowish, low-saturation green
-  const Rc = 3.5, domeY = H + 2.4, base = desat('#7f9446', 0.3);
-  const strands = (NS, SEG, wMul) => {
-    // hanging strands (柳条): thin ribbons of unequal length from the crown dome
-    const pos = [], uv = [], col = [], hangA = [], side = [], idx = [];
-    for (let s = 0; s < NS; s++) {
-      const th = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * Rc;
-      const ax = top[0] + Math.cos(th) * rr, az = Math.sin(th) * rr;
-      const ay = domeY + 1.0 * (1 - (rr / Rc) ** 2) - rnd() * 0.5;
-      // 垂丝成帘: the outer strands fall to within about a metre of the ground, inner ones shorter
-      const Ls = (ay - 0.8) * (0.78 + rnd() * 0.22) * (rr / Rc * 0.3 + 0.7);
-      const out = 0.35 + rnd() * 0.4, w = (0.13 + rnd() * 0.03) * wMul; // ribbon ≈ 14 cm ↔ 32 px: leaves keep their true ~8–12 cm shape
-      const yaw = rnd() * Math.PI, sx = Math.cos(yaw) * w / 2, sz = Math.sin(yaw) * w / 2;
-      const inner = 0.6 + 0.4 * (rr / Rc);                   // strands deep inside the curtain are shaded
-      const c = base.clone().offsetHSL((rnd() - 0.5) * 0.04, 0, (rnd() - 0.5) * 0.08).multiplyScalar((0.85 + rnd() * 0.3) * inner);
-      const v0 = pos.length / 3, vo = rnd() * 4;
-      for (let k = 0; k <= SEG; k++) {
-        const t = k / SEG;
-        // arc outward a little at the top, then fall almost straight down
-        const bul = out * Math.sin(Math.min(1, t * 2.2) * Math.PI / 2) * (1 - 0.3 * t);
-        const x = ax + Math.cos(th) * bul, z = az + Math.sin(th) * bul, y = ay - Ls * t;
-        pos.push(x - sx, y, z - sz, x + sx, y, z + sz);
-        side.push(-sx, 0, -sz, sx, 0, sz);
-        uv.push(0, vo + t * Ls / 2.2, 1, vo + t * Ls / 2.2);
-        for (let q = 0; q < 2; q++) col.push(c.r, c.g, c.b);
-        hangA.push(t, t);
-        if (k) { const a = v0 + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const base = desat('#86984c', 0.32);
+  const anchors = [];        // [point, outward dir (unit, horizontal), radial distance, height]
+  const nL = 3 + Math.floor(rnd() * 3);
+  const a0 = rnd() * Math.PI * 2;
+  const bend = (p0, az, el0, len, nSeg, dEl) => {           // a gently wandering limb polyline
+    const pts = [p0.clone()]; let p = p0.clone();
+    for (let s = 1; s <= nSeg; s++) {
+      const el = el0 - s * dEl, d = len / nSeg, wb = (rnd() - 0.5) * 0.3 * d, dx = Math.cos(az), dz = Math.sin(az);
+      p = p.clone().add(new V3(dx * Math.cos(el) * d - dz * wb, Math.sin(el) * d + (rnd() - 0.5) * 0.1 * d, dz * Math.cos(el) * d + dx * wb)); pts.push(p);
+    }
+    return pts;
+  };
+  const at = (pts, f) => { const li = f * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(li)); return pts[i].clone().lerp(pts[i + 1], li - i); };
+  for (let k = 0; k < nL; k++) {
+    // main limbs: 50–72° up from the fork in the trunk, each forking again about halfway
+    const az = a0 + (k / nL) * Math.PI * 2 + (rnd() - 0.5) * 0.7;
+    const el0 = (52 + rnd() * 20) * Math.PI / 180, len = 2.9 + rnd() * 1.0;
+    const lower = bend(top.clone().add(new V3(-Math.cos(az) * 0.05, -0.35, -Math.sin(az) * 0.05)), az, el0, len * 0.45, 2, 0.05);
+    solid.push(tubeAlong(lower, rT * 0.55, rT * 0.36, 6, bark, 1.3));
+    const fork = lower[lower.length - 1];
+    const kids = [];
+    for (const sgn of [-1, 1]) {
+      const kaz = az + sgn * (0.25 + rnd() * 0.3), kel = el0 - 0.1 + (rnd() - 0.5) * 0.25;
+      const kp = bend(fork, kaz, kel, len * (0.5 + rnd() * 0.25), 3, 0.12);
+      solid.push(tubeAlong(kp, rT * 0.3, 0.03, 5, bark, 1.3));
+      kids.push([kp, kaz]);
+    }
+    // secondary branches from the upper limbs: arch outward, then bend down
+    for (const [kp, kaz] of kids) {
+      const nS = 2 + Math.floor(rnd() * 2);
+      for (let j = 0; j < nS; j++) {
+        const P0 = at(kp, 0.2 + 0.8 * (j + rnd() * 0.6) / nS);
+        const baz = kaz + (rnd() - 0.5) * 1.6, bx = Math.cos(baz), bz = Math.sin(baz);
+        const bl = 2.0 + rnd() * 1.6, rise = 0.4 + rnd() * 0.6;
+        const P1 = P0.clone().add(new V3(bx * bl * 0.45, rise + bl * 0.15, bz * bl * 0.45));
+        const P2 = P0.clone().add(new V3(bx * bl, rise * 0.4 - bl * 0.15, bz * bl));
+        const bz2 = (u) => { const m = 1 - u; return new V3(m * m * P0.x + 2 * m * u * P1.x + u * u * P2.x, m * m * P0.y + 2 * m * u * P1.y + u * u * P2.y, m * m * P0.z + 2 * m * u * P1.z + u * u * P2.z); };
+        const arc = [];
+        for (let q = 0; q <= 4; q++) arc.push(bz2(q / 4));
+        solid.push(tubeAlong(arc, 0.04, 0.01, 4, bark, 1.3));
+        // locks hang from the whole arc
+        for (let u = 0.1 + rnd() * 0.08; u <= 1.0; u += 0.09 + rnd() * 0.06) {
+          const m = 1 - u, pt = bz2(u);
+          const tg = new V3(2 * m * (P1.x - P0.x) + 2 * u * (P2.x - P1.x), 0, 2 * m * (P1.z - P0.z) + 2 * u * (P2.z - P1.z)).normalize();
+          anchors.push([pt, tg, Math.hypot(pt.x - top.x, pt.z - top.z)]);
+        }
+      }
+      const tip = kp[kp.length - 1];
+      anchors.push([tip.clone(), new V3(Math.cos(kaz), 0, Math.sin(kaz)), Math.hypot(tip.x - top.x, tip.z - top.z)]);
+    }
+  }
+  let Rmax = 0, Ymax = 0;
+  for (const [p, , r] of anchors) { Rmax = Math.max(Rmax, r); Ymax = Math.max(Ymax, p.y); }
+  const C = [top.x, H + (Ymax - H) * 0.45, 0];
+  const make = (far) => {
+    const strands = [];
+    for (const [p, tg, r] of anchors) {
+      if (far && rnd() > 0.62) continue;                   // far: fewer, wider ribbons
+      const rr = r / Rmax;                                   // 0 inner … 1 outer
+      const n = far ? 2 : 4 + Math.floor(rnd() * 6 * (0.4 + 0.6 * rr));
+      // outer locks fall to ~1 m above ground; inner ones stop higher; per-lock random length
+      const tipY = 0.9 + (1 - rr) * 1.8 + rnd() * 0.9;
+      const Lmax = Math.max(1.5, Math.min(6.5, p.y - tipY + 0.8));
+      const phase = rnd() * 6.28, lit = 0.5 + 0.5 * sstep(0.1, 0.95, rr) * (0.75 + 0.25 * sstep(H, Ymax, p.y));
+      const yaw0 = Math.atan2(tg.z, tg.x) + (rnd() - 0.5) * 0.5;
+      const lockC = base.clone().offsetHSL((rnd() - 0.5) * 0.025, (rnd() - 0.5) * 0.04, (rnd() - 0.5) * 0.05);
+      for (let i = 0; i < n; i++) {
+        const w = far ? 0.5 + rnd() * 0.12 : 0.22 + rnd() * 0.08;
+        const L = Lmax * (far ? 0.85 + rnd() * 0.15 : (i === 0 ? 1 : 0.4 + rnd() * 0.6));
+        const ang = Math.atan2(tg.z, tg.x) + (rnd() - 0.5) * 0.9;
+        const th0 = (10 + rnd() * 45) * Math.PI / 180;     // leaves rising along the branch, then arches over
+        const sbend = 0.5 + rnd() * 0.9;                   // length of the arch
+        strands.push({
+          ax: p.x + (rnd() - 0.5) * 0.2, ay: p.y + (rnd() - 0.5) * 0.08, az: p.z + (rnd() - 0.5) * 0.2,
+          ox: Math.cos(ang), oz: Math.sin(ang), L, th0, bend: (th0 + Math.PI / 2) / sbend, w,
+          yaw: yaw0 + (rnd() - 0.5) * 0.7, twist: (rnd() - 0.5) * 1.4, colU: Math.floor(rnd() * WILLOW_COLS) / WILLOW_COLS,
+          base: lockC, lit: lit * (0.9 + rnd() * 0.15), phase: phase + rnd() * 0.25,
+          segA: far ? 2 : 3, segH: far ? 2 : Math.max(2, Math.ceil((L - sbend) / 0.9)),
+        });
+      }
+      // crown sprays: young shoots rising steeply from the branch and arching over — they lie
+      // nearly flat across the top, so the crown reads as a leafy dome from above, not a skeleton
+      const nc = 2;
+      for (let i = 0; i < nc; i++) {
+        const w = far ? 0.5 + rnd() * 0.12 : 0.24 + rnd() * 0.08;
+        const ang = Math.atan2(tg.z, tg.x) + (rnd() - 0.5) * 1.6;
+        const th0 = (45 + rnd() * 35) * Math.PI / 180, sbend = 0.9 + rnd() * 0.8, L = sbend + 0.4 + rnd() * 1.4;
+        strands.push({
+          ax: p.x + (rnd() - 0.5) * 0.2, ay: p.y, az: p.z + (rnd() - 0.5) * 0.2,
+          ox: Math.cos(ang), oz: Math.sin(ang), L, th0, bend: (th0 + Math.PI / 2) / sbend, w,
+          yaw: ang + Math.PI / 2 + (rnd() - 0.5) * 0.5, twist: (rnd() - 0.5) * 0.8, colU: Math.floor(rnd() * WILLOW_COLS) / WILLOW_COLS,
+          base: lockC, lit: Math.min(1.08, lit * 1.08), phase: phase + rnd() * 0.25, segA: far ? 2 : 3, segH: 1, crown: true,
+        });
       }
     }
-    const cardsG = new THREE.BufferGeometry();
-    cardsG.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    cardsG.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    cardsG.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    cardsG.setAttribute('aHang', new THREE.Float32BufferAttribute(hangA, 1));
-    cardsG.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 3));
-    cardsG.setIndex(idx);
-    // normals pointing outward from the crown axis, so the curtain is lit like foliage
-    const nrm = new Float32Array(pos.length);
-    for (let i = 0; i < pos.length; i += 3) {
-      const dx = pos[i] - top[0], dz = pos[i + 2], l = Math.hypot(dx, dz) || 1;
-      nrm[i] = dx / l * 0.8; nrm[i + 1] = 0.45; nrm[i + 2] = dz / l * 0.8;
+    // triangle budget per template (≈ 1.2× the old willow): drop random hanging strands if over
+    const budget = far ? 2400 : 11800, triOf = (st) => (st.segA + st.segH) * 2;
+    let tris = strands.reduce((n, st) => n + triOf(st), 0);
+    while (tris > budget) {
+      const i = Math.floor(rnd() * strands.length);
+      if (strands[i].crown) continue;
+      tris -= triOf(strands[i]); strands.splice(i, 1);
     }
-    cardsG.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  return cardsG;
+    return strandGeometry(strands, C);
   };
-  const cardsG = strands(800, 6, 1), cardsFar = strands(300, 3, 2.3);
-  // crown cap: leafy sprays over the dome, so the tree still reads as a crown from above
-  const cap = cards(Rc * 0.95, '#8e9e58', top[0], domeY + 0.2, 0, 0.42, 72, 0.5, false, 0.8);
-  return { solid: mergeGeometries(solid), cards: cardsG, cardsFar, cap, strand: true };
+  return { solid: mergeGeometries(solid), cards: make(false), cardsFar: make(true), strand: true };
 }
 
 const LAND_TREE = new Set(['willow', 'pear', 'haitang', 'peach', 'apricot', 'plum', 'pine', 'wutong', 'mulberry', 'osmanthus', 'generic', 'outer', 'outerPine']);
@@ -925,16 +1093,17 @@ export function buildFlora(requests, exclusions) {
   };
   for (const [type, mats] of Object.entries(buckets)) {
     if (type === 'willow') {
-      // two template variants so neighbouring willows differ
-      const half = [mats.filter((_, i) => i % 2 === 0), mats.filter((_, i) => i % 2 === 1)];
-      for (const part of half) {
+      // three template variants so neighbouring willows differ
+      const NV = 3, parts = Array.from({ length: NV }, (_, v) => mats.filter((_, i) => i % NV === v));
+      const smat = foliageLit(windify(strandMaterial(), { ...WIND.willow, hangAttr: true }), { trans: 0.3 });
+      const fmat = foliageLit(windify(strandMaterial(true), { ...WIND.willow, hangAttr: true }), { trans: 0.3 });
+      const wmat = barkMat('willow', { ...WIND.willow, droop: 0, amp: 0.05 });
+      for (const part of parts) {
         if (!part.length) continue;
         const tpl = willowTemplate();
-        add(tpl.solid, barkMat('willow', { ...WIND.willow, droop: 0, amp: 0.05 }), part, { snow: 0.7, name: 'willow-wood' });
-        const smat = foliageLit(windify(strandMaterial(), { ...WIND.willow, hangAttr: true }), { trans: 0.22 });
-        const sn = add(tpl.cards, smat, part, { name: 'willow-strands' }), sf = add(tpl.cardsFar, smat, part, { name: 'willow-strands-far' });
+        add(tpl.solid, wmat, part, { snow: 0.7, name: 'willow-wood' });
+        const sn = add(tpl.cards, smat, part, { name: 'willow-strands' }), sf = add(tpl.cardsFar, fmat, part, { name: 'willow-strands-far' });
         lodSet(part, [sn], [sf], 55, [[0.08, 0.05]]);
-        add(tpl.cap, cardMat(texFor('small'), WIND.willow, { roughness: 1 }), part, { jitter: 0.08, snow: 0.5, name: 'willow-cap' });
       }
     } else if (SPEC[type]) {
       const sp = SPEC[type], tpl = treeTemplate(sp);
