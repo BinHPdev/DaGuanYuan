@@ -122,8 +122,11 @@ scene.add(backdrop);
 const TIMES = [
   // fogS: clear-air distance before the fog starts; bd: haze per metre for the distant layers (backdrop.js);
   // env: environment (sky) light multiplier; fill: an extra cool sky fill [colour, intensity] for the shadows
-  { name: '昼', hdri: 'day', elev: 42, az: 40, sun: '#fff0dc', int: 9.0, sky: 0.24, exp: 0.88, sat: 0.5, haze: 0.28, ground: '#6d6a55', cloud: 0.5,
-    fogD: 0.0011, fogH: 9, fogS: 120, bd: 0.0012, env: 0.9, water: ['#2e5a52', '#5f8f78'], grade: { sat: 1.0, vig: 0.12, grain: 0.015 } },
+  // 昼: bright late-spring day with thin haze. Shadows are lit by a strong blue-grey sky fill (≈ 1/4–1/3 of
+  // the sunlit level, colour around #8fafda…#97a3ba) with a little warm ground bounce; contrast comes from
+  // the direct sun, not from a dark exposure.
+  { name: '昼', hdri: 'day', elev: 42, az: 40, sun: '#fff0dc', int: 9.0, sky: 0.24, exp: 1.12, sat: 0.5, haze: 0.34, ground: '#6d6a55', cloud: 0.5,
+    fogD: 0.0011, fogH: 9, fogS: 120, bd: 0.0012, env: 1.8, fill: ['#93a6c6', 0.7, '#6e6656'], water: ['#2e5a52', '#5f8f78'], grade: { sat: 1.0, vig: 0.12, grain: 0.015 } },
   { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffa86e', int: 7.5, sky: 0.2, exp: 1.25, sat: 0.62, haze: 0.32, ground: '#5e5548', cloud: 0.6,
     fogD: 0.0013, fogH: 9, fogS: 120, bd: 0.0015, env: 0.6, fill: ['#7f97c4', 0.22], fogCool: 0.45, wk: 0.25,
     water: ['#26363a', '#46585a'], grade: { sat: 0.95, vig: 0.13, grain: 0.02 } },
@@ -167,7 +170,7 @@ function applyTime(i) {
   if (backdrop.userData.uniforms?.uDens) backdrop.userData.uniforms.uDens.value = t.bd ?? 0.0016;
   scene.environmentIntensity = t.env ?? 1;
   // cool sky fill: shadows lit by the blue sky, not by the warm sun (dusk), and a faint cold ambient in the rain
-  if (t.fill) { hemi.color.set(t.fill[0]); hemi.groundColor.set('#2c2a26'); }
+  if (t.fill) { hemi.color.set(t.fill[0]); hemi.groundColor.set(t.fill[2] || '#2c2a26'); }
   const look = { sunDir: dir, sunCol: new THREE.Color(t.sun).multiplyScalar(t.night ? 1 : t.int / 9), moon: !!t.night, disk: t.hdri !== 'overcast', stars: t.stars || 0, sat: t.sat, haze: t.haze };
   skySys.setLook(look);
   const onSky = (envTex, st) => {
@@ -629,9 +632,10 @@ aoPass.setGBuffer(rt.depthTexture); // normals from depth; no extra scene pass
 }
 // contact shadow scale: ~0.9 m world radius (column feet, plinth roots, lion and censer bases, tree
 // roots), a steeper curve (scale) and full blend so the corners actually go dark
-aoPass.updateGtaoMaterial({ radius: 1.3, distanceExponent: 1.1, thickness: 3.0, scale: 3.2, samples: 12, distanceFallOff: 0.1 });
+// (radius / scale kept small: GTAO darkens creases and contact only — the sky fill lights the rest of a shadow)
+aoPass.updateGtaoMaterial({ radius: 0.85, distanceExponent: 1.1, thickness: 2.0, scale: 2.2, samples: 12, distanceFallOff: 0.1 });
 aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12 });
-aoPass.blendIntensity = 1.0;
+aoPass.blendIntensity = 0.85;
 composer.addPass(aoPass);
 // half-res bloom; the threshold sits above everything but lamp bodies and their reflections
 bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.45, 0.55, 1.6);
