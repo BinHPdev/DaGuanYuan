@@ -326,34 +326,30 @@ function slot(parent, model, x, y, z, ry, size) {
   return o;
 }
 
-// Open the centre bay: hide whatever closes it (door leaves of any construction) and show two
-// leaves swung inward. Works whether or not the hall was built with openCenter: true.
-function openDoor(g, { d, w, platform: y0, h }, bays) {
-  const hall = g.parent || g;
-  const bw = w / bays, zf = d / 2;
-  hall.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(hall.matrixWorld).invert();
-  const bb = new THREE.Box3(), m = new THREE.Matrix4();
-  let leafMat = null, top = y0 + h - 0.75;
-  hall.children.filter((c) => c !== g).forEach((c) => c.traverse((o) => {
-    if (!o.isMesh) return;
-    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-    bb.copy(o.geometry.boundingBox).applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld));
-    const cx = (bb.min.x + bb.max.x) / 2, sy = bb.max.y - bb.min.y, sz = bb.max.z - bb.min.z;
-    if (Math.abs(cx) < bw * 0.46 && bb.min.z > zf - 0.35 && bb.max.z < zf + 0.12 && sy > 1.0 && sz < 0.3 && bb.min.y < y0 + 0.6) {
-      o.visible = false; leafMat ||= o.material; top = Math.min(top, bb.max.y);
-    }
-  }));
-  const dw = bw * 0.82, ht = top - y0 - 0.15;
-  const m2 = leafMat || mat({ color: '#7e2c34' });
-  for (const s of [-1, 1]) {
-    const leaf = plane(dw / 2, ht, m2);
-    leaf.geometry.translate(-s * dw / 4, 0, 0);
-    leaf.position.set(s * dw / 2, y0 + 0.15 + ht / 2, zf - 0.12); leaf.rotation.y = -s * 1.3;
-    g.add(leaf);
+// arch.hall already swings the middle two 隔扇 inward. Only the thatched hut still
+// has a single paper panel to replace. Do not hide or duplicate framed leaves.
+function openHut(g, { d, w, platform }) {
+  const panel = g.parent.children.find(o => o.isMesh &&
+    o.geometry.type === 'PlaneGeometry' && Math.abs(o.position.x) < 0.01 &&
+    Math.abs(o.position.z - (d / 2 - 0.05)) < 0.01 && o.geometry.parameters.width > w / 4);
+  if (!panel) return;
+  panel.visible = false;
+  const { width, height } = panel.geometry.parameters;
+  for (const side of [-1, 1]) {
+    const leaf = plane(width / 2, height, panel.material);
+    leaf.geometry.translate(-side * width / 4, 0, 0);
+    put(g, leaf, side * width / 2, platform + height / 2, d / 2 - 0.05, -side * 1.3);
   }
-  return dw;
 }
+
+// Scale UVs on each surface: several halls share a cached canvas texture.
+function tilePlane(w, d, material, nx, nz) {
+  const m = plane(w, d, material), uv = m.geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * nx, uv.getY(i) * nz);
+  return m;
+}
+const timber = () => once('timber', () => mat({ color: '#542f21', roughness: 0.56 }));
+const gilt = () => once('gilt', () => mat({ color: '#be994e', roughness: 0.44, metalness: 0.28 }));
 
 // Shell common to all rooms: floor, ceiling, inner side of the front wall.
 function shell(g, dims, { floor = 'grey', ceiling = 'paper', ceilY, wainscot = '#5a2e1e' } = {}) {
@@ -370,17 +366,38 @@ function shell(g, dims, { floor = 'grey', ceiling = 'paper', ceilY, wainscot = '
   }
   const ft = floorTex(floor);
   const fm = mat({ map: ft, roughness: floor === 'jinzhuan' ? 0.35 : 0.85, glow: 0.12 });
-  ft.repeat.set(fw / (floor === 'earth' ? 3 : 1.6), fd / (floor === 'earth' ? 3 : 1.6));
-  const fl = plane(fw, fd, fm); fl.rotation.x = -Math.PI / 2; put(g, fl, 0, p + 0.012, 0);
+  const repeat = floor === 'earth' ? 3 : 1.6;
+  const fl = tilePlane(fw, fd, fm, fw / repeat, fd / repeat);
+  fl.rotation.x = -Math.PI / 2; put(g, fl, 0, p + 0.012, 0);
   const cy = ceilY ?? p + h - 0.78;
   if (ceiling) {
-    const ct = ceilingTex(ceiling); ct.repeat.set(fw / (ceiling === 'paper' ? 2 : 1.3), fd / (ceiling === 'paper' ? 2 : 1.3));
-    const cl = plane(fw, fd, mat({ map: ct, glow: 0.35 })); cl.rotation.x = Math.PI / 2; put(g, cl, 0, cy, 0);
+    const coffers = ceiling === 'jingkou';
+    const nx = Math.round(fw / 0.68), nz = Math.round(fd / 0.68);
+    const cl = tilePlane(fw, fd, mat({ map: ceilingTex(ceiling), glow: 0.26 }),
+      coffers ? nx / 2 : fw / 2, coffers ? nz / 2 : fd / 2);
+    cl.rotation.x = Math.PI / 2; put(g, cl, 0, cy, 0);
+    if (coffers) {
+      // 井口天花的支条压住各格接缝，在侧光下显出凹凸。
+      const trim = once('coffers', () => mat({ color: '#254b40' }));
+      for (let i = 0; i <= nx; i++) put(g, box(0.046, 0.065, fd, trim), fw * (i / nx - 0.5), cy - 0.03, 0);
+      for (let i = 0; i <= nz; i++) put(g, box(fw, 0.052, 0.046, trim), 0, cy - 0.024, fd * (i / nz - 0.5));
+    } else {
+      const trim = wainscot ? timber() : once('pale', () => mat({ color: '#b3aa95' }));
+      for (const side of [-1, 1]) {
+        put(g, box(fw, 0.08, 0.09, trim), 0, cy - 0.04, side * (fd / 2 - 0.045));
+        put(g, box(0.09, 0.08, fd - 0.18, trim), side * (fw / 2 - 0.045), cy - 0.04, 0);
+      }
+    }
   }
   return { fw, fd, cy, y0: p };
 }
 
 function scroll(g, key, x, y, z, ry, w, h, opts) {
+  for (const sign of [-1, 1]) {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, w + 0.105, 10), timber());
+    rod.geometry.rotateZ(Math.PI / 2);
+    put(g, rod, x + Math.sin(ry) * 0.02, y + sign * h / 2, z + Math.cos(ry) * 0.02, ry);
+  }
   const m = plane(w, h, mat({ map: scrollTex(key, opts), glow: 0.3 }));
   m.userData.keepSeparate = true;
   return put(g, m, x, y, z, ry);
@@ -392,15 +409,40 @@ function couplet(g, text, x, y, z, ry, h) {
   return put(g, m, x, y, z, ry);
 }
 function partition(g, motif, x, z, ry, w, h, y0, color, gold) {
-  const m = plane(w, h, mat({ map: openworkTex(motif, color, gold), transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, glow: 0.2 }));
-  m.userData.keepSeparate = true;
-  return put(g, m, x, y0 + h / 2, z, ry);
+  const frame = once('frame-' + color, () => mat({ color }));
+  const panel = put(g, new THREE.Group(), x, y0 + h / 2, z, ry);
+  const screen = once('screen-' + motif + color + gold, () => mat({
+    map: openworkTex(motif, color, gold), transparent: motif === 'grid',
+    alphaTest: 0.25, side: THREE.DoubleSide, glow: 0.2,
+  }));
+  put(panel, plane(w, h, screen), 0, 0, 0);
+  for (const side of [-1, 1]) {
+    put(panel, box(0.07, h, 0.085, frame), side * (w / 2 - 0.035), 0, 0);
+    put(panel, box(w - 0.14, 0.09, 0.075, frame), 0, side * (h / 2 - 0.045), 0);
+  }
+  return panel;
 }
 function blind(g, x, y, z, w) { // rolled-up bamboo blind over a doorway
-  const r = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, w, 10), mat({ map: blindTex(), glow: 0.2 }));
+  const r = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, w, 10), once('slats', () => mat({ map: blindTex(), glow: 0.2 })));
   r.rotation.z = Math.PI / 2; put(g, r, x, y, z);
-  for (const s of [-1, 1]) put(g, box(0.02, 0.35, 0.02, mat({ color: '#b3301f' })), x + s * w * 0.35, y + 0.1, z + 0.08);
+  for (const s of [-1, 1]) put(g, box(0.02, 0.22, 0.02, timber()), x + s * w * 0.35, y + 0.01, z + 0.08);
 }
+// Pleats deepen below the rail. A tied panel narrows at waist height.
+function drape(width, height, material, tie = 0) {
+  const geo = new THREE.PlaneGeometry(width, height, 32, 12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const u = pos.getX(i) / width + 0.5, v = 0.5 - pos.getY(i) / height;
+    const pull = tie * Math.sin(v * Math.PI) ** 2;
+    pos.setX(i, pos.getX(i) * (1 - Math.abs(pull) * 0.64) + pull * width * 0.32);
+    pos.setZ(i, Math.sin(u * 10 * Math.PI) * (0.012 + v * 0.022));
+  }
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.userData.keepSeparate = true;
+  return mesh;
+}
+
 function gauzeBed(g, x, z, ry, y0, color, len = 2.1, dep = 1.4) {
   // Plain bed with hanging gauze curtains (蘅芜苑 青纱帐幔).
   const grp = new THREE.Group();
@@ -411,8 +453,10 @@ function gauzeBed(g, x, z, ry, y0, color, len = 2.1, dep = 1.4) {
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(grp, box(0.07, 2.2, 0.07, wood), sx * len / 2, 1.1, sz * dep / 2);
   put(grp, box(len + 0.1, 0.06, dep + 0.1, wood), 0, 2.2, 0);
   const gz = mat({ map: gauzeTex(color), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, glow: 0.3 });
-  for (const sz of [-1, 1]) { const c = plane(len, 1.7, gz); c.userData.keepSeparate = true; put(grp, c, 0, 1.3, sz * dep / 2); }
-  for (const sx of [-1, 1]) { const c = plane(dep, 1.7, gz); c.userData.keepSeparate = true; put(grp, c, sx * len / 2, 1.3, 0, Math.PI / 2); }
+  put(grp, drape(len, 1.7, gz), 0, 1.32, -dep / 2);
+  for (const sign of [-1, 1]) put(grp, drape(len * 0.41, 1.7, gz, sign), sign * len * 0.295, 1.32, dep / 2);
+  put(grp, drape(len, 0.21, gz), 0, 2.065, dep / 2 + 0.05);
+  for (const sx of [-1, 1]) { const c = drape(dep, 1.7, gz); put(grp, c, sx * len / 2, 1.32, 0, Math.PI / 2); }
   put(g, grp, x, y0, z, ry);
 }
 
@@ -431,18 +475,20 @@ const ROOMS = {
   xiaoxiang(g, dims) {
     const { w, d } = dims, bw = w / 3;
     const { y0, cy } = shell(g, dims, { floor: 'grey', ceiling: 'paper', wainscot: '#3d4a36' });
-    openDoor(g, dims, 3);
     blind(g, 0, cy - 0.1, d / 2 - 0.2, bw * 0.8);
     // 碧纱橱 between the bright centre bay and the two dark side bays
     for (const sx of [-1, 1]) {
-      partition(g, 'grid', sx * bw / 2, -d / 4 + 0.2, Math.PI / 2, d / 2 - 0.4, cy - y0, y0, '#2f5a58');
-      partition(g, 'grid', sx * bw / 2, d / 4 - 0.2, Math.PI / 2, d / 2 - 0.4, cy - y0, y0, '#2f5a58');
+      // 一明两暗，中留过道；原来两片隔断在 z=0 相接，把暗间封死。
+      const span = d / 2 - 0.87;
+      for (const end of [-1, 1]) partition(g, 'grid', sx * bw / 2, end * (0.65 + span / 2),
+        Math.PI / 2, span, cy - y0, y0, '#2f5a58');
+      put(g, box(0.09, 0.17, 1.3, timber()), sx * bw / 2, cy - 0.085, 0);
     }
     // centre bay: qin table and an ink landscape on the back wall
     slot(g, 'f_qinzhuo', 0, y0, -d / 2 + 0.75, 0, S('f_qinzhuo'));
-    scroll(g, 'xiaoxiang', 0, y0 + 1.75, -d / 2 + 0.17, 0, 0.8, 1.9);
+    scroll(g, 'xiaoxiang', 0, y0 + 1.62, -d / 2 + 0.18, 0, 0.74, 1.45);
     // east dark bay: study — desk under the front window, bookcases along the back
-    slot(g, 'f_shuan', bw, y0, d / 2 - 0.8, Math.PI, S('f_shuan'));
+    slot(g, 'f_shuan', bw, y0, d / 2 - 0.72, Math.PI / 2, S('f_shuan', { h: 1.15 }));
     slot(g, 'f_quanyi', bw, y0, d / 2 - 1.55, 0, S('f_quanyi'));
     slot(g, 'f_shujia', bw - 0.6, y0, -d / 2 + 0.45, 0, S('f_shujia'));
     slot(g, 'f_shujia', bw + 0.6, y0, -d / 2 + 0.45, 0, S('f_shujia'));
@@ -455,20 +501,20 @@ const ROOMS = {
   qiushuang(g, dims) {
     const { w, d } = dims;
     const { y0, cy } = shell(g, dims, { floor: 'jinzhuan', ceiling: 'paper' });
-    openDoor(g, dims, 3);
     blind(g, 0, cy - 0.1, d / 2 - 0.2, w / 3 * 0.8);
     slot(g, 'f_dashian', -0.6, y0, -0.4, 0, S('f_dashian'));
-    slot(g, 'ding', -0.4, y0 + 1.0, -0.5, 0, S('ding', { h: 0.38 }));
+    // 大案模型前部平面高约 0.82 m，避开后排笔筒与帖册。
+    slot(g, 'ding', -0.6, y0 + 0.82, -0.21, 0, S('ding', { h: 0.38 }));
     slot(g, 'f_quanyi', -0.6, y0, -1.45, 0, S('f_quanyi'));
     slot(g, 'f_huanang', 1.5, y0, -0.9, 0, S('f_huanang'));
     // 西墙上当中挂一大幅米襄阳《烟雨图》，左右挂一副对联
     const xw = -w / 2 + 0.17;
-    scroll(g, 'yanyu', xw, y0 + 1.8, 0, Math.PI / 2, 1.3, 2.6, { misty: true, w: 360, h: 720 });
+    scroll(g, 'yanyu', xw, y0 + 1.71, 0, Math.PI / 2, 1.2, 2.3, { misty: true, w: 360, h: 720 });
     // facing the west wall the viewer's right is -z: 上联 hangs there
-    couplet(g, '煙霞閒骨格', xw, y0 + 1.85, -1.3, Math.PI / 2, 2.2);
-    couplet(g, '泉石野生涯', xw, y0 + 1.85, 1.3, Math.PI / 2, 2.2);
+    couplet(g, '煙霞閒骨格', xw, y0 + 1.71, -1.1, Math.PI / 2, 2.1);
+    couplet(g, '泉石野生涯', xw, y0 + 1.71, 1.1, Math.PI / 2, 2.1);
     // 左边紫檀架大观窑大盘佛手；右边洋漆架白玉比目磬
-    slot(g, 'f_fopan', -w / 2 + 1.0, y0, -d / 2 + 0.6, 0, S('f_fopan'));
+    slot(g, 'f_fopan', -w / 2 + 1.05, y0, -d / 2 + 0.92, 0, S('f_fopan'));
     slot(g, 'f_qing', -w / 2 + 2.3, y0, -d / 2 + 0.6, 0, S('f_qing'));
     // 东边便设着卧榻，拔步床上悬着葱绿双绣花卉草虫的纱帐
     slot(g, 'f_babuchuang', w / 2 - 1.5, y0, -d / 2 + 1.35, -Math.PI / 2, S('f_babuchuang'));
@@ -478,13 +524,16 @@ const ROOMS = {
   hengwu(g, dims) {
     const { w, d } = dims;
     const { y0, cy } = shell(g, dims, { floor: 'grey', ceiling: 'paper', wainscot: null });
-    openDoor(g, dims, 5);
     // whiten the inner walls: an almost white plaster skin
     const snow = mat({ color: '#d4d1c6', glow: 0.02, roughness: 0.95 });
     put(g, plane(w - 0.34, cy - y0, snow), 0, y0 + (cy - y0) / 2, -d / 2 + 0.16);
     for (const sx of [-1, 1]) put(g, plane(d - 0.34, cy - y0, snow), sx * (w / 2 - 0.16), y0 + (cy - y0) / 2, 0, -sx * Math.PI / 2);
     slot(g, 'f_suan', 0, y0, -d / 2 + 0.75, 0, S('f_suan'));
-    for (const sx of [-1, 1]) put(g, new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.45, 12), mat({ color: '#e9e6dc' })), sx * 1.0, y0 + 0.225, -d / 2 + 1.4);
+    const porcelain = mat({ color: '#c9d0c3', roughness: 0.34 });
+    const stool = new THREE.LatheGeometry([[0, 0], [0.185, 0], [0.185, 0.045], [0.165, 0.06],
+      [0.215, 0.18], [0.215, 0.27], [0.165, 0.39], [0.185, 0.405], [0.185, 0.45], [0, 0.45]]
+      .map(([r, y]) => new THREE.Vector2(r, y)), 20);
+    for (const sx of [-1, 1]) put(g, new THREE.Mesh(stool, porcelain), sx, y0, -d / 2 + 1.4);
     gauzeBed(g, w / 2 - 1.6, -d / 2 + 1.0, 0, y0, '#9fbcc0', 2.0, 1.4);
   },
 
@@ -492,7 +541,6 @@ const ROOMS = {
   yihong(g, dims) {
     const { w, d } = dims, bw = w / 5;
     const { y0, cy } = shell(g, dims, { floor: 'bilu', ceiling: 'jingkou' });
-    openDoor(g, dims, 5);
     const H = cy - y0;
     // carved openwork partitions dividing the bays (四面皆是雕空玲珑木板)
     const motifs = ['cloud', 'pine', 'wan', 'cloud'];
@@ -505,8 +553,8 @@ const ROOMS = {
       }
     });
     // 多宝格 as partitions on the inner bays
-    slot(g, 'f_duobaoge', 1.5 * bw, y0, d / 4 - 0.1, -Math.PI / 2, S('f_duobaoge'));
-    slot(g, 'f_duobaoge', -1.5 * bw, y0, d / 4 - 0.1, Math.PI / 2, S('f_duobaoge'));
+    slot(g, 'f_duobaoge', 1.5 * bw, y0, d / 4 + 0.52, -Math.PI / 2, S('f_duobaoge'));
+    slot(g, 'f_duobaoge', -1.5 * bw, y0, d / 4 + 0.52, Math.PI / 2, S('f_duobaoge'));
     // 满墙满壁，皆系随依古董玩器之形抠成的槽子 — the back wall of the centre three bays
     const aw = plane(bw * 3 - 0.3, H * 0.6, mat({ map: antiqueWallTex(), glow: 0.3 }));
     aw.userData.keepSeparate = true; put(g, aw, 0, y0 + H * 0.55, -d / 2 + 0.17);
@@ -514,18 +562,29 @@ const ROOMS = {
     const lady = plane(0.9, 2.2, mat({ map: ladyTex(), glow: 0.3 })); lady.userData.keepSeparate = true;
     put(g, lady, 0, y0 + 1.25, -d / 2 + 0.19);
     // 玻璃大镜 in a zitan board wall (west inner bay)
-    slot(g, 'f_jingzi', -bw, y0, -d / 2 + 0.5, 0, S('f_jingzi'));
+    slot(g, 'f_jingzi', -bw, y0, -d / 2 + 0.64, Math.PI / 2, S('f_jingzi', { len: 1.65 }));
     // 最精致的床帐 (east inner bay) and the incense 鼎 with its cover
     slot(g, 'f_babuchuang', 2 * bw - 0.2, y0, -d / 2 + 1.4, -Math.PI / 2, S('f_babuchuang'));
     slot(g, 'ding', bw * 0.6, y0, 0.6, 0, S('ding', { h: 0.55 }));
     // 葱绿撒花软帘 on the small inner door
-    const curtain = plane(1.0, 2.1, mat({ map: gauzeTex('#5f8f4a'), side: THREE.DoubleSide, glow: 0.3 }));
-    curtain.userData.keepSeparate = true; put(g, curtain, -bw * 2 + 0.2, y0 + 1.05, -d / 2 + 0.9, Math.PI / 2);
+    // 挂在西侧隔断和多宝格之间，挽起帘脚让出中央通道。
+    const curtain = mat({ map: gauzeTex('#648659'), transparent: true, opacity: 0.78,
+      side: THREE.DoubleSide, depthWrite: false, glow: 0.24 });
+    const jamb = -bw * 1.5;
+    put(g, box(0.11, 0.12, 1.84, timber()), jamb, y0 + 2.16, 0.785);
+    for (const sign of [-1, 1]) put(g, drape(0.35, 2.08, curtain, -sign),
+      jamb, y0 + 1.06, 0.785 + sign * 0.70, Math.PI / 2);
     // 锦笼纱罩: a pair of silk-shaded table lamps (emissive)
     for (const sx of [-1, 1]) {
       const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.45, 8), mat({ color: '#f2d8a0', glow: 1.2 }));
-      put(g, lamp, sx * bw * 0.7, y0 + 1.2, -d / 2 + 0.6);
-      put(g, box(0.5, 0.95, 0.4, mat({ color: '#4a2416' })), sx * bw * 0.7, y0 + 0.475, -d / 2 + 0.6);
+      put(g, lamp, sx * bw * 0.64, y0 + 1.175, -d / 2 + 0.6);
+      const stand = put(g, new THREE.Group(), sx * bw * 0.64, y0, -d / 2 + 0.6);
+      for (const dx of [-0.18, 0.18]) for (const dz of [-0.16, 0.16])
+        put(stand, box(0.045, 0.89, 0.045, timber()), dx, 0.445, dz);
+      put(stand, box(0.5, 0.06, 0.46, timber()), 0, 0.92, 0);
+      put(stand, box(0.4, 0.04, 0.36, timber()), 0, 0.22, 0);
+      for (const [y, r] of [[0.96, 0.225], [1.39, 0.188]])
+        put(stand, new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.025, 8), gilt()), 0, y, 0);
     }
   },
 
@@ -533,8 +592,16 @@ const ROOMS = {
   daoxiang(g, dims) {
     const { w, d } = dims;
     const { y0 } = shell(g, dims, { floor: 'earth', ceiling: null, wainscot: null });
-    openDoor(g, dims, 3);
-    const mat2 = mat({ color: '#b9a36a', roughness: 1 }); // 草席
+    openHut(g, dims);
+    // 草席以经纬交织，周边压暗色包边。
+    const [reed, ctx] = canvas(768, 512);
+    ctx.fillStyle = '#ab8e5c'; ctx.fillRect(0, 0, 768, 512);
+    for (let j = 0; j < 64; j++) for (let i = 0; i < 96; i++) {
+      ctx.fillStyle = (i + j) % 2 ? '#bfa671' : '#c6ae7d';
+      ctx.fillRect(i * 8, j * 8, (i + j) % 2 ? 7 : 8, (i + j) % 2 ? 8 : 7);
+    }
+    ctx.strokeStyle = '#765939'; ctx.lineWidth = 12; ctx.strokeRect(6, 6, 756, 500);
+    const mat2 = mat({ map: tex(reed), roughness: 1 });
     const mt2 = plane(2.4, 1.6, mat2); mt2.rotation.x = -Math.PI / 2; put(g, mt2, 0, y0 + 0.02, 0);
     slot(g, 'f_muta', -w / 2 + 1.6, y0, -d / 2 + 0.8, 0, S('f_muta'));
     const wood = mat({ color: '#8a6a44', roughness: 0.9 });
@@ -546,40 +613,50 @@ const ROOMS = {
     put(g, t, 0.6, y0, -0.3);
     // 蓑衣斗笠, 锄头 on the back wall
     const straw = mat({ color: '#9c8452', roughness: 1 });
-    const cape = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 10, 1, true), straw); put(g, cape, w / 2 - 1.2, y0 + 1.35, -d / 2 + 0.4);
-    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.18, 14), straw); put(g, hat, w / 2 - 1.2, y0 + 2.0, -d / 2 + 0.4);
+    const cape = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 10, 1, true), straw); cape.scale.z = 0.45; put(g, cape, w / 2 - 1.2, y0 + 1.35, -d / 2 + 0.4);
+    put(g, box(0.07, 0.07, 0.35, wood), w / 2 - 1.2, y0 + 1.9, -d / 2 + 0.32);
+    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.18, 14), straw); hat.scale.z = 0.76; put(g, hat, w / 2 - 1.2, y0 + 2.0, -d / 2 + 0.4);
     const hoe = new THREE.Group(); put(hoe, box(0.04, 1.5, 0.04, wood), 0, 0.75, 0); put(hoe, box(0.22, 0.14, 0.03, mat({ color: '#555' })), 0.06, 1.45, 0.03);
-    hoe.rotation.z = 0.12; put(g, hoe, w / 2 - 2.0, y0 + 0.2, -d / 2 + 0.25, 0);
+    hoe.rotation.z = 0.12; put(g, hoe, w / 2 - 2.0, y0 + 0.012, -d / 2 + 0.25, 0);
   },
 
   // 顾恩思义殿: 帘卷虾须，毯铺鱼獭，鼎飘麝脑之香，屏列雉尾之扇
   zhengdian(g, dims) {
     const { w, d } = dims;
     const { y0, cy } = shell(g, dims, { floor: 'jinzhuan', ceiling: 'jingkou' });
-    openDoor(g, dims, 7);
     // two rows of interior 金柱
     const colM = mat({ color: '#8e2b20', roughness: 0.5, glow: 0.15 });
+    const stone = mat({ color: '#c6beaa' });
+    for (const z of [-d / 6, d / 6]) {
+      put(g, box(w - 0.32, 0.26, 0.38, timber()), 0, cy - 0.18, z);
+      put(g, box(w - 0.32, 0.035, 0.4, gilt()), 0, cy - 0.295, z);
+    }
     for (const z of [-d / 6, d / 6]) for (let i = 1; i < 7; i++) {
       const c = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, cy - y0, 14), colM);
       put(g, c, -w / 2 + i * (w / 7), y0 + (cy - y0) / 2, z);
-      put(g, new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.25, 14), mat({ color: '#d6d2c4' })), -w / 2 + i * (w / 7), y0 + 0.125, z);
+      put(g, new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.25, 14), stone), -w / 2 + i * (w / 7), y0 + 0.125, z);
     }
     // throne with screen on a low dais
     put(g, box(6, 0.3, 3.2, mat({ color: '#6b2a1c', roughness: 0.5 })), 0, y0 + 0.15, -d / 2 + 2.2);
+    put(g, box(6.04, 0.04, 3.24, gilt()), 0, y0 + 0.255, -d / 2 + 2.2);
+    put(g, box(2.46, 0.15, 0.34, timber()), 0, y0 + 0.075, -d / 2 + 3.97);
     slot(g, 'f_baozuo', 0, y0 + 0.3, -d / 2 + 2.0, 0, S('f_baozuo'));
     // 屏列雉尾之扇: a pair of ceremonial pheasant-feather fans
     for (const sx of [-1, 1]) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3.4, 8), mat({ color: '#b3301f' }));
       put(g, pole, sx * 2.9, y0 + 1.7, -d / 2 + 2.2);
       const fan = plane(1.6, 1.6, mat({ map: featherFanTex(), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide, glow: 0.3 }));
-      fan.userData.keepSeparate = true; put(g, fan, sx * 2.9, y0 + 3.6, -d / 2 + 2.2);
+      fan.userData.keepSeparate = true; put(g, fan, sx * 2.9, y0 + 3.4, -d / 2 + 2.2);
     }
     // 毯铺鱼獭: red carpet from the door to the dais
     const ct = carpetTex();
-    const rug = plane(4.2, d - 3.6, mat({ map: ct, roughness: 1, glow: 0.18 })); rug.rotation.x = -Math.PI / 2; rug.rotation.z = Math.PI / 2;
-    rug.geometry.rotateZ(0); put(g, rug, 0, y0 + 0.02, 1.4);
+    // 纹样长边沿中轴，毯缘避开柱础，前端止于门槛内侧。
+    const start = -d / 2 + 4.14, end = d / 2 - 0.25;
+    const rug = plane(end - start, 2.56, mat({ map: ct, roughness: 1, glow: 0.18 }));
+    rug.geometry.rotateZ(Math.PI / 2); rug.rotation.x = -Math.PI / 2;
+    put(g, rug, 0, y0 + 0.024, (start + end) / 2);
     // 鼎飘麝脑之香
-    slot(g, 'ding', 0, y0, -d / 2 + 4.6, 0, S('ding', { h: 1.2 }));
+    slot(g, 'ding', 0, y0 + 0.024, -d / 2 + 5.1, 0, S('ding', { h: 1.2 }));
     // floor-standing palace lanterns
     for (const sx of [-1, 1]) {
       const lg = new THREE.Group();
@@ -587,6 +664,11 @@ const ROOMS = {
       put(lg, new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.6, 6), mat({ color: '#f2d090', glow: 1.3 })), 0, 2.1, 0);
       put(lg, new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 6), mat({ color: '#c9a04a' })), 0, 2.44, 0);
       put(lg, new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 6), mat({ color: '#c9a04a' })), 0, 1.78, 0);
+      put(lg, new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.32, 0.16, 12), timber()), 0, 0.08, 0);
+      for (let i = 0; i < 6; i++) {
+        const a = Math.PI * i / 3;
+        put(lg, box(0.03, 0.6, 0.03, timber()), Math.sin(a) * 0.32, 2.1, Math.cos(a) * 0.32, a);
+      }
       put(g, lg, sx * 4.4, y0, -d / 2 + 3.4);
     }
     // 帘卷虾须: rolled fine bamboo blinds over every front bay
@@ -649,4 +731,37 @@ export async function placeInteriorModels(root, scene) {
     group.add(holder);
   }));
   return group;
+}
+
+// 第七十五回，厅前平台“凡桌椅形式皆是圆的”。侧席让出中间赏月的视线。
+export function moonFeast(g) {
+  const porcelain = once('moon-ware', () => mat({color:'#b8d4ca',roughness:0.25}));
+  const lacquer = once('moon-lacquer', () => mat({color:'#662518',roughness:0.4}));
+  function round(parent,x,y,z,r,h,m,base=r) {
+    return put(parent,new THREE.Mesh(new THREE.CylinderGeometry(r,base,h,24),m),x,y+h/2,z);
+  }
+  for (const side of [-1,1]) {
+    const seat = put(g,new THREE.Group(),side*4.25,0.6,6.2);
+    round(seat,0,0.7,0,0.91,0.07,lacquer).userData.furnitureRadius = 0.91;
+    round(seat,0,0.68,0,0.88,0.02,gilt());
+    round(seat,0,0.56,0,0.78,0.12,timber(),0.72);
+    round(seat,0,0.77,0,0.22,0.045,porcelain,0.15);
+    for(let j=0;j<6;j++) {
+      const a=j*Math.PI/3, x=Math.cos(a), z=Math.sin(a);
+      round(seat,x*0.61,0,z*0.61,0.051,0.57,timber(),0.037);
+      const stool=put(seat,new THREE.Group(),x*1.27,0,z*1.27);
+      round(stool,0,0,0,0.17,0.07,timber(),0.22);
+      round(stool,0,0.07,0,0.17,0.31,lacquer,0.15);
+      round(stool,0,0.38,0,0.23,0.055,timber()).userData.furnitureRadius=0.23;
+      round(seat,x*0.69,0.77,z*0.69,0.085,0.018,porcelain,0.065);
+      round(seat,x*0.69,0.788,z*0.69,0.055,0.062,porcelain,0.031);
+      round(seat,x*0.124,0.815,z*0.124,0.054,0.026,gilt());
+    }
+  }
+  // Folded screen set back within the central bay, away from the front steps.
+  for(let j=0;j<6;j++) {
+    const leaf=partition(g,j%2?'pine':'cloud',(j-2.5)*0.57,-1.12,
+      (j%2?1:-1)*0.33,0.60,1.92,0.6,'#522c20',true);
+    leaf.userData.screenWidth=0.60;
+  }
 }

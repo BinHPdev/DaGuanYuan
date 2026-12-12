@@ -107,6 +107,17 @@ export function collectColliders(root) {
   };
   for (const owner of colliderOwners) {
     owner.traverse((o) => {
+      const {furnitureRadius:r,screenWidth:w}=o.userData;
+      if (r || w) {
+        const n=r ? 12 : 1;
+        let prev;
+        for (let i=0;i<=n;i++) {
+          const a=i*2*Math.PI/n;
+          v.set(r ? r*Math.cos(a) : (i-0.5)*w,0,r ? r*Math.sin(a) : 0).applyMatrix4(o.matrixWorld);
+          if (prev) segs.push([...prev,v.x,v.z]);
+          prev=[v.x,v.z];
+        }
+      }
       if (!o.isMesh || o.geometry.type !== 'BoxGeometry') return;
       const p = o.geometry.parameters;
       // wall bodies and hall platforms are the tallest/largest boxes; use thick boxes only

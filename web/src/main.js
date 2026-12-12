@@ -1,6 +1,6 @@
 import { makeGuide } from './guide.js';
 import { buildSigns } from './wayfinding.js';
-import { route } from './gardenRoute.js';
+import { route, arrivals } from './gardenRoute.js';
 import { buildWalkMap } from './walk.js';
 import { setupPeople } from './people.js';
 import * as THREE from 'three';
@@ -768,7 +768,7 @@ const mmBase = document.createElement('canvas'); mmBase.width = MMW; mmBase.heig
   g.beginPath(); g.ellipse(sx(pd.cx), sz(pd.cz), pd.rx * (MMW - pad * 2) / 360, pd.rz * (MMH - pad * 2) / 300, 0, 0, 7); g.fill();
   g.strokeStyle = '#3a3a34'; g.lineWidth = 2; g.strokeRect(sx(-180), sz(-150), sx(180) - sx(-180), sz(150) - sz(-150));
   g.beginPath();
-  route.forEach(([x,z],i) => i ? g.lineTo(sx(x),sz(z)) : g.moveTo(sx(x),sz(z)));
+  route.forEach(([x,z],i) => i && !arrivals.has(i) ? g.lineTo(sx(x),sz(z)) : g.moveTo(sx(x),sz(z)));
   g.strokeStyle = '#faf0c9'; g.lineWidth = 4; g.stroke();
   g.strokeStyle = '#946636'; g.lineWidth = 1.4; g.stroke();
   for (const p of L.places) {
@@ -783,6 +783,7 @@ function drawMinimap() {
   if (guide.active) {
     mx.beginPath(); mx.moveTo(sx(camera.position.x), sz(camera.position.z));
     for (let n=1; n<=30; n++) {
+      if (guide.crosses(guide.distance,guide.distance+n)) break;
       const [x,z] = guide.sample(Math.min(guide.length,guide.distance+n));
       mx.lineTo(sx(x),sz(z));
     }

@@ -48,3 +48,6 @@ dev server 热更新导致页面重载时，run.mjs 会自动等待场景重新�
 
 - 在 web 目录运行 `npx vite --port 5291`，从仓库根目录运行 `node loop/survey.mjs http://localhost:5291/`。此项需要开发服务器和本地 Chrome，独立于构建监听。模拟走完全程并检查高度、碰撞及未合批场景中不同身高处的遮挡，输出异常所在的线段。射线检查不包括实例化物件。
 - 修改路线后在根目录运行 `node loop/route-map.mjs`，从游园坐标重新生成 docs/r3/route.svg。
+
+- `node loop/rooms.mjs` 启动独立的本机 Vite 服务和 Chrome，拍摄六处室内样板到 runs/rooms-*，供检查摆设比例和门窗。样板使用独立光照。
+- 全园路线的虚线段不计步行里程。survey 会报告连续 3 米内的最大高差和位置，避免只检查单步时漏掉长陡坡。桥拱和实际踏步也计入，需结合截图复核。

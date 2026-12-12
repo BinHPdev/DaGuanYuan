@@ -32,10 +32,10 @@ return walls.length;
 });
 console.log('walls',info);
 const result=await p.evaluate(async()=>{
- const {route,stops}=await import('/src/gardenRoute.js');
+ const {route,stops,arrivals}=await import('/src/gardenRoute.js');
  const {makeGuide}=await import('/src/guide.js');
  const controls=document.createElement('div');
- controls.innerHTML='<strong></strong><select></select><button class="play"></button><button class="speed"></button><input type="range"><button class="exit"></button>';
+ controls.innerHTML='<strong></strong><select></select><button class="play"></button><button class="speed"></button><input type="range"><button class="next"></button><button class="exit"></button>';
  const camera=new T.PerspectiveCamera(),walk={yaw:0,pitch:0};
  const guide=makeGuide(route,map.floor,1.6,camera,walk,controls);
  guide.start();
@@ -49,10 +49,17 @@ const result=await p.evaluate(async()=>{
  if(guide.distance!==guide.length||seen.size!==stops.length||camera.position.distanceTo(new T.Vector3(0,map.floor(0,160)+1.6,160))>0.1)
    throw new Error('Walk did not return to the gate after visiting all stations');
  const issues=[],stats={frames,stations:seen.size};
+ // Catch sustained grades even when no individual step exceeds the step limit.
+ let steepest=0;
+ for(let d=3;d<=guide.length;d+=0.25){
+   if(guide.crosses(d-3,d)) continue;
+   const rise=Math.abs(map.floor(...guide.sample(d))-map.floor(...guide.sample(d-3)));
+   if(rise>steepest){steepest=rise;stats.steepest=[d,+rise.toFixed(3),guide.sample(d)]}
+ }
  let previous=null;
  for(let d=0;d<=guide.length;d+=0.025){
    const [x,z]=guide.sample(d),y=map.floor(x,z);
-   if(y===null || (previous!==null && Math.abs(y-previous)>0.205))
+   if(y===null || (previous!==null && !guide.crosses(d-0.025,d) && Math.abs(y-previous)>0.205))
      issues.push(['floor',d,x,z,previous,y]);
    previous=y;
  }
@@ -60,6 +67,7 @@ const result=await p.evaluate(async()=>{
  const ray=new T.Raycaster(),p=new T.Vector3(),dir=new T.Vector3();
  const end=new T.Vector3();
  for(let i=1;i<route.length;i++){
+  if(arrivals.has(i)){last=null;continue}
   const [x,z]=route[i-1],[u,v]=route[i],len=Math.hypot(u-x,v-z),n=Math.ceil(len/.10);
   const errors=new Map();
   for(let j=1;j<=n;j++){

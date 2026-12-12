@@ -12,7 +12,7 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![正门近景](docs/r3/wide.jpg)
 
-- 「全园 · 自动漫步」从正门出发，经沁芳亭走遍 27 处景点、32 个停靠点，最后回到正门。可暂停、变速、选站或随时接手。[全园步行图](docs/r3/route.svg)
+- 「全园 · 自动漫步」从正门出发，经沁芳亭游览 27 处景点、32 个停靠点，最后回到正门。陡坡处自动转场，也可按「下一景」直达观景位。[全园步行图](docs/r3/route.svg)
 - 「各处近看」直达 27 处景点。F 切换第一人称，WASD 行走，拖动环顾。
 - 「人物设置」可选纯园景、日常起居、原著片段或单独回目。选人前往，靠近按 E 交谈。
 - [构建后自动巡检](loop/README.md)覆盖路线、分层和对话。

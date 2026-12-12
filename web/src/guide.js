@@ -1,4 +1,4 @@
-import { stops } from './gardenRoute.js';
+import { stops, arrivals } from './gardenRoute.js';
 import layout from './layout.json';
 
 // Distances in metres. Stay on each surveyed segment, turning the head ahead
@@ -6,8 +6,10 @@ import layout from './layout.json';
 export function makeGuide(points, floor, eye, camera, walk, controls) {
   const ends = [0];
   for (let i = 1; i < points.length; i++) {
-    ends.push(ends[i-1] + Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+    ends.push(ends[i-1] + (arrivals.has(i) ? 0 : Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1])));
   }
+  const cuts = Array.from(arrivals, i => ends[i]);
+  const crosses = (a,b) => cuts.some(d => a < d && b >= d);
   const length = ends.at(-1);
   const stations = stops.map(({id,index,focus}) => {
     const place = focus || layout.places.find(p => p.id === id);
@@ -16,7 +18,7 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
   function sample(d) {
     d = Math.min(length,Math.max(0,d));
     let i = 1;
-    while (i < ends.length - 1 && ends[i] < d) i++;
+    while (i < ends.length - 1 && ends[i] <= d) i++;
     const k = (d - ends[i-1]) / (ends[i] - ends[i-1]);
     return points[i].map((v,j) => v*k + points[i-1][j]*(1-k));
   }
@@ -32,6 +34,7 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
     const {x,z} = camera.position;
     let best = Infinity, at = 0;
     for (let i=1;i<points.length;i++) {
+      if (arrivals.has(i)) continue;
       const [a,b] = points[i-1], dx = points[i][0]-a, dz = points[i][1]-b;
       const t = Math.max(0,Math.min(1,((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz)));
       const d = ends[i-1]+t*(ends[i]-ends[i-1]);
@@ -60,8 +63,10 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
     if (y === null) { pause(); title.textContent = '前方无路'; return; }
     const target = stations[station];
     const remaining = (target?.at ?? length) - distance;
-    const [ax,az] = sample(distance - 0.35);
-    const [bx,bz] = sample(distance + 2.5);
+    const lower = cuts.findLast(d=>d<=distance) ?? 0;
+    const upper = cuts.find(d=>d>distance) ?? Infinity;
+    const [ax,az] = sample(Math.max(lower,distance - 0.35));
+    const [bx,bz] = sample(Math.min(upper-0.001,distance + 2.5));
     let yaw = Math.atan2(ax-bx,az-bz);
     const rise = (floor(bx,bz) ?? y) - y;
     let pitch = Math.max(-0.28, Math.min(0.19, Math.atan2(rise,3.5) - 0.055));
@@ -89,6 +94,7 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
     bar.value = distance;
     if (select.selectedIndex !== station) select.selectedIndex = station;
     title.textContent = hold > 0 && !turning ? '驻足' : '余 '+Math.round(remaining)+' 米';
+    if (!hold && upper < distance+5) title.textContent = '即将转场';
     if (distance >= length) { title.textContent = '已回园门'; pause(); }
   }
   function seek(metres) {
@@ -101,9 +107,19 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
   play.onclick = () => playing ? pause() : resume();
   speed.onclick = () => { rate = rate === 1 ? 2 : rate === 2 ? 4 : 1; speed.textContent = rate+'×'; };
   bar.oninput = () => { seek(Number(bar.value)); pause(); };
+  function arrive(i) {
+    const at = stations[i]?.at ?? length;
+    seek(at);
+    if (at < length) { hold = 3/Math.sqrt(rate); title.textContent = '驻足'; }
+    if (!playing) pause();
+  }
+  get('.next').onclick = () => {
+    const next = distance >= length ? 0 : stations.findIndex(s=>s.at>distance+0.01);
+    arrive(next<0 ? stations.length : next);
+  };
   select.onchange = () => {
     const i = select.selectedIndex;
-    seek((stations[i]?.at ?? length)-8);
+    arrive(i);
     select.blur();
   };
   get('.exit').onclick = stop;
@@ -111,7 +127,7 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
     get active() { return !controls.hidden; },
     get playing() { return playing; },
     get distance() { return distance; },
-    length, stations, sample, pause, stop, seek,
+    length, stations, crosses, sample, pause, stop, seek,
     start(fromWalk = false) { controls.hidden = false; seek(fromWalk ? rejoin() : 0); resume(); },
     tick(dt) {
       if (!playing) return;
@@ -120,13 +136,20 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
         if (!hold && !turning) {
           station++;
           const [a,b] = sample(distance-1), [x,z] = sample(distance+1);
-          turning = Math.hypot(a-x,b-z)<1.35;
+          turning = !crosses(distance-1,distance+1) && Math.hypot(a-x,b-z)<1.35;
           if (turning) hold = 2;
         }
       } else {
         turning = false;
         const next = stations[station]?.at ?? length;
+        const before = distance;
         distance = Math.min(next, distance + 1.55 * rate * dt);
+        if (crosses(before,distance)) {
+          apply(0);
+          if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+            document.querySelector('canvas.gl')?.animate([{opacity:0.1},{opacity:1}],{duration:480});
+          return;
+        }
         if (distance === next && next < length) hold = 3/Math.sqrt(rate);
       }
       apply(dt);

@@ -1,4 +1,5 @@
 import { paths } from './paths.js';
+import { clearLanding, clearHall, herbBed, reedBed, crownLevel, bambooHeight } from './planting.js';
 // Instanced vegetation: species from the text (翠竹, 垂柳, 梨花, 西府海棠, 芭蕉, 杏花, 红梅, 青松, 梧桐, 芦苇, 荷叶 …).
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -1043,10 +1044,34 @@ export function buildFlora(requests, exclusions) {
   const onLand = (x, z) => waterDepthMetric(x, z) < -1.5;
 
   const pathNear = (x, z) => { let d = Infinity; for (const p of paths) d = Math.min(d, polyDist(x, z, p)); return d; };
-  function emit(type, x, z, { y, scale = 1, onTop = 0, rot = 0 } = {}) {
-    if (y == null && type !== 'haitang' && pathNear(x,z) < (LAND_TREE.has(type) ? 1.68 : 1.16)) return;
+  const trees = new Map();
+  function emit(type, x, z, { y, scale = 1, onTop = 0 } = {}) {
+    const tree = LAND_TREE.has(type);
+    if (y == null && !onTop && type !== 'haitang' && pathNear(x,z) < (tree ? 1.68 : type === 'reed' ? 1.9 : 1.16)) return;
+    let yaw = rnd() * Math.PI * 2;
+    if (y == null && !clearLanding(x, z)) return;
+    if (tree) {
+      if (!clearHall(x, z) || Math.abs(z) > L.bounds.z[1] - 1) return;
+      // Reserve trunk space, allowing the upper crowns to interlock. Designed
+      // courtyard requests arrive before the background woodland.
+      const ix = Math.floor(x / 6), iz = Math.floor(z / 6);
+      const radius = Math.min(3, scale * (type === 'willow' ? 2.68 : 0.42 * CROWN[type]));
+      for (let i = ix - 1; i <= ix + 1; i++) for (let j = iz - 1; j <= iz + 1; j++) {
+        const list = trees.get(i * 128 + j);
+        if (list?.some(([a, b, r]) => (x - a) ** 2 + (z - b) ** 2 < (r + radius) ** 2)) return;
+      }
+      const cell = ix * 128 + iz;
+      if (!trees.has(cell)) trees.set(cell, []);
+      trees.get(cell).push([x, z, radius]);
+      if (type === 'willow' && waterDepthMetric(x, z) > -7) {
+        // Lean the old willows over the water, away from the bank path.
+        const dx = waterDepthMetric(x + 1, z) - waterDepthMetric(x - 1, z);
+        const dz = waterDepthMetric(x, z + 1) - waterDepthMetric(x, z - 1);
+        yaw = Math.atan2(-dz, dx) + 0.14 * (yaw - Math.PI);
+      }
+    }
     const yy = y ?? heightAt(x, z) + onTop;
-    Q.setFromAxisAngle(up, rnd() * Math.PI * 2);
+    Q.setFromAxisAngle(up, yaw);
     // The single specimen in 怡红院 has a designed height, independent of scatter jitter.
     S.setScalar(type === 'haitang' ? 1 : scale);
     Pv.set(x, yy - (LAND_TREE.has(type) ? 0.15 : 0), z);
@@ -1081,6 +1106,13 @@ export function buildFlora(requests, exclusions) {
       const t = req.type;
       if (t === 'lotus') { if (waterDepthMetric(x, z) > 2) emit(t, x, z, { y: 0.04, scale: 0.6 + rnd() * 0.7 }); continue; }
       if (t === 'petals') { if (waterDepthMetric(x, z) > 0.5) emit(t, x, z, { y: 0.03, scale: 0.6 + rnd() * 0.6 }); continue; }
+      if (t === 'vines' && req.onTop) {
+        const y = crownLevel(x, z);
+        if (y !== null) emit(t, x, z, { y, scale: 0.8 + rnd() * 0.5 });
+        continue;
+      }
+      if (t === 'vines' && !herbBed(x, z)) continue;
+      if (t === 'reed' && !reedBed(x, z)) continue;
       if (!onLand(x, z) && !req.onTop) continue;
       if (req.clear && blocked(x, z, 0)) continue;
       if (t === 'bamboo') { emit(t, x, z, { scale: 0.8 + rnd() * 0.5 }); continue; }
@@ -1455,7 +1487,8 @@ function bambooMeshes(mats) {
     // each culm leans its own way (a few degrees), heights/diameters vary per culm
     const a = rnd() * Math.PI * 2; ax.set(Math.cos(a), 0, Math.sin(a));
     tilt.setFromAxisAngle(ax, rnd() * 0.12);
-    const sc = 0.82 + rnd() * 0.32;
+    // Stagger the shorter courtyard shoots under the mature outer bamboo.
+    const sc = bambooHeight(p.x, p.z) * (0.8 + rnd() * 0.2 + 0.35 * (s.x - 0.8));
     p.y -= 0.05;
     groups[Math.floor(rnd() * 3)].push(new THREE.Matrix4().compose(p, tilt.multiply(q), s.setScalar(sc)));
   }

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import L from './layout.json';
 import * as A from './arch.js';
 import { MAT } from './arch.js';
-import { heightAt, waterDepthMetric, polyDist } from './terrain.js';
+import { heightAt, waterDepthMetric, polyDist, PAVE } from './terrain.js';
 import { rockVariants, rockMaterial } from './rocks.js';
 import { triplanarPBR } from './pbr.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -238,16 +238,24 @@ export function buildBankRocks() {
       add(jx, jz, s, Math.max(heightAt(jx, jz), 0.2) - s * 0.25, 0.7);
     }
   }
-  // scattered garden stones off the paths: a few standing Taihu pieces among low ones
-  for (let i = 0; i < 300; i++) {
-    const x = (rnd() * 2 - 1) * 172, z = (rnd() * 2 - 1) * 142;
-    if (waterDepthMetric(x, z) > -2) continue;
-    let near = Infinity; for (const pth of paths) near = Math.min(near, polyDist(x, z, pth));
-    if (near < 2.5 || near > 9) continue;
-    if (skip(x, z)) continue;
-    const stand = rnd() < 0.25;
-    const s = stand ? 0.45 + rnd() * 0.4 : 0.35 + rnd() * 0.6;
-    add(x, z, s, heightAt(x, z) - 0.08, stand ? 1.6 + rnd() * 0.8 : 0.6, stand ? Math.floor(rnd() * 4) : undefined);
+  // 路旁置石：以一峰为主，低石顺坡收脚。只在转折处点景，院内由各院单独布置。
+  const outcrops = [
+    // x, z, bearing of the receding stones, scale
+    [-29, 71, 0.4, 1.05], [-84, 76, 2.1, 0.74], [-116, -19, 0.6, 0.84],
+    [-139, -45, 1.9, 1.12], [-89, -78, 0.3, 1.15], [-69, -85, 2.3, 1.25],
+    [-56, -74, 0.4, 0.92], [53, -81, 0.34, 0.88], [83, -104, 0.6, 1.04],
+    [111, -132, 2.6, 0.82], [123, -45, 0.7, 1.14], [94, 10, 0.5, 0.8],
+    [67, 35, 2.9, 0.92], [34, 53, 1.1, 1.13], [-44, 42, 2.8, 0.76],
+  ];
+  for (const [cx, cz, angle, scale] of outcrops) {
+    const c = Math.cos(angle), t = Math.sin(angle);
+    for (const [a,b,size,aspect] of [[0,0,1,1.65],[1.12,0.28,0.77,0.93],[-0.74,0.7,0.58,0.68],[1.94,0.12,0.45,0.58]]) {
+      const x = cx + scale*(c*a-t*b), z = cz + scale*(t*a+c*b);
+      if (skip(x,z) || waterDepthMetric(x,z)>-2 ||
+          PAVE.some(([u,v,w,d])=>Math.abs(x-u)<w+2 && Math.abs(z-v)<d+2)) continue;
+      const radius = size * scale;
+      add(x,z,radius,heightAt(x,z)-radius*0.16,aspect);
+    }
   }
   const group = new THREE.Group(); group.name = 'bankRocks';
   const mat = rockMaterial();

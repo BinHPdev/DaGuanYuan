@@ -55,6 +55,19 @@ B.qinfangzha = (p, g) => {
   label(p, 10);
 };
 
+// Flush planting beds in paved courts. Stone edging leaves a low lip above the soil.
+const loam = triplanarPBR(new THREE.MeshStandardMaterial({ roughness: 1 }), 'forest_ground_06', { scale: 0.7 });
+function treeBed(g, x, z, w, d) {
+  const soil = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), loam);
+  soil.position.set(x, 0.06, z); g.add(soil);
+  for (const side of [-1, 1]) {
+    const front = new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.21, 0.14), MAT.stone);
+    front.position.set(x, 0.105, z + side * (d / 2 + 0.07)); g.add(front);
+    const end = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.21, d), MAT.stone);
+    end.position.set(x + side * (w / 2 + 0.07), 0.105, z); g.add(end);
+  }
+}
+
 B.yihong = (p, g) => {
   const { w, d } = p;
   // 粉墙环护
@@ -74,13 +87,16 @@ B.yihong = (p, g) => {
   furnish('yihong', main, { w: 17, d: 8, h: 3.8, platform: 0.6 });
   main.position.z = -6; g.add(collide(main));
   // the 抱厦 is the facade one sees, so the '怡紅快綠' board hangs on its 额枋
-  const baosha = A.hall({ w: 7, d: 3.4, h: 3.3, bays: 3, roofType: 'juanpeng', frontOpen: true, backWall: false, sideWalls: false, platform: 0.6, lanterns: false, paint: 'su', plaque: p.plaque });
+  const baosha = A.hall({ w: 10, d: 3.4, h: 3.3, bays: 5, roofType: 'juanpeng', frontOpen: true, backWall: false, sideWalls: false, platform: 0.6, lanterns: false, paint: 'su', plaque: p.plaque });
   baosha.position.z = -6 + 4 + 1.6; g.add(baosha);
   // 一边种着数本芭蕉，那一边乃是一棵西府海棠
-  addFlora(p, 'banana', -5.5, 4, 6, 2.2);
-  addFlora(p, 'haitang', 5.5, 4.5, 1, 0.1);
-  addProp(p, 'shizu', -1.5, 6.5, 1.8, 0.4);
-  addProp(p, 'shizu', 2.5, 8.5, 1.3, 2.2);
+  treeBed(g, -7, 5, 4.8, 3.5);
+  treeBed(g, 6.4, 5.2, 3.6, 3.6);
+  for (const [x, z] of [[-8.5,4.1], [-7.2,4.6], [-6,4], [-8.1,5.8], [-6.8,6]]) addFlora(p, 'banana', x, z, 1, 0.16);
+  addFlora(p, 'haitang', 6.4, 5.2, 1, 0.1);
+  addProp(p, 'shizu', -5.4, 5.9, 1.8, 0.4);
+  addProp(p, 'shizu', 7.5, 6.3, 1.3, 2.2);
+  addFlora(p, 'pine', -12, 10, 1, 0.3);
   // 后院满架蔷薇、宝相
   // 院中满架蔷薇、宝相: two bamboo trellises in the back court, roses climbing over them
   for (const tz of [-d / 2 + 3, -d / 2 + 6]) {
@@ -111,17 +127,30 @@ B.qiushuang = (p, g) => {
   main.position.z = -5; g.add(collide(main));
   A.addPlaque(gh, '桐剪秋風', { y: 2.2, z: -1.35, width: 2.2 }).rotation.y = Math.PI; // 第十八回四字匾之一，梧桐所在（位置为推测）
   const yard = A.pavement(w - 2, d - 10, MAT.paving); yard.position.z = 4; g.add(yard);
-  addFlora(p, 'wutong', -8, 3, 3, 3);
-  addFlora(p, 'banana', 8, 4, 4, 2);
+  // 桐剪秋风：高桐分前后，蕉叶贴东廊一侧，堂前留出设宴的明场。
+  treeBed(g, -9.5, 4.2, 3.7, 8.4);
+  treeBed(g, 9, 5, 4, 3.4);
+  addFlora(p, 'wutong', -10.3, 1, 1, 0.15);
+  addFlora(p, 'wutong', -8.8, 7.4, 1, 0.15);
+  addFlora(p, 'banana', 9, 5, 4, 1.35);
   label(p, 11);
 };
 
 B.longcui = (p, g) => {
   collide(g.add(A.enclosure(22, 20, { h: 3.2, gateW: 3 })) && g.children.at(-1));
   const gh = A.gateHouse({ w: 3, d: 2.2, plaque: p.plaque }); gh.position.z = 10; g.add(gh);
-  const hall = A.hall({ w: 11, d: 7, h: 3.6, bays: 3, roofType: 'xieshan', plaque: '佛殿', lanterns: 'palace', paint: 'xuanzi', lattice: 'wanzi' }); hall.position.z = -4; g.add(collide(hall));
+  const hall = A.hall({ w: 11, d: 7, h: 3.6, bays: 3, roofType: 'xieshan', plaque: '苦海慈航', lanterns: false, paint: 'xuanzi', lattice: 'wanzi' }); hall.position.z = -4; g.add(collide(hall));
   const yard = A.pavement(18, 8, MAT.paving); yard.position.z = 5; g.add(yard);
-  addFlora(p, 'plum', 0, 4, 14, 7); // 十数株红梅
+  // 第四十一、四十九回。东禅堂临院向西，梅花自山门两翼延至院内。
+  const tea = A.hall({ w: 5.4, d: 3, h: 2.7, bays: 3, roofType: 'juanpeng', platform: 0.36,
+    colMat: MAT.columnPlain, unpainted: true, lattice: 'binglie', paint: 'plain', lanterns: false });
+  tea.position.set(8.1, 0, 4.6); tea.rotation.y = -Math.PI / 2; g.add(collide(tea));
+  treeBed(g, -6.5, 4.9, 4.6, 6.3);
+  treeBed(g, 3.55, 6.7, 2.1, 2.3);
+  for (const [x, z] of [[-7.6,2.6],[-5,3.8],[-7.8,5.6],[-5.7,7.2],[3.6,6.7],
+    [-8.5,11.6],[-6.2,13.5],[-3.7,11.8],[4,12.6],[6.7,11.7],[9.3,13.4],[10.8,10.9]]) {
+    addFlora(p, 'plum', x, z, 1, 0.18);
+  }
   label(p, 11);
 };
 

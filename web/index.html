@@ -121,7 +121,7 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
 #guide .btn {padding:6px 9px}
 #guide:not([hidden]) ~ :is(#hint,#walkpad),body:has(#guide:not([hidden])) #labels,body:has(#encounter[open]) #guide {visibility:hidden}
 #card .visit {margin-right:6px}
-@media(max-width:720px){#destinations{font-size:13px}#guide{gap:4px;padding:8px}#guide strong{font-size:12px}#guide select{font-size:13px}#guide .btn{padding:5px}}
+@media(max-width:720px){#destinations{font-size:13px}#guide{gap:4px;padding:8px}#guide strong{font-size:12px}#guide select{font-size:13px;flex-basis:60%}#guide .btn{padding:5px}}
 </style>
 </head>
 <body>
@@ -132,7 +132,7 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
     <div><h1>大觀園</h1><p>依《红楼梦》第十七回游园路线复原 · 二十七处景致</p></div>
   </header>
   <nav id="tools" aria-label="视图">
-    <button id="b-guide" title="推荐路线 · 步行串联全园二十七景，回到正门">全园 · 自动漫步</button>
+    <button id="b-guide" title="推荐路线 · 步行游览二十七景，陡坡自动转场，回到正门">全园 · 自动漫步</button>
     <button id="b-orbit" aria-pressed="true">鸟瞰</button>
     <button id="b-walk" aria-pressed="false" aria-keyshortcuts="F" title="第一人称漫步（F）">第一人称</button>
     <select id="destinations" aria-label="选择景点近看"><option value="">各处近看</option></select>
@@ -150,7 +150,7 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
   </section>
   <div id="minimap" class="panel"><canvas id="mm" width="432" height="360" aria-label="大观园平面小地图"></canvas></div>
   <section id="guide" class="panel" hidden aria-label="第一人称自动漫步">
-    <select aria-label="全园路线站点"></select><strong></strong><button class="btn play">暂停</button><button class="btn speed">1×</button><button class="btn exit">自由走</button>
+    <select aria-label="全园路线站点"></select><strong></strong><button class="btn play">暂停</button><button class="btn next" title="直接抵达下一处景点">下一景</button><button class="btn speed">1×</button><button class="btn exit">自由走</button>
     <input type="range" aria-label="沿路移动" min="0" step="0.1" value="0">
   </section>
   <div id="hint">拖动旋转 · 滚轮缩放 · 点击景点看原文 · F 第一人称</div>

@@ -6,7 +6,7 @@ import * as A from '../arch.js';
 import { MAT } from '../arch.js';
 import { heightAt, addFlat, GROUND } from '../terrain.js';
 import * as T from '../textures.js';
-import { furnish } from '../interiors.js';
+import { furnish, moonFeast } from '../interiors.js';
 import { taihuRock, rockMaterial, rockVariants, massifGeometry, mirrorStoneGeometry } from '../rocks.js';
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -92,7 +92,7 @@ B.hengwu = (p, g) => {
   addProp(p, 'shizu', -4, d / 2 - 6, 3, 0.7);
   addProp(p, 'shizu', 4, d / 2 - 7, 2.6, 2.1);
   // 五间清厦连着卷棚，四面出廊，绿窗油壁
-  const main = A.hall({ w: 15, d: 7, h: 3.5, bays: 5, roofType: 'juanpeng', corridor: 1.4, colMat: MAT.columnGreen, paint: 'plain', lattice: 'binglie', tone: 'white',
+  const main = A.hall({ w: 15, d: 7, h: 3.5, bays: 5, roofType: 'juanpeng', corridor: 1.4, colMat: MAT.columnGreen, lanterns: false, paint: 'plain', lattice: 'binglie', tone: 'green',
     plaque: p.plaque, couplet: p.couplet });
   furnish('hengwu', main, { w: 15, d: 7, h: 3.5, platform: 0.6 });
   main.position.z = -d / 2 + 7; g.add(collide(main));
@@ -140,7 +140,8 @@ B.liaofeng = (p, g) => {
   collide(g.add(A.enclosure(w, d, { h: 3.2, gateW: 3 })) && g.children.at(-1));
   const gh = A.gateHouse({ w: 3, d: 2.2, plaque: '蓼風軒' }); gh.position.z = d / 2; g.add(gh);
   const main = A.hall({ w: 10, d: 6, h: 3.3, bays: 3, roofType: 'juanpeng', plaque: '暖香塢', paint: 'su', lattice: 'bubujin' }); main.position.z = -4; g.add(collide(main));
-  addFlora(p, 'plum', 6, 4, 2, 2);
+  addFlora(p, 'plum', 5.4, 3, 1, 0.2);
+  addFlora(p, 'plum', 8.2, 5.5, 1, 0.2);
   label(p, 10);
 };
 
@@ -184,7 +185,10 @@ B.tubi = (p, g) => {
     step.userData.walkSlab = {w:3, d:0.4, h};
     g.add(step);
   }
-  addFlora(p, 'pine', 0, -8, 6, 8);
+  moonFeast(h);
+  // Keep the ridge pines clear of the open hall and its moon-viewing terrace.
+  for (const [x, z] of [[-11,-3],[-8,-9],[-3,-12],[3,-10],[9,-8],[12,-2]])
+    addFlora(p, 'pine', x, z, 1, 0.45);
   label(p, 10);
 };
 
@@ -208,8 +212,10 @@ B.jiayin = (p, g) => {
   // 斗香 incense stand on the terrace (中秋)
   const ding = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.26, 0.5, 12), new THREE.MeshStandardMaterial({ color: '#4a4136', metalness: 0.5, roughness: 0.55 }));
   ding.position.set(0, ty + 0.25, tz + 0.4); g.add(ding);
-  addFlora(p, 'pine', -9, -6, 3, 4);
-  addFlora(p, 'osmanthus', 8, -4, 3, 3); // 中秋：桂花
+  addFlora(p, 'pine', -12, -8, 1, 0.25);
+  addFlora(p, 'pine', -13, -2, 1, 0.25);
+  addFlora(p, 'osmanthus', 11, -6, 1, 0.25);
+  addFlora(p, 'osmanthus', 10.7, -1.5, 1, 0.25); // 中秋：桂花
   label(p, 10);
 };
 

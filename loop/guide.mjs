@@ -26,11 +26,18 @@ try {
       if(Math.hypot(x-xx,z-zz)>0.001) result.blocked.push([x,z]);
       const y = walkMap.floor(xx,zz);
       if(y===null) result.missing.push([x,z]);
-      if(last!==undefined) result.step=Math.max(result.step,Math.abs(y-last));
+      if(last!==undefined && !guide.crosses(d-0.1,d)) result.step=Math.max(result.step,Math.abs(y-last));
       last=y;
     }
     return result;
   });
+  // A paused jump lands exactly on the overlook and stays paused.
+  await p.selectOption('#guide select', '9');
+  await p.click('#guide .next');
+  assert(await p.evaluate(()=>{
+    const g=window.__dgy.guide;
+    return !g.playing && g.stations.find(s=>s.id==='tubi').at===g.distance;
+  }));
   console.log(metrics);
   await writeFile(path+'/route.json',JSON.stringify(metrics,null,2));
   const capture = async id => {
