@@ -16,23 +16,10 @@ import {
 } from './_kit.js';
 
 
-// Rails that extend past a sharp bend cut through the walking line. End the handrails
-// at the end posts, keeping the overlapping boards that close the outside corners.
-function footbridge(points, options) {
-  const g = A.zigzagBridge(points, options);
-  const { w, y } = g.userData.walkBridge;
-  for (const segment of g.children) {
-    for (const part of segment.children) {
-      const dim = part.geometry.parameters;
-      if (dim.height === 0.08 && dim.width > w) part.scale.x = (dim.width - w) / dim.width;
-      if (part.geometry.type === 'CylinderGeometry' && dim.height === 2.2) {
-        const length = y + 1.68;
-        part.scale.y = length / dim.height;
-        part.position.y = y - length / 2;
-      }
-    }
-  }
-  return g;
+import { pondBridge, waistBridge } from './pondBridges.js';
+
+function footbridge(points, options = {}) {
+  return pondBridge(points, { wood: oldWoodMat(), stone: MAT.stone, rail: MAT.redRail, ...options });
 }
 
 // One intermediate stone tread at each high sill. Geometry and walking surface share bounds.
@@ -79,11 +66,27 @@ B.ouxiang = (p, g) => {
   cl.position.y = 0.6;
   cl.userData.walkBridge = { points: path, w: 2.4, y: 0.3 };
   g.add(cl);
-  for (const [x, z] of path.slice(1, -1)) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.4, 1.3), MAT.stone);
-    pier.position.set(x, -0.6, z); g.add(pier);
+  // 廊柱落在横向石梁两端，墩位跟随 corridor 的分间，末跨共用岸台。
+  for (let i = 1; i < path.length; i++) {
+    const [x,z] = path[i-1], dx = path[i][0]-x, dz = path[i][1]-z;
+    const bays = Math.max(1, Math.round(Math.hypot(dx,dz)/3));
+    const angle = -Math.atan2(dz,dx);
+    for (let j = i === 1 ? 1 : 0; j < bays; j++) {
+      const cx = x + j*dx/bays, cz = z + j*dz/bays;
+      const support = new THREE.Group();
+      support.position.set(cx,0,cz);
+      support.rotation.y = angle;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.46,0.24,2.78),MAT.stone);
+      cap.position.y = 0.48; support.add(cap);
+      for (const side of [-1,1]) {
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.26,2.45,10),MAT.stone);
+        pier.position.set(0,0.36-2.45/2,side*0.97);
+        support.add(pier);
+      }
+      g.add(support);
+    }
   }
-  g.add(footbridge([[3, 5], [5, 12], [-2, 18], [-8, 26], [-9, 28]], { deck: BAMBOO.dry, rail: BAMBOO.dry, y: 0.69 }));
+  g.add(footbridge([[3, 5], [5, 12], [-2, 18], [-8, 26], [-9, 28]], { bamboo: BAMBOO.dry, y: 0.69 }));
   flora.push({ type: 'lotus', x: p.x + 14, z: p.z - 4, n: 220, r: 18 });
   flora.push({ type: 'osmanthus', x: p.x - 30, z: p.z + 10, n: 2, r: 2 }); // 那山坡下两棵桂花
   label(p, 10);
@@ -125,37 +128,6 @@ B.dicui = (p, g) => {
 };
 
 B.fengyao = (p, g) => {
-  // 第四十九回：只見蜂腰扳橋上一個人打著傘走來。A flat timber plank bridge whose deck pinches in at the
-  // middle (蜂腰, "wasp-waisted"): long boards splay from a broad landing at each bank to a narrow
-  // middle, on timber trestles; a single low rail on the downstream side. Spans local x.
-  const span = 15, yD = 0.82, endW = 2.7, midW = 0.8, wood = oldWoodMat();
-  const nB = 5, bw = endW / nB;
-  for (let i = 0; i < nB; i++) {
-    const oEnd = -endW / 2 + bw * (i + 0.5), oMid = oEnd * (midW / endW);
-    for (const sx of [-1, 1]) {
-      const x0 = sx * span / 2, x1 = 0, len = Math.hypot(x1 - x0, oMid - oEnd);
-      const b = new THREE.Mesh(new THREE.BoxGeometry(len + 0.05, 0.07, bw * (midW / endW + 1) / 2 - 0.025), wood);
-      b.position.set((x0 + x1) / 2, yD + (Math.random() - 0.5) * 0.012, (oEnd + oMid) / 2);
-      b.rotation.y = -Math.atan2(oMid - oEnd, x1 - x0); g.add(b);
-    }
-  }
-  // trestles: cross-beam on two posts every ~3.7 m, posts driven into the bed
-  for (const x of [-span / 2 + 0.2, -span / 4, 0, span / 4, span / 2 - 0.2]) {
-    const wv = endW + (midW - endW) * (1 - Math.abs(x) / (span / 2));
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, wv + 0.4), wood); beam.position.set(x, yD - 0.12, 0); g.add(beam);
-    for (const sz of [-1, 1]) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.4, 7), wood); post.position.set(x, yD - 1.25, sz * (wv / 2 + 0.05)); post.rotation.z = (Math.random() - 0.5) * 0.04; g.add(post); }
-  }
-  // low hand rail on one side
-  const rz = (x) => -(endW + (midW - endW) * (1 - Math.abs(x) / (span / 2))) / 2 - 0.05;
-  for (let k = 0; k <= 6; k++) { const x = -span / 2 + 0.4 + (k / 6) * (span - 0.8); const ps = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.08), wood); ps.position.set(x, yD + 0.37, rz(x)); g.add(ps); }
-  for (const sx of [-1, 1]) {
-    const xa = sx * (span / 2 - 0.4), xb = 0, za = rz(xa), zb = rz(0), len = Math.hypot(xb - xa, zb - za);
-    const rl = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 6), wood); rl.rotation.z = Math.PI / 2; rl.rotation.y = -Math.atan2(zb - za, xb - xa);
-    rl.position.set((xa + xb) / 2, yD + 0.72, (za + zb) / 2); g.add(rl);
-  }
-  // stone landings on both banks
-  const K = masonry();
-  for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) K.block(sx * (span / 2 + 0.5 + k * 0.42), yD - 0.12 - k * 0.12, 0, 0.44, 0.22, endW + 0.4 - k * 0.2);
-  g.add(K.build());
+  waistBridge(g, oldWoodMat(), MAT.stone);
   label(p, 5);
 };

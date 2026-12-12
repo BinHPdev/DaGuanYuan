@@ -11,9 +11,10 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
   const cuts = Array.from(arrivals, i => ends[i]);
   const crosses = (a,b) => cuts.some(d => a < d && b >= d);
   const length = ends.at(-1);
-  const stations = stops.map(({id,index,focus}) => {
+  const stations = stops.map(({id,index,focus,aim,fraction = 1}) => {
     const place = focus || layout.places.find(p => p.id === id);
-    return { id, index, place, secondary:!!focus, name: place.name.split('·')[0], at: ends[index] };
+    const at = ends[index] - (1 - fraction) * (ends[index] - ends[index-1]);
+    return { id, index, place, aim, secondary:!!focus, name: place.name.split('·')[0], at };
   });
   function sample(d) {
     d = Math.min(length,Math.max(0,d));
@@ -71,17 +72,20 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
     const rise = (floor(bx,bz) ?? y) - y;
     let pitch = Math.max(-0.28, Math.min(0.19, Math.atan2(rise,3.5) - 0.055));
     if (target && remaining < 5 && !turning) {
-      const {place:p} = target;
+      const {place:p, aim} = target;
       const k = Math.min(1,(5-remaining)/3);
-      if (Math.hypot(p.x-x,p.z-z)>1.4) yaw += k*angle(Math.atan2(x-p.x,z-p.z)-yaw);
+      if (aim) yaw += k * angle(Math.atan2(x - aim[0], z - aim[1]) - yaw);
+      else if (Math.hypot(p.x-x,p.z-z)>1.4) yaw += k*angle(Math.atan2(x-p.x,z-p.z)-yaw);
       else {
         const [prevX,prevZ] = sample(target.at-2);
         const [endX,endZ] = points[target.index];
         yaw = Math.atan2(prevX-endX,prevZ-endZ);
       }
-      pitch += k*((p.type === 'scene' ? -0.18 : p.id === 'zhengdian' || p.id === 'paifang' || target.secondary ? 0.28 : 0.1)-pitch);
+      const elevation = aim ? aim[2] : p.type === 'scene' ? -0.18 :
+        p.id === 'zhengdian' || p.id === 'paifang' || target.secondary ? 0.28 : 0.1;
+      pitch += k * (elevation - pitch);
     }
-    if (distance < 6) pitch = 0.19;
+    if (distance < 6 && target?.id !== 'zhengmen') pitch = 0.19;
     if (distance > length - 5) pitch = 0;
     if (dt) {
       const limit = dt*1.85;

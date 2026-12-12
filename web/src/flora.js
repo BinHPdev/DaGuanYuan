@@ -1250,6 +1250,10 @@ export function buildFlora(requests, exclusions) {
     ['peach', -7.6, 64.5, 1.07], ['peach', -14.6, 67.3, 0.92],
     ['apricot', 8.2, 64.1, 1.02], ['peach', 18.7, 66.1, 0.87],
   ]) if (onLand(x, z) && !blocked(x, z)) emit(kind, x, z, { scale });
+  // 柳阴在院墙之外。Keep trunks off the mooring and the entrance axis.
+  for (const [x,z,scale] of [[-118.6,-85.65,.93],[-124.8,-87.3,.79],[-117.8,-70.1,.91]]) {
+    if(heightAt(x,z) > .4) emit('willow',x,z,{scale});
+  }
   seed = layoutSeed;
   buildCanopyMap(buckets);
 

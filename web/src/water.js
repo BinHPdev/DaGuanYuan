@@ -146,6 +146,7 @@ export function buildWater(sunDir) {
         uSkyZenith: { value: new THREE.Color('#6d8fae') }, uSkyHorizon: { value: new THREE.Color('#c9d3d6') },
         uSnow: { value: 0 }, uRain: { value: 0 },
         uRefl: { value: null }, uReflMat: { value: new THREE.Matrix4() }, uReflK: { value: 0 },
+        uCover: { value: null }, uCoverSize: { value: null },
         uFlow: { value: null },
         uFlowRect: { value: new THREE.Vector4(FX0, FZ0, FW, FD) },
         uFlowSpeed: { value: FLOW_SPEED },
@@ -166,6 +167,14 @@ export function buildWater(sunDir) {
     fragmentShader: /* glsl */ `
       varying float vBed;
       uniform float uTime; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uSkyZenith; uniform vec3 uSkyHorizon; uniform float uSnow; uniform float uRain;
+      uniform sampler2D uCover;
+      uniform vec2 uCoverSize;
+      // The grass pass has already rasterised all overhead geometry at 25 cm.
+      // Only account for objects above the water. Do not tint reflected light.
+      float coverAt(vec2 uv) {
+        vec2 h = texture2D(uCover, uv).rg;
+        return h.g * smoothstep(0.0, 0.35, h.r);
+      }
       uniform sampler2D uFlow; uniform vec4 uFlowRect; uniform float uFlowSpeed;
       varying vec3 vWorld; varying vec4 vReflUv; uniform mat4 uReflMat; uniform sampler2D uRefl; uniform float uReflK;
       #include <fog_pars_fragment>
@@ -328,12 +337,17 @@ export function buildWater(sunDir) {
         float transmission = exp(-3.45 * column / cosWater);
         float alpha = 1.0 - transmission * (1.0 - fr);
         base *= 1.0 + (ruffle - 0.5) * 0.12;
+        vec2 cuv = p * vec2(1.,-1.) / uCoverSize + .5;
+        vec2 du = vec2(.38, .16) / uCoverSize;
+        vec2 dv = vec2(-.16, .38) / uCoverSize;
+        float cover = coverAt(cuv)*.36 + .16*(coverAt(cuv+du)+coverAt(cuv-du)+coverAt(cuv+dv)+coverAt(cuv-dv));
+        base *= 1. - .56*cover;
         vec3 col = base * (alpha - fr) + refl * fr;
         if (uSun.y > 0.0 && uSnow < 1.0) {
           vec3 h = normalize(normalize(uSun) + v);
           float nh = clamp(dot(n, h), 0.0, 1.0);
           vec3 glint = mix(vec3(1.0, 0.52, 0.26), vec3(1.0, 0.95, 0.85), smoothstep(0.06, 0.5, uSun.y));
-          col += glint * (pow(nh, 1400.0) * 2.5 + pow(nh, 120.0) * 0.04) * (0.4 + 0.6 * wind + speed);
+          col += (1. - cover) * glint * (pow(nh, 1400.0) * 2.5 + pow(nh, 120.0) * 0.04) * (0.4 + 0.6 * wind + speed);
         }
         // white water: thin streaks stretched along the current, only where the flow breaks (闸口/洞口/三港)
         float foam = 0.0;

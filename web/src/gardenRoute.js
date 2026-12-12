@@ -13,7 +13,26 @@ export const route = [
 // Each court is entered through its gate. For a single entrance, retrace the
 // approach instead of treating the rear wall as a shortcut.
 const approach = route.slice(0,-1);
-export const stops = [{id:'zhengmen',index:2},{id:'cuizhang',index:9},{id:'qinfangting',index:22}];
+// Sight lines are independent of the building centres. A pause can occur
+// partway along an existing edge without adding a bend to the surveyed walk.
+// aim = [world x, world z, pitch in radians]. fraction is measured from the
+// preceding knot, and back counts existing knots from the end of an approach.
+const views = {
+  zhengmen: { fraction: 0.2, aim: [0, 148, 0.21] },        // outside, before the lions
+  cuizhang: { fraction: 0.61, aim: [-0.45, 127, 0.095] }, // path marker and cleft
+  huajing: { aim: [-118, -38, 0.095] },                   // across the peonies to 牡丹亭
+  aojing: { back: 1, aim: [-34.8, -59.1, 0.17] },         // oblique view along the waterside gallery
+  dicui: { back: 1, aim: [20, -16, 0.18] },
+  zhedai: { back: 2, aim: [-111, -78, 0.01] },
+  qinfangzha: { aim: [172, -128.3, -0.31] },              // upriver over the sluice
+  fengyao: { fraction: 0.24, aim: [4.5, 28.2, -0.19] },   // narrow waist and open channel
+  ouxiang: { back: 2, aim: [-25.2, -35, 0.085] },         // on the bamboo bridge, before the landing
+};
+function stopAt(id, index) {
+  const {back = 0, fraction = 1, aim} = views[id] || {};
+  return {id, index: index - back, fraction, aim};
+}
+export const stops = [stopAt('zhengmen', 1), stopAt('cuizhang', 4), stopAt('qinfangting', 22)];
 export const lanes = [];
 // Arrival knots start a new walk. No paving, distance or collision ray spans a cut.
 export const arrivals = new Set();
@@ -28,7 +47,7 @@ function append(...points) {
 }
 function reach(id,...points) {
   append(...points);
-  stops.push({id,index:route.length-1});
+  stops.push(stopAt(id, route.length - 1));
 }
 function visit(id,...points) {
   const start = route.at(-1);

@@ -6,6 +6,12 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R7 · 折带桥与西溪水岸
+
+[十二组桥岸同机位对照与九处导览构图](docs/r7/index.html) · [复查与测试记录](docs/r7/README.md) · [27 景逐站审计](docs/r7/audit.md)
+
+在「全园 · 自动漫步」里选第 8 站折带朱栏板桥，过桥到第 9 站蘅芜苑。桥头往左看，是第四十回贾母下船入苑的云步石梯。第 2 站翠嶂的提示改在路右木牌。
+
 ## R6 · 入室、登楼、随书游园
 
 [同景对照与游园图录](docs/r6/index.html) · [考据、修复与实测](docs/r6/README.md)

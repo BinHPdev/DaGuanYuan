@@ -1,3 +1,4 @@
+import { foldedBridge } from './pondBridges.js';
 // Builders for the northwest district (moved verbatim from places.js).
 /* eslint-disable no-unused-vars */
 import * as THREE from 'three';
@@ -36,6 +37,48 @@ B.liaoting = (p, g) => {
   tg.setAttribute('color', new THREE.BufferAttribute(cc, 3)); tg.setAttribute('uv', new THREE.BufferAttribute(cu, 2));
   const rockMat = rockMaterial(); // damp grotto stone: the shared shader already darkens toward the waterline
   tunnel.add(new THREE.Mesh(tg, rockMat));
+  // 上游北岸主山在四米横距内陡升近十米。沿实测地形剖面做石肌，
+  // 坡脚沉入水下，上缘埋回山体，洞前留出原水路和岸顶游径。
+  const noise = new ImprovedNoise();
+  const bankHeight = (x,z) => heightAt(p.x+x*Math.cos(dir)+z*Math.sin(dir),
+    p.z-x*Math.sin(dir)+z*Math.cos(dir));
+  const bank = new THREE.BufferGeometry(), positions=[], colors=[], uv=[], faces=[];
+  const nx=26, nz=46;
+  for (let j=0;j<=nz;j++) {
+    const z=-19+18*j/nz;
+    const fade=Math.min(1,j/6,(nz-j)/6);
+    for(let i=0;i<=nx;i++) {
+      const t=i/nx, x=-1.82-5.91*t;
+      const y=bankHeight(x,z);
+      const grain=noise.noise(x*1.04,y*0.84,z*0.75);
+      const rib=noise.noise(x*0.49, y*1.8+0.3*Math.sin(z), z*0.28);
+      const relief=fade*Math.sin(Math.PI*t);
+      const push=relief*(1.07+0.46*grain+0.27*rib);
+      positions.push(x+push,y-0.44+relief*(0.92+0.36*rib),z+relief*0.23*grain);
+      const tint=0.28+0.055*grain+0.041*rib;
+      colors.push(tint*0.96,tint,tint*0.98);
+      uv.push(THREE.MathUtils.clamp((y+1.3)/10,0,1),Math.max(0,-rib*0.8));
+      if(i && j) {
+        const k=j*(nx+1)+i;
+        faces.push(k-nx-2,k-nx-1,k-1,k-1,k-nx-1,k);
+      }
+    }
+  }
+  bank.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  bank.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  bank.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  bank.setIndex(faces);bank.computeVertexNormals();
+  tunnel.add(new THREE.Mesh(bank,rockMat));
+  // 峰下乱石层层收向两滩，防止岩面以直边结束。
+  const ledge=rockery(rockVariants(3,'huang',20));
+  for(let j=0;j<11;j++) {
+    const z=-5.2-j*1.17, vi=j%3;
+    const x=-3.81+0.35*Math.sin(j*2.3), h=bankHeight(x,z);
+    ledge.add(vi,x,-0.65,z,0.94,(Math.max(0.5,h)+1.2)/ledge.height(vi),1.28,j*1.42,0.03,-0.08);
+    if (j<8) ledge.add(vi,x-1.19,h-0.32,z-0.3,1.11,
+      (bankHeight(x-1.19,z)-h+0.91)/ledge.height(vi),1.36,j*2.27,0.12,-0.1);
+  }
+  tunnel.add(ledge.build(rockMat));
   // craggy stones along both faces break the slab into a rock mass; the arch lip stays open
   const lipY = (x) => 0.6 + Math.sqrt(Math.max(0, 3.6 * 3.6 - x * x));
   let seed = 31;
@@ -67,7 +110,18 @@ B.liaoting = (p, g) => {
     v.scale.set(wd, len, 1);
     v.position.set(x, lipY(Math.min(Math.abs(x), 3.55)) + 0.35 + Math.random() * 0.4, side * (5.25 + Math.random() * 0.5));
     v.rotation.y = (Math.random() - 0.5) * 0.9; v.rotation.z = (Math.random() - 0.5) * 0.12;
-    v.userData.keepSeparate = true; tunnel.add(v);
+    tunnel.add(v); // 镂空藤叶随同材质批处理
+  }
+  for (let j=0;j<41;j++) {
+    // 藤根直接落在坡面采样点上。
+    const row=Math.round((13.4-10.8*j/41)*nz/18), col=13+Math.round(2.5*Math.sin(j*2.34));
+    const v=new THREE.Mesh(strand,vineMat);
+    v.position.fromBufferAttribute(bank.attributes.position,row*(nx+1)+col);
+    v.position.x+=0.024;
+    v.scale.set(0.57+0.22*Math.cos(j*1.73),1.34+0.63*Math.sin(j*1.48),1);
+    v.rotation.order='YXZ';v.rotation.y=Math.PI/2+0.26*Math.cos(j);
+    v.rotation.x=-0.27;
+    tunnel.add(v);
   }
   // 匾灯 '蓼汀花溆' over the upstream mouth (元妃舟入石港所见): a small lit board set into the rock
   const pl = A.addPlaque(tunnel, p.plaque, { y: 4.95, z: -5.75, height: 0.62, lamp: true, tilt: 0.05 }); pl.rotation.y = Math.PI;
@@ -86,7 +140,7 @@ B.hengwu = (p, g) => {
   const { w, d } = p;
   // 一色水磨砖墙，清瓦花堵
   collide(g.add(A.enclosure(w, d, { h: 3.4, mat: MAT.brick, base: MAT.brick, baseH: 0, gateW: 3.4 })) && g.children.at(-1));
-  const gh = A.gateHouse({ w: 3.4, d: 2.4, plaque: '蘅蕪苑' }); gh.position.z = d / 2; g.add(gh);
+  const gh = A.gateHouse({ w: 3.4, d: 2.4, plaque: '蘅蕪苑', colMat: MAT.columnGreen }); gh.position.z = d / 2; g.add(gh);
   // 迎面突出插天的大玲珑山石 … 竟把里面所有房屋悉皆遮住
   addProp(p, 'linglong', 0, d / 2 - 5, 8.5, 0);
   addProp(p, 'shizu', -4, d / 2 - 6, 3, 0.7);
@@ -102,6 +156,57 @@ B.hengwu = (p, g) => {
   g.add(A.corridor([[w / 2 - 2.2, d / 2 - 3], [w / 2 - 2.2, -d / 2 + 9]]));
   // 异草: vines everywhere, 一株花木也无
   flora.push({ type: 'vines', x: p.x, z: p.z + 3, n: 160, r: 12 });
+  // 「一株花木也无」：石根以两片不规则草床托住，东侧留出绕峰的步道。
+  // 庭中原有方砖保留，异草落在低矮的土垄上，避免直接从砖缝中冒出。
+  const soil=new THREE.MeshStandardMaterial({color:'#54503b',roughness:1});
+  const grass=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:0.91});
+  const vine=new THREE.MeshStandardMaterial({map:T.vineStrandTexture(),alphaTest:0.32,side:THREE.DoubleSide,
+    color:'#aabb90',roughness:0.8});
+  const beads=new THREE.MeshStandardMaterial({color:'#963822',roughness:0.57});
+  const berry=new THREE.IcosahedronGeometry(0.028,0);
+  const trail=new THREE.PlaneGeometry(1,1).translate(0,-0.5,0);
+  const bankRocks=rockery(rockVariants(3,'huang',20));
+  for(const side of [-1,1]) {
+    const cx=side*11.49,cz=side>0?4.38:3.5;
+    const pool=new THREE.Shape();
+    for(let k=0;k<30;k++) {
+      const a=k*Math.PI/15, m=1+0.11*Math.sin(a*3+side)+0.048*Math.cos(a*7);
+      const x=2.49*Math.cos(a)*m,z=5.63*Math.sin(a)*m;
+      if(k===0) pool.moveTo(x,-z); else pool.lineTo(x,-z);
+      const vi=k%3;
+      bankRocks.add(vi,cx+x,0.018,cz+z,0.29,(0.21+0.062*Math.sin(k*1.71))/bankRocks.height(vi),
+        0.52+0.22*Math.abs(Math.cos(a)),Math.atan2(-2.49*Math.sin(a),5.63*Math.cos(a)));
+      for(let j=0;j<3;j++) {
+        const t=0.47+0.17*j+0.067*Math.sin(3*k+j);
+        const tuft=new THREE.Mesh(tuftGeometry(),grass);
+        tuft.position.set(cx+x*t,0.125,cz+z*t);
+        tuft.rotation.y=k*2.39+j;
+        tuft.scale.setScalar(1.08+0.39*Math.sin(k*0.71+j*0.54));
+        g.add(tuft);
+      }
+    }
+    pool.closePath();
+    const bed=new THREE.Mesh(new THREE.ExtrudeGeometry(pool,{depth:0.07,bevelEnabled:false}),soil);
+    bed.rotation.x=-Math.PI/2;bed.position.set(cx,0.069,cz);g.add(bed);
+    // 「垂檐绕柱，萦砌盘阶」：檐下只垂两端，避让匾、联和明间。
+    for(const px of [4.5,7.5,8.9]) {
+      const z=-d/2+7+4.9;
+      const runner=new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.02,1.18,6),MAT.wood);
+      runner.rotation.z=Math.PI/2;runner.position.set(side*px,3.54,z+0.153);g.add(runner);
+      for(let k=0;k<8;k++) {
+        const sprig=new THREE.Mesh(trail,vine);
+        const x=side*px+(k-3.5)*0.14, length=0.69+0.31*Math.sin(k*1.23+px);
+        sprig.scale.set(0.43,length,1);sprig.position.set(x,3.54,z+0.162);
+        sprig.rotation.z=0.12*Math.cos(k);g.add(sprig);
+        if(k%3===0) for(let b=0;b<6;b++) {
+          const fruit=new THREE.Mesh(berry,beads),dist=length*0.54+b*0.038;
+          fruit.position.set(x+dist*Math.sin(sprig.rotation.z)+0.033*Math.sin(3.7*b),3.54-dist,z+0.185);
+          g.add(fruit);
+        }
+      }
+    }
+  }
+  g.add(bankRocks.build(rockMaterial()));
   // 第四十回：賈母忙命攏岸，順著雲步石梯上去，一同進了蘅蕪苑 —— irregular stone slabs laid up the bank
   // from the 西溪 waterline to the gate, wandering a little and flanked by 山石 like a mountain stair.
   {
@@ -110,19 +215,31 @@ B.hengwu = (p, g) => {
     const gyW = (x, z) => heightAt(x, z) - lv;
     const huang = rockVariants(2, 'huang', 30), taihu = rockVariants(4, 'taihu', 40);
     const R = rockery([...huang, ...taihu]);
-    const curve = new THREE.CatmullRomCurve3([[-2.6, 7.4], [-2.0, 4.8], [-0.6, 2.6], [-0.4, 0.4]].map(([x, z]) => new THREE.Vector3(x, 0, d / 2 + z)));
-    const N = 10, y0 = -lv + 0.2, y1 = 0.02; // water surface is world y = 0
-    let prevTop = -Infinity;
+    // The old curve ran from the gate down to the river while the tread
+    // heights ran uphill. Start at the mooring and follow the falling bank.
+    const N = 10, y0 = .19-lv, y1 = .026;
+    const run = .41, yaw = -.51;
+    const tg = new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
     for (let k = 0; k < N; k++) {
-      const t = k / (N - 1), c = curve.getPointAt(1 - t), tg = curve.getTangentAt(1 - t);
-      const ground = gyW(p.x + c.x, p.z + c.z);
-      // each tread stands a hand's breadth proud of the bank and never lower than the one below
-      let top = Math.max(y0 + (y1 - y0) * t, Math.min(ground + 0.3, y1), prevTop + 0.08);
-      top = Math.min(top, y1); prevTop = top;
-      const vi = k % 2, H = R.height(vi);
-      // tread stones stay slab-like (≤ 0.85 m thick): a deep bank used to stretch the bottom one into a tall box
-      const sy = Math.min(0.85 / H, Math.max(0.22, (top - Math.max(ground, -lv - 0.6) + 0.2) / H));
-      R.add(vi, c.x + (r() - 0.5) * 0.2, top - H * sy, c.z, 0.95 + r() * 0.25, sy, 0.5 + r() * 0.1, Math.atan2(tg.x, tg.z) + (r() - 0.5) * 0.3, (r() - 0.5) * 0.04, (r() - 0.5) * 0.04);
+      const t = k/(N-1), away = (N-1-k)*run;
+      const c = new THREE.Vector3(-1.9+tg.x*away,0,d/2+4.65+tg.z*away);
+      const top = y0+(y1-y0)*t;
+      const width = 1.92 + .14*Math.cos(k*.72);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(width,.18,run+.012),MAT.stone);
+      slab.rotation.y=yaw;
+      slab.position.set(c.x,top-.09,c.z);
+      slab.userData.walkSlab={w:width,d:run+.012,h:.18};
+      g.add(slab);
+      // Continuous stone footing below the low-water line, faced with yellow rock.
+      const h=top+lv+1.55;
+      const foot=new THREE.Mesh(new THREE.BoxGeometry(width-.12,h,run+.005),MAT.stone);
+      foot.position.set(c.x,top-.18-h/2,c.z);
+      foot.rotation.y=yaw;
+      g.add(foot);
+      for(const side of [-1,1]) {
+        const off=side*(width*.5+.11);
+        R.add(k%2,c.x+tg.z*off,top-.47,c.z-tg.x*off,.42,.51/R.height(k%2),.44,yaw+r()*.38);
+      }
       // 山石 flanking the stair
       for (const side of [-1, 1]) if (r() < 0.6) {
         const vi2 = 2 + Math.floor(r() * 4), s2 = 0.3 + r() * 0.3, off = 1.35 + r() * 0.5;
@@ -242,74 +359,32 @@ B.zhedai = (p, g) => {
   const yaw = -(flow + Math.PI / 2) - (p.rot || 0);       // local +x runs across the stream
   // The north end stands 1.25 m above the south bank. Grade the three spans together
   // so the original red rails and the boards clear both banks.
-  const W = 1.8, DECK = 1.94, RAIL = 0.9, grade = 0.085;
+  const W = 2.12, DECK = 1.94, grade = 0.085;
   const pts = [[-7.4, 0.3], [-2.6, 1.8], [2.5, -1.7], [7.4, -0.2]]; // 三折
-  const parts = { red: [], wood: [], stone: [] };
-  const Mx = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), Yax = new THREE.Vector3(0, 1, 0);
-  const put = (list, geo, x, y, z, ry = 0) => { geo.applyMatrix4(Mx.compose(V.set(x, y, z), Q.setFromAxisAngle(Yax, ry), S1)); list.push(geo); };
-  const bx_ = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
-    const len = Math.hypot(x1 - x0, z1 - z0), a = -Math.atan2(z1 - z0, x1 - x0), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-    const c = Math.cos(a), s = Math.sin(a);
-    const at = (u, v) => [cx + u * c + v * s, cz - u * s + v * c]; // segment-local (u along, v across) → bridge-local
-    // deck: transverse planks over two stringers
-    const nP = Math.round((len + 0.2) / 0.3);
-    for (let k = 0; k < nP; k++) {
-      const u = -len / 2 - 0.1 + (k + 0.5) * ((len + 0.2) / nP), [x, z] = at(u, 0);
-      put(parts.wood, bx_(((len + 0.2) / nP) - 0.025, 0.07, W + 0.1), x, DECK - 0.035 + ((k * 37) % 5) * 0.003, z, a);
-    }
-    for (const v of [-W / 2 + 0.18, W / 2 - 0.18]) { const [x, z] = at(0, v); put(parts.wood, bx_(len + 0.3, 0.22, 0.16), x, DECK - 0.18, z, a); }
-    // vermilion railing: 望柱 every ~1.3 m, 寻杖 (top rail), 中枋, 地栿 and short 栏杆 bars between
-    for (const v of [-W / 2 + 0.05, W / 2 - 0.05]) {
-      const n = Math.max(2, Math.round(len / 1.3));
-      for (let k = 0; k <= n; k++) {
-        if (i > 0 && k === 0) continue; // shared post at the fold
-        const [x, z] = at(-len / 2 + (k / n) * len, v);
-        put(parts.red, bx_(0.11, RAIL + 0.12, 0.11), x, DECK + (RAIL + 0.12) / 2, z, a);
-        put(parts.red, bx_(0.15, 0.06, 0.15), x, DECK + RAIL + 0.15, z, a);
-      }
-      const [x, z] = at(0, v);
-      put(parts.red, bx_(len, 0.075, 0.09), x, DECK + RAIL - 0.04, z, a);
-      put(parts.red, bx_(len, 0.07, 0.06), x, DECK + 0.42, z, a);
-      put(parts.red, bx_(len, 0.08, 0.1), x, DECK + 0.04, z, a);
-      const nb = Math.round(len / 0.32);
-      for (let k = 1; k < nb; k++) { const [bx2, bz2] = at(-len / 2 + (k / nb) * len, v); put(parts.red, bx_(0.035, 0.42, 0.035), bx2, DECK + 0.63, bz2, a); }
-    }
-  }
-  // stone piers (条石墩) under every fold and pier pairs at mid-span
-  for (let i = 0; i < pts.length; i++) {
-    const [x, z] = pts[i];
-    if (i === 0 || i === pts.length - 1) continue;
-    put(parts.stone, bx_(0.7, 4.4, W + 0.4), x, DECK - 0.25 - 2.2, z, 0);
-    put(parts.stone, bx_(0.85, 0.12, W + 0.55), x, DECK - 0.26, z, 0);
-  }
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1], x = (x0 + x1) / 2, z = (z0 + z1) / 2, a = -Math.atan2(z1 - z0, x1 - x0);
-    put(parts.stone, bx_(0.45, 4.4, W - 0.2), x, DECK - 0.25 - 2.2, z, a);
-  }
-  // bank ends: an abutment block and stone treads stepping to the ground on each side
-  const grp = new THREE.Group(); grp.rotation.y = yaw; g.add(grp);
-  grp.userData.walkBridge = { points: pts, w: W, y: DECK, grade };
-  for (const list of Object.values(parts)) for (const geo of list) {
-    const pos = geo.attributes.position;
-    for (let k = 0; k < pos.count; k++) pos.setY(k, pos.getY(k) + grade * pos.getX(k));
-    geo.computeVertexNormals();
-  }
-  grp.updateMatrixWorld(true);
+  const grp = foldedBridge(pts,W,DECK,grade,oldWoodMat(),MAT);
+  grp.rotation.y = yaw;
+  g.add(grp);
   const cY = Math.cos(yaw + (p.rot || 0)), sY = Math.sin(yaw + (p.rot || 0));
   const world = (x, z) => [p.x + x * cY + z * sY, p.z - x * sY + z * cY];
   for (const end of [0, pts.length - 1]) {
     const [x, z] = pts[end], dir = end === 0 ? -1 : 1;
     function tread(tx, y, w, d, h) {
-      put(parts.stone, bx_(w, h, d), tx, y - h / 2, z, 0);
+      const cap = Math.min(.16,h);
+      function ashlar(dx,dz,width,depth,drop,height) {
+        const block=new THREE.Mesh(new THREE.BoxGeometry(width,height,depth),MAT.stone);
+        block.position.set(tx+dx,y-drop-height/2,z+dz);
+        grp.add(block);
+      }
+      for(let j=-1;j<=1;j++)ashlar(0,j*d/3,w,d/3-.007,0,cap);
+      if(h>cap)ashlar(0,0,w-.07,d-.12,cap,h-cap);
+
       const surface = new THREE.Group();
       surface.position.set(tx, y - h / 2, z);
       surface.userData.walkSlab = { w, d, h };
       grp.add(surface);
     }
     let top = DECK + grade * x - 0.02;
-    tread(x + dir * 0.35, top, 1.3, W + 0.7, top + 1.7);
+    tread(x + dir * 0.5, top, 1.0, W + 0.7, top + 1.7);
     for (let k = 0; k < 5; k++) {
       const tx = x + dir * (1.15 + k * 0.42), [wx, wz] = world(tx, z), gy = heightAt(wx, wz);
       if (Math.abs(gy - top) < 0.1 && k > 0) break;
@@ -320,10 +395,5 @@ B.zhedai = (p, g) => {
       if (Math.abs(gy - next) < 0.04) break;
     }
   }
-  const strip = (l) => mergeGeometries(l.map((q) => { const n = q.index ? q.toNonIndexed() : q; for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(k)) n.deleteAttribute(k); return n; }));
-  const mats = { red: MAT.redRail, wood: oldWoodMat ? oldWoodMat() : MAT.wood, stone: MAT.stone };
-  for (const k of ['stone', 'wood', 'red']) { const m = new THREE.Mesh(strip(parts[k]), mats[k]); m.userData.keepSeparate = true; m.userData.shadow = true; grp.add(m); }
-  // 柳陰: the bridge stands in the 两行垂柳 that B.liaoting plants along this reach of the stream (no extra
-  // flora requests here: any new request shifts the seeded garden-wide scatter in flora.js)
   label(p, 4);
 };

@@ -1156,11 +1156,11 @@ export function hall({
     r.position.y = top + dgH;
     g.add(r);
   }
-  if (lanterns && !rustic) for (let i = 0; i < bays; i++) { // one gauze lantern per bay under the eave
-    if (bays === 1 && i) break;
+  if (lanterns && !rustic) for (let i = 0; i < (bays === 1 && plaque ? 2 : bays); i++) { // flank a single-bay plaque
+
     // Lower halls can receive their plaque separately (紫菱洲).
     if ((plaque || roofType === 'none') && bays > 1 && i === Math.floor(bays / 2)) continue;
-    const x = -w / 2 + (i + 0.5) * bw;
+    const x = bays === 1 && plaque ? (i ? 1 : -1) * w * .36 : -w / 2 + (i + 0.5) * bw;
     const l = lantern(lanterns); l.position.set(x, beamY - bh / 2 - 0.75, D / 2 + 0.6); g.add(l);
     // 挂灯挑杆从额枋挑出，接住灯绳上端。
     g.add(at(box(0.055, 0.065, 0.62, frameMat), x, beamY - bh / 2 + 0.06, D / 2 + 0.4));

@@ -1,3 +1,5 @@
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { pondBridge } from './places/pondBridges.js';
 import { paths } from './paths.js';
 // Garden-scale detail: bridges where paths cross water, 湖石驳岸 bank rocks, stepping stones,
 // and the 元宵 lantern field (第十八回: 两边石栏上皆系水晶玻璃各色风灯 … 每一株悬灯数盏).
@@ -34,15 +36,34 @@ export function ashlarFaceMat() {
 // Old, grey, checked timber (闸板, 板桥): procedural grain, no paint.
 export function oldWoodMat() {
   if (_woodMat) return _woodMat;
-  const c = document.createElement('canvas'); c.width = 128; c.height = 512;
-  const x = c.getContext('2d');
-  x.fillStyle = '#5f584e'; x.fillRect(0, 0, 128, 512);
-  for (let i = 0; i < 160; i++) { const v = Math.random(); x.fillStyle = v < 0.6 ? `rgba(30,24,18,${0.05 + Math.random() * 0.12})` : `rgba(200,195,185,${0.04 + Math.random() * 0.08})`; x.fillRect(Math.random() * 128, 0, 0.6 + Math.random() * 1.8, 512); }
-  for (let i = 0; i < 14; i++) { x.fillStyle = `rgba(20,16,12,${0.25 + Math.random() * 0.3})`; const xx = Math.random() * 128, yy = Math.random() * 512; x.fillRect(xx, yy, 1, 20 + Math.random() * 90); } // checks
-  for (let i = 0; i < 5; i++) { x.fillStyle = 'rgba(40,32,24,0.35)'; x.beginPath(); x.ellipse(Math.random() * 128, Math.random() * 512, 3 + Math.random() * 4, 6 + Math.random() * 8, 0, 0, Math.PI * 2); x.fill(); } // knots
-  const g = x.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, 'rgba(60,70,40,0.25)'); g.addColorStop(0.25, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 128, 512); // damp, algae-stained end
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
-  _woodMat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92 });
+  // Seamless growth rings deflect around the knots. The same height field
+  // drives shallow fibre relief rather than a painted shadow on each plank.
+  const c = document.createElement('canvas');
+  const w=c.width=256,h=c.height=1024;
+  const ctx=c.getContext('2d'), pixels=ctx.createImageData(w,h);
+  let state=513;
+  const random=()=> (state=state*16807%2147483647)/2147483647;
+  const fibre=Array.from({length:w},()=>random()*12-6);
+  const tau=2*Math.PI;
+  for(let j=0;j<h;j++) {
+    const y=j/h;
+    for(let i=0;i<w;i++){
+      const x=i/w, dx=x-.4, dy=(y-.36)*4.8;
+      const knot=Math.exp(-72*(dx*dx+dy*dy));
+      const u=x+.014*Math.sin(tau*y)+.004*Math.sin(3*tau*y)+dx*knot*2;
+      const grain=Math.sin(21*tau*u+2*Math.sin(5*tau*u));
+      const check=Math.max(0,Math.cos(tau*(u*13+.024*Math.sin(6*tau*y))))**32;
+      const light=5*grain+4*Math.sin(4*tau*u)+fibre[Math.floor((u+1)*w)%w]
+        -33*knot-20*check*(.5+.5*Math.sin(tau*(u*5+3*y)))+random()*6;
+      const k=(j*w+i)*4;
+      pixels.data[k]=101+light; pixels.data[k+1]=85+light; pixels.data[k+2]=69+light;
+      pixels.data[k+3]=255;
+    }
+  }
+  ctx.putImageData(pixels,0,0);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  _woodMat = new THREE.MeshStandardMaterial({ map:t, bumpMap:t, bumpScale:.004, roughness:.84 });
   return _woodMat;
 }
 const BLOCK_GEO = new RoundedBoxGeometry(1, 1, 1, 2, 0.035);
@@ -103,33 +124,43 @@ export function stoneArchBridge({ span = 10, w = 3.6, rise = 2.2, rail = true, e
   const L = span / 2 + ext;
   const deck = (x) => rise * 0.9 * Math.cos(Math.min(1, Math.abs(x) / L) * Math.PI / 2) ** 1.4 + 0.3;
   const a = span * 0.32, yb = -0.5, crown = deck(0) - 0.75; // intrados: half-ellipse from the springing yb up to crown
-  const intr = (x) => yb + (crown - yb) * Math.sqrt(Math.max(0, 1 - (x / a) ** 2));
-  // core (spandrels): coursed-ashlar face material
+  // One continuous outline. A hole extending below a closed footing
+  // produced a self-intersection and occasional triangles across the waterway.
   const s = new THREE.Shape();
-  s.moveTo(-L, -1.5);
-  for (let i = 0; i <= 32; i++) { const x = -L + (i / 32) * 2 * L; s.lineTo(x, deck(x) - 0.12); }
-  s.lineTo(L, -1.5);
-  const hole = new THREE.Path();
-  hole.moveTo(-a, -1.6); hole.lineTo(-a, yb);
-  for (let i = 1; i < 24; i++) { const t = i / 24, x = -a + t * 2 * a; hole.lineTo(x, intr(x)); }
-  hole.lineTo(a, yb); hole.lineTo(a, -1.6); hole.closePath();
-  s.holes.push(hole);
+  s.moveTo(-L,-1.7);
+  for(let i=0;i<=48;i++){
+    const x=-L+2*L*i/48;
+    s.lineTo(x,deck(x)-.12);
+  }
+  s.lineTo(L,-1.7); s.lineTo(a,-1.7);
+  for(let i=0;i<=48;i++){
+    const t=Math.PI*i/48;
+    s.lineTo(a*Math.cos(t),yb+(crown-yb)*Math.sin(t));
+  }
+  s.lineTo(-a,-1.7); s.closePath();
   const geo = new THREE.ExtrudeGeometry(s, { depth: w - 0.1, bevelEnabled: false, curveSegments: 24 });
   geo.translate(0, 0, -(w - 0.1) / 2);
   const core = new THREE.Mesh(geo, ashlarFaceMat()); core.castShadow = core.receiveShadow = true;
   g.add(core);
   const K = masonry();
   // 券脸石: voussoirs on both faces, radial to the ellipse, keystone proud and taller
-  const NV = 17;
-  for (const sz of [-1, 1]) for (let i = 0; i < NV; i++) {
-    const t0 = i / NV, t1 = (i + 1) / NV, th0 = Math.PI * (1 - t0), th1 = Math.PI * (1 - t1), thm = (th0 + th1) / 2;
-    const px = a * Math.cos(thm), py = yb + (crown - yb) * Math.sin(thm);
-    const nx = Math.cos(thm) / a, ny = Math.sin(thm) / (crown - yb), nl = Math.hypot(nx, ny); // ellipse normal
-    const ang = Math.atan2(ny / nl, nx / nl) - Math.PI / 2;
-    const arc = Math.hypot(a * (Math.cos(th1) - Math.cos(th0)), (crown - yb) * (Math.sin(th1) - Math.sin(th0)));
-    const key = i === (NV - 1) / 2, depth = key ? 0.75 : 0.55;
-    K.block(px + (nx / nl) * depth / 2, py + (ny / nl) * depth / 2, sz * (w / 2 - 0.12 + (key ? 0.06 : 0.03)), arc - 0.02, depth, 0.3, 0, 0, ang);
+  const NV=21, wedges=[];
+  function point(t,depth){
+    const x=Math.cos(t),y=Math.sin(t);
+    const n=new THREE.Vector2(x/a,y/(crown-yb)).normalize();
+    return new THREE.Vector2(a*x,yb+(crown-yb)*y).addScaledVector(n,depth);
   }
+  for(const side of [-1,1])for(let i=0;i<NV;i++){
+    const lo=Math.PI*i/NV+.0018,hi=Math.PI*(i+1)/NV-.0018;
+    const key=i===(NV-1)/2, depth=key ? .61 : .46;
+    const face=new THREE.Shape([point(lo,0),point(hi,0),point(hi,depth),point(lo,depth)]);
+    const stone=new THREE.ExtrudeGeometry(face,{depth:.21,bevelSegments:1,bevelSize:.003,bevelThickness:.005});
+    stone.translate(0,0,side*(w/2-.065+(key ? .045 : 0))-.105);
+    wedges.push(stone);
+  }
+  const ring=new THREE.Mesh(mergeGeometries(wedges),stoneBlockMat());
+  ring.receiveShadow=ring.castShadow=true;
+  g.add(ring);
   // 压顶 coping and 望柱栏板 along both edges, deck slabs across
   const NS = Math.max(8, Math.round((2 * L) / 1.15));
   for (let i = 0; i < NS; i++) {
@@ -149,7 +180,7 @@ export function stoneArchBridge({ span = 10, w = 3.6, rise = 2.2, rail = true, e
         K.block(x, y + 1.17, zc, 0.15, 0.14, 0.15, 0, 0.785, 0);       // 柱头 (turned 45°)
         K.cyl(x, y + 1.3, zc, 0.07, 0.14);
         if (i < NP) {
-          const xa = x + 0.12, xb = -L + 0.35 + ((i + 1) / NP) * (2 * L - 0.7) - 0.12, ya = deck(xa) + 0.05, yb2 = deck(xb) + 0.05;
+          const xa = x + 0.045, xb = -L + 0.35 + ((i + 1) / NP) * (2 * L - 0.7) - 0.045, ya = deck(xa) + 0.05, yb2 = deck(xb) + 0.05;
           const ang = Math.atan2(yb2 - ya, xb - xa), len = Math.hypot(xb - xa, yb2 - ya);
           K.block((xa + xb) / 2, (ya + yb2) / 2 + 0.36, zc, len, 0.6, 0.08, 0, 0, ang);           // 栏板
           K.block((xa + xb) / 2, (ya + yb2) / 2 + 0.7, zc, len, 0.09, 0.13, 0, 0, ang);           // 寻杖
@@ -176,7 +207,7 @@ function segIntersect(a, b, c, d) {
   return { x: a[0] + t * r[0], z: a[1] + t * r[1], dir: Math.atan2(s[1], s[0]) };
 }
 
-export function buildBridges() {
+export function buildBridges(batch) {
   const g = new THREE.Group(); g.name = 'bridges';
   const fy = L.places.find((q) => q.id === 'fengyao');
   const zd = L.places.find((q) => q.id === 'zhedai');
@@ -193,7 +224,11 @@ export function buildBridges() {
       const arch = done.length % 2 === 0;
       const br = arch
         ? stoneArchBridge({ span: span - 3, w: 2.8, rise: 1.8, ext: 2 })
-        : A.zigzagBridge([[-span / 2 - 1, 0], [-span / 6, 1.2], [span / 6, -1.2], [span / 2 + 1, 0]], { y: 0.75 });
+        : pondBridge([[-span / 2 - 1, 0], [-span / 6, 1.2], [span / 6, -1.2], [span / 2 + 1, 0]], { y: 0.75, wood: oldWoodMat(), rail: MAT.redRail, stone: MAT.stone });
+      if (!arch && batch) {
+        const meshes = batch(br);
+        br.clear().add(meshes);
+      }
       br.position.set(hit.x, arch ? 0.1 : 0, hit.z);
       br.rotation.y = -(hit.dir + Math.PI / 2); // span across the stream
       g.add(br);
@@ -205,7 +240,23 @@ export function buildBridges() {
 // 湖石驳岸: a continuous stacked revetment of Taihu and yellow stones along every water edge,
 // big stones at the waterline (partly submerged), smaller ones stacked behind and above;
 // plus scattered garden stones. One InstancedMesh per stone variant (few draw calls).
-export function buildBankRocks() {
+export function buildBankRocks(...roots) {
+  // Derive clearances from the built bridges, including incidental stream
+  // crossings that are not waypoints on the guided walk.
+  const crossings=[];
+  for(const root of roots){
+    root.updateMatrixWorld(true);
+    root.traverse(o=>{
+      const {walkBridge,walkArch}=o.userData;
+      if(!walkBridge&&!walkArch)return;
+      const {w,halfLength:l}=walkBridge||walkArch;
+      const line=(walkBridge?.points||[[-l,0],[l,0]]).map(([x,z])=>{
+        const p=new THREE.Vector3(x,0,z).applyMatrix4(o.matrixWorld);
+        return [p.x,p.z];
+      });
+      crossings.push({line,half:w/2});
+    });
+  }
   const variants = rockVariants(6, 'mixed', 16);
   const buckets = variants.map(() => []);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler();
@@ -215,6 +266,7 @@ export function buildBankRocks() {
     S.set(s * (0.85 + rnd() * 0.4), s * flat * (0.75 + rnd() * 0.5), s * (0.85 + rnd() * 0.4));
     P.set(x, y, z);
     if (paths.some(path => polyDist(x,z,path) < 1.2 + s * 1.12)) return;
+    if (crossings.some(({line,half})=>polyDist(x,z,line)<half+.24+s*1.22)) return;
     buckets[v].push(M.compose(P, Q, S).clone());
   };
   const FOOT = { zhengdian: 36, zhengmen: 12, paifang: 8, longcui: 14, tubi: 10 }; // building footprints without w/d in layout

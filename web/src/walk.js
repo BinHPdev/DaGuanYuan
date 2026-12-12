@@ -41,6 +41,7 @@ export function buildWalkMap(places, roots, colliders) {
         }
       } else if (bridge) {
         const { points, w, y, grade = 0 } = bridge;
+        for (const [x,z,u,v] of bridge.rails || []) colliders.push([...world(o,x,z),...world(o,u,v)]);
         for (let i = 1; i < points.length; i++) {
           const [ax, az] = points[i - 1], [bx, bz] = points[i];
           const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);

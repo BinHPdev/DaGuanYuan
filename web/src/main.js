@@ -1,3 +1,4 @@
+import { contactShade } from './contactShade.js';
 import { bakeRoomLight, lightRooms, setRoomDay } from './roomLight.js';
 import { towerStep, registerFurniture, clearOfFurniture } from './indoorWalk.js';
 import {bakeShelter,roofHeight} from './shelter.js';
@@ -331,7 +332,7 @@ const rooms=interiorViews(placesRoot);
 placesRoot.traverse(o=>{
   if(o.userData.tableSize) registerFurniture(o,null,...o.userData.tableSize);
 });
-const bridges = buildBridges(), bankRocks = buildBankRocks();
+const bridges = buildBridges(batch), bankRocks = buildBankRocks(placesRoot, bridges);
 scene.add(bridges, bankRocks);
 let lanternField = null, fieldGlow = null, buildingGlow = null;
 
@@ -415,6 +416,8 @@ const batched = batch(placesRoot);
 placesRoot.traverse(o=>{if(o.userData.interiorRoom)lightRooms(o)});
 scene.add(batched);
 const grass = buildGrass(renderer, terrain, [batched, bridges, bankRocks]);
+water.material.uniforms.uCover.value = grass.userData.occlusion.texture;
+water.material.uniforms.uCoverSize.value = grass.userData.occlusion.size;
 scene.add(grass);
 grassRef = grass;
 let furniture;
@@ -512,14 +515,23 @@ const festival = (() => {
   const box = new THREE.Box3(), inv = new THREE.Matrix4(), v = new THREE.Vector3();
   for (const br of bridges.children) {
     br.updateMatrixWorld(true);
+    // At festival time, follow the folds instead of hanging lamps in the air
+    // along the bounding box of a crooked bridge.
+    if(br.userData.walkBridge){
+      for(const [x,y,z] of br.userData.walkBridge.lamps){
+        v.set(x,y,z).applyMatrix4(br.matrixWorld);
+        pts.push(v.toArray());
+      }
+      continue;
+    }
     inv.copy(br.matrixWorld).invert(); box.makeEmpty();
     br.traverse((o) => { if (o.isMesh) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld).applyMatrix4(inv); box.union(bb); } });
     if (box.isEmpty()) continue;
     const L0 = box.max.x - box.min.x, n = Math.max(2, Math.round(L0 / 1.6));
     for (const zz of [box.min.z + 0.15, box.max.z - 0.15]) for (let k = 0; k <= n; k++) {
       const x = box.min.x + L0 * k / n;
-      v.set(x, 0, zz).applyMatrix4(br.matrixWorld);
-      pts.push([v.x, Math.max(heightAt(v.x, v.z), 0.6) + 1.35, v.z]);
+      v.set(x, br.userData.deck(x)+1.55, zz).applyMatrix4(br.matrixWorld);
+      pts.push(v.toArray());
     }
   }
   const geo = new THREE.SphereGeometry(0.22, 8, 6); geo.scale(1, 1.3, 1);
@@ -696,7 +708,7 @@ function setWalkPose(x, y, z, lookX, lookY, lookZ) {
 }
 // Local (right, front, target right, target front, height above floor).
 const closeViews = {
-  zhengmen: [0, 9.6, 0, 2, 4.4], cuizhang: [0, 9, -3, 2, 2.9],
+  zhengmen: [0, 9.6, 0, 2, 4.4], cuizhang: [0, 13.3, -0.3, 3.3, 2.2],
   qinfangting: [0, 6.8, 0, 0, 2.8], zhengdian: [4, 15, 0, 6, 4.5],
   xiaoxiang: [1.5, 7.4, 0, 0, 2.7], yihong: [0, 10.8, 3.8, 3.5, 3],
   hengwu: [6, 2, 2, -5, 2.6], dicui: [2.7, 7.2, 0, 0, 3],
@@ -989,12 +1001,14 @@ rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
 const composer = new EffectComposer(renderer, rt);
 composer.addPass(new RenderPass(scene, camera));
 const aoPass = new GTAOPass(scene, camera, innerWidth / 2, innerHeight / 2);
+const updateContact = contactShade(aoPass.gtaoMaterial);
 aoPass.setGBuffer(rt.depthTexture); // normals from depth; no extra scene pass
 {
   const setSize0 = aoPass.setSize.bind(aoPass), render0 = aoPass.render.bind(aoPass);
   aoPass.setSize = (w, h) => setSize0(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
   // the composer ping-pongs its two targets: read depth from whichever one the scene was drawn into
   aoPass.render = (r, wb, rb, dt, mask) => {
+    updateContact(quality !== "mid" && sun.intensity > 3, sunDir, camera);
     const d = rb.depthTexture || rt.depthTexture;
     aoPass.gtaoMaterial.uniforms.tDepth.value = d; aoPass.pdMaterial.uniforms.tDepth.value = d;
     render0(r, wb, rb, dt, mask);

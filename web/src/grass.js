@@ -295,6 +295,7 @@ export function buildGrass(renderer, terrain, occluders) {
   const near = layer(NEAR, 7, 'near'), far = layer(FAR, 13, 'far');
   const flowers = new THREE.Mesh(instanced(flowerGeometry(), N_FLOWER, 91), grassMaterial(u, 'flower'));
   for (const m of [near, far, flowers]) { m.frustumCulled = false; m.receiveShadow = true; m.castShadow = false; m.userData.noSnow = true; group.add(m); }
+  group.userData.occlusion = { texture: occ, size: new THREE.Vector2(gt.W,gt.D) };
   group.userData.flowers = flowers;
   return group;
 }

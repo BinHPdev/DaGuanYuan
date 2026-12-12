@@ -12,10 +12,10 @@ import { furnish } from '../interiors.js';
 import { taihuRock, rockMaterial, rockVariants, massifGeometry, mirrorStoneGeometry } from '../rocks.js';
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { stoneArchBridge, masonry, oldWoodMat } from '../details.js';
+import { stoneBlockMat, masonry, oldWoodMat } from '../details.js';
 import { triplanarPBR } from '../pbr.js';
 import {
-  B, BAMBOO, P, addFlora, addProp, animatedTextures, bambooTexture, carvedText, collide, colliderOwners, crawlVines, flora, inscription, label, labels, lateFlora, levels, place, props, rockery, sdfGrad, sdfTop, toWorld, tuftGeometry, vineLeafTexture, wineFlag,
+  B, BAMBOO, P, addFlora, addProp, animatedTextures, bambooTexture, collide, colliderOwners, crawlVines, flora, inscription, label, labels, lateFlora, levels, place, props, rockery, sdfGrad, sdfTop, toWorld, tuftGeometry, vineLeafTexture, wineFlag,
 } from './_kit.js';
 
 
@@ -36,6 +36,38 @@ B.zhengmen = (p, g, base) => {
 };
 
 B.houmen = (p, g) => { g.add(A.gateHouse({ w: 4, d: 3, plaque: '' })); label(p, 7); };
+
+// Free-standing timber sign in a stepped stone socket. Two outward-facing
+// boards read top to bottom, including on the return path.
+function pathMarker(text) {
+  const g = new THREE.Group();
+  const block = (mat, w, h, d, y) => {
+    const piece = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    piece.position.y = y;
+    g.add(piece);
+  };
+  block(MAT.stone, 0.51, 0.34, 0.37, 0);
+  block(MAT.marble, 0.45, 0.065, 0.31, 0.194);
+  block(oldWoodMat(), 0.17, 0.24, 0.15, 0.34);
+  block(MAT.beamPlain, 0.414, 0.07, 0.185, 0.47);
+  block(MAT.wood, 0.362, 1.13, 0.125, 1.055);
+  block(MAT.beamPlain, 0.426, 0.064, 0.194, 1.637);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.71, 0.085, 4, 1, false, Math.PI / 4), MAT.wood);
+  cap.scale.set(0.46, 1, 0.23); cap.position.y = 1.705; g.add(cap);
+  const map = T.coupletTexture(text, { style: 'wood', bg: '#493326', fg: '#eadbb2', border: '#ab8950' });
+  const face = new THREE.MeshStandardMaterial({ map, roughness: 0.79 });
+  for (const side of [-1, 1]) {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.075 * map.userData.aspect, 1.075), face);
+    board.position.set(0, 1.055, side * 0.064);
+    board.rotation.y = side > 0 ? 0 : Math.PI;
+    g.add(board);
+    for (const x of [-0.154, 0.154]) {
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(0.031, 1.1, 0.018), MAT.beamPlain);
+      stile.position.set(x, 1.055, side * 0.065); g.add(stile);
+    }
+  }
+  return g;
+}
 
 B.cuizhang = (p, g) => {
   // 第十七回：遂命開門，只見迎面一帶翠嶂擋在前面……往前一望，見白石峻嶒，或如鬼怪，或如猛獸，縱橫拱立，
@@ -81,7 +113,7 @@ B.cuizhang = (p, g) => {
     for (let i = 0; i < Math.round(len * 1.6); i++) {
       const x = (r() - 0.5) * (len - 1.5), z = (r() < 0.75 ? 1 : -1) * depth * (0.1 + r() * 0.25);
       const [wx, wz] = [cx + x * c + z * s, cz - x * s + z * c];
-      if (Math.hypot(wx - 3.6, wz - 6.2) < 3) continue; // keep the 留题 face clear
+      if (Math.hypot(wx - 3.6, wz - 6.2) < 3) continue; // 露出镜面白石本色
       starts.push([x, z, 1.2 + r() * 3.2]);
     }
     const vg = crawlVines(sdf, starts, r); vg.position.copy(m.position); vg.rotation.y = ry; g.add(vg); // sibling, not child: batch() clones kept meshes recursively
@@ -125,7 +157,7 @@ B.cuizhang = (p, g) => {
   }
   for (let i = 0; i < 18; i++) {
     const lz = -12 + r() * 30, side = r() < 0.5 ? -1 : 1, lx = pathX(lz) + side * (1.55 + r() * 0.8);
-    if (!clear(lx, lz, 0.05)) continue;
+    if (!clear(lx, lz, 0.05) || Math.hypot(lx - 1.95, lz - 8.8) < 0.8) continue;
     const s = 0.18 + r() * 0.3;
     R.add(SM[Math.floor(r() * 6)], lx, gy(lx, lz) - s * 0.25, lz, s, s * 0.6, s, r() * 6.28);
   }
@@ -135,7 +167,7 @@ B.cuizhang = (p, g) => {
     const m = new THREE.Mesh(geo, mat);
     const lx = 3.6, lz = 6.2;
     m.position.set(lx, gy(lx, lz) - 0.4, lz); m.rotation.set(-0.05, -0.28, 0.02);
-    const ins = carvedText(p.plaque, 2.4); ins.position.set(0, 3.7 * 0.52, geo.userData.faceZ + 0.012); m.add(ins);
+    // Leave the white stone uninscribed. The name belongs on the separate waymarker.
     g.add(m);
     for (const [dx, dz, s] of [[-2.0, 0.3, 0.75], [1.9, 0.5, 0.6], [0.4, -1.0, 0.9], [-0.7, 1.1, 0.45]]) {
       const x = lx + dx, z = lz + dz; if (!clear(x, z, s * 0.5)) continue;
@@ -143,6 +175,12 @@ B.cuizhang = (p, g) => {
     }
   }
   g.add(R.build(mat));
+  // The path turns west just beyond this marker. Its base sits clear of the
+  // paving and its face looks back towards people entering from the south.
+  const marker = pathMarker(p.plaque);
+  marker.position.set(1.95, gy(1.95, 8.8), 8.8);
+  marker.rotation.y = -0.48;
+  g.add(marker);
   // 书带草 where stone meets soil: front and back foot of the screen, around the boulders, by the path
   {
     const pts = [];
@@ -173,6 +211,95 @@ B.cuizhang = (p, g) => {
   label(p, 12);
 };
 
+// 券脸石. Each wedge bears directly against its neighbours along a normal
+// to the elliptical intrados. The crown block projects under the carved mask.
+function archRing(radius, rise) {
+  const g = new THREE.Group(), n = 21;
+  const point = (a, d) => {
+    const x = Math.cos(a), y = Math.sin(a);
+    const l = Math.hypot(rise * x, radius * y);
+    return new THREE.Vector2(radius * x + d * rise * x / l, rise * y + d * radius * y / l);
+  };
+  for (let i = 0; i < n; i++) {
+    const key = i === (n - 1) / 2;
+    const a = Math.PI * i / n + 0.005, b = Math.PI * (i + 1) / n - 0.005;
+    const d = key ? 0.39 : 0.304;
+    const shape = new THREE.Shape([point(a, 0.009), point((a+b)/2, 0.009), point(b, 0.009),
+      point(b, d), point((a+b)/2, d), point(a, d)]);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: key ? 0.142 : 0.093, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.008, bevelSegments: 1,
+    });
+    g.add(new THREE.Mesh(geo, key ? MAT.marble : stoneBlockMat()));
+  }
+  return g;
+}
+
+// 兽面衔吐. Nostrils and the dark throat are recessed behind the curled lip.
+// All relief is in local coordinates: +Z points out from the bridge face.
+function archMask() {
+  const g = new THREE.Group(), stone = stoneBlockMat();
+  const oval = (x, y, z, a, b, c, mat = stone, angle = 0) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 7), mat);
+    m.position.set(x, y, z); m.scale.set(a, b, c); m.rotation.z = angle; g.add(m);
+  };
+  const curl = (side, pts, r) => {
+    const path = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(side*x, y, z)));
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(path, 10, r, 6, false), MAT.marble));
+  };
+  oval(0, 0.31, 0.1, 0.287, 0.239, 0.11);
+  for (const side of [-1, 1]) {
+    oval(side*0.195, 0.252, 0.159, 0.108, 0.127, 0.073);
+    oval(side*0.12, 0.34, 0.195, 0.071, 0.046, 0.034, MAT.stone, side*0.32);
+    oval(side*0.12, 0.338, 0.221, 0.023, 0.024, 0.013, MAT.dark);
+    curl(side, [[0.014,0.368,0.2],[0.13,0.407,0.21],[0.24,0.449,0.138],[0.36,0.405,0.06],[0.32,0.345,0.066],[0.281,0.371,0.088]], 0.03);
+    curl(side, [[0.077,0.235,0.263],[0.19,0.204,0.246],[0.28,0.217,0.178],[0.35,0.273,0.06]], 0.019);
+    oval(side*0.054, 0.273, 0.285, 0.023, 0.015, 0.012, MAT.dark);
+  }
+  oval(0, 0.282, 0.218, 0.111, 0.059, 0.078);
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.087, 0.023, 7, 20), stone);
+  lip.position.set(0, 0.137, 0.24); lip.scale.set(1.36, 0.91, 1); g.add(lip);
+  oval(0, 0.137, 0.202, 0.104, 0.078, 0.031, MAT.dark);
+  oval(0, 0.073, 0.149, 0.138, 0.046, 0.106);
+  return g;
+}
+
+// Three slim east-facing outlets fall onto the existing foam sources in water.js.
+// Sample at equal time intervals so the highlights accelerate during the fall.
+function archWater() {
+  const data = new Uint8Array(8 * 64 * 4);
+  for (let i = 0; i < 512; i++) {
+    const y = Math.floor(i / 8), x = i % 8;
+    const k = Math.round(162 + 48 * Math.cos(x * Math.PI / 2) + 37 * Math.sin((y + 2*x) * Math.PI / 8));
+    data.set([k, k, k, 255], i * 4);
+  }
+  const map = new THREE.DataTexture(data, 8, 64);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true;
+  animatedTextures.push([map, 1.96]);
+  return new THREE.MeshStandardMaterial({ map, color: '#cef0e9', roughness: 0.19, transparent: true, opacity: 0.56, depthWrite: false });
+}
+
+function waterJet(height, mat) {
+  const end = Math.sqrt(2 * (height + 0.055) / 9.81);
+  const path = new THREE.Curve();
+  path.getPoint = (u, target = new THREE.Vector3()) => {
+    const t = u * end;
+    return target.set(0, -4.905 * t * t, 0.94 * t);
+  };
+  const tube = new THREE.TubeGeometry(path, 20, 0.043, 8, false);
+  const { position, uv } = tube.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const u = path.getUtoTmapping(uv.getX(i)), t = u * end;
+    // Continuity: cross-sectional area falls as the jet speeds up.
+    const r = 0.043 * Math.sqrt(0.94 / Math.hypot(0.94, 9.81 * t));
+    const p = path.getPoint(u);
+    const v = new THREE.Vector3().fromBufferAttribute(position, i).sub(p).setLength(r).add(p);
+    position.setXYZ(i, v.x, v.y, v.z);
+    uv.setXY(i, uv.getY(i), u);
+  }
+  return new THREE.Mesh(tube, mat);
+}
+
 B.qinfangting = (p, g) => {
   // 俯而视之，则清溪泻雪，石磴穿云，白石为栏，环抱池沿，石桥三港，兽面衔吐。桥上有亭。
   // Three arched water passages (三港) through a white-stone bridge running N–S over the E–W stream.
@@ -189,33 +316,31 @@ B.qinfangting = (p, g) => {
   const bgeo = new THREE.ExtrudeGeometry(s2, { depth: w, bevelEnabled: false, curveSegments: 20 });
   bgeo.translate(0, 0, -w / 2); bgeo.rotateY(Math.PI / 2);
   g.add(new THREE.Mesh(bgeo, MAT.marble));
-  // 兽面衔吐: a beast mask carved in low relief on each arch's keystone, both faces — the stone itself,
-  // weathered darker, with a dark open mouth (the earlier free-standing heads on white spout columns read
-  // as lamp posts from the path, so they are gone)
-  { const K = masonry();
-    for (const zc of [-7, 0, 7]) for (const sx of [-1, 1]) {
-      const crown = -0.6 + rise(zc), x = sx * (w / 2 + 0.05);
-      // Individual arch stones follow the tangent of the opening.
-      const radius = zc === 0 ? 2.6 : 2.1;
-      for (let i = 0; i < 19; i++) {
-        if (i === 9) continue;
-        const a = (i + 0.5) * Math.PI / 19;
-        const dy = (rise(zc) + 0.16) * Math.cos(a);
-        const dz = -(radius + 0.16) * Math.sin(a);
-        K.block(sx * 3, -0.6 + (rise(zc) + 0.16) * Math.sin(a),
-          zc + (radius + 0.16) * Math.cos(a), 0.14, 0.32,
-          Math.hypot(dy, dz) * Math.PI / 19 - 0.012, Math.atan2(-dy, dz), 0, 0, 0.9 + 0.05 * Math.sin(i * 7));
-      }
-      K.block(x, crown + 0.32, zc, 0.12, 0.72, 0.62, 0, 0, 0, 0.62);              // keystone face
-      K.block(x + sx * 0.06, crown + 0.42, zc, 0.08, 0.34, 0.44, 0, 0, 0, 0.55);  // brow / snout
-      for (const dz of [-0.17, 0.17]) K.block(x + sx * 0.08, crown + 0.6, zc + dz, 0.07, 0.1, 0.1, 0, 0, 0, 0.5); // eyes
+  const mask = archMask(), water = archWater(), K = masonry();
+  const rings = [archRing(2.1, rise(7)), archRing(2.6, rise(0))];
+  for (const zc of [-7, 0, 7]) for (const side of [-1, 1]) {
+    const face = new THREE.Group();
+    face.position.set(side * (w / 2 - 0.018), -0.6, zc);
+    face.rotation.y = side * Math.PI / 2;
+    face.add(rings[zc === 0 ? 1 : 0].clone());
+    const carving = mask.clone(); carving.position.y = rise(zc); face.add(carving);
+    if (side > 0) {
+      const outletY = rise(zc) + 0.137;
+      const jet = waterJet(outletY - 0.6, water);
+      jet.position.set(0, outletY, 0.217); face.add(jet);
     }
-    g.add(K.build());
-    for (const zc of [-7, 0, 7]) for (const sx of [-1, 1]) {
-      const crown = -0.6 + rise(zc);
-      const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.12), MAT.dark);
-      mouth.position.set(sx * (w / 2 + 0.115), crown + 0.2, zc); mouth.rotation.y = sx * Math.PI / 2; g.add(mouth);
-    } }
+    g.add(face);
+  }
+  // 迎水分水尖、背水圆墩。Tie alternating courses into the two solid webs.
+  for (const zc of [-3.75, 3.75]) for (const sx of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const y = -0.56 + i * 0.33, x = sx * (w / 2 - 0.04);
+      if (sx < 0) K.block(x, y, zc, 0.94, 0.32, 0.94, 0, Math.PI/4, 0, 0.74 + i*0.045);
+      else K.cyl(x, y, zc, 0.605, 0.32);
+    }
+    K.block(sx * (w / 2 + 0.21), 0.674, zc, 0.955, 0.155, 1.39, 0, 0, 0, 0.95);
+  }
+  g.add(K.build());
   // 石磴 and sloping handrails. Both flights end at the same elevation as the paved banks.
   function stone(x, y, z, width, h, d, tilt = 0) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(width, h, d), MAT.marble);
@@ -231,7 +356,15 @@ B.qinfangting = (p, g) => {
         stone(sx * railX, deckY + offset - drop / 2, sz * (bridge.end + run / 2),
           0.165, 0.12, Math.hypot(run, drop), sz * Math.atan2(drop, run));
       }
-      stone(sx * railX, deckY - drop / 2 + 0.44, sz * (bridge.end + run / 2), 0.13, 0.76, 0.13);
+      // Short vertical posts bear on individual stair treads. Socket each foot
+      // into the step and trim the top against the sloping handrail.
+      for (const i of [1, 2, 3]) {
+        const start = deckY - i * bridge.rise;
+        const end = start + 0.72, z = sz * (bridge.end + (i + 0.5) * bridge.tread);
+        const d = i === 2 ? 0.138 : 0.092;
+        stone(sx * railX, (start + end) / 2, z, d, end - start, d);
+        stone(sx * railX, start + 0.044, z, d + 0.055, 0.088, d + 0.055);
+      }
       if (sz > 0) {
         stone(sx * railX, landing.top + 0.49, foot, 0.22, 0.98, 0.22);
         stone(sx * railX, landing.top + 0.99, foot, 0.28, 0.085, 0.28);
@@ -254,6 +387,25 @@ B.qinfangting = (p, g) => {
     wing.position.y = top; g.add(wing);
     const b = A.balustrade([[sx * railX, -len / 2], [sx * railX, len / 2]]);
     b.position.y = deckY; g.add(b);
+    // A thin string course below the coping and a shallow framed lozenge
+    // on the inner face of each panel, clear of the four lamp standards.
+    stone(sx * (w / 2 + 0.015), deckY - 0.085, 0, 0.128, 0.135, len);
+    const bays = Math.round(len / 1.6), pitch = len / bays;
+    for (let i = 0; i < bays; i++) {
+      const z = (i + 0.5) * pitch - len / 2;
+      const x = sx * (railX - 0.064);
+      if (i && i < bays - 1) {
+        for (const sign of [-1, 1]) {
+          stone(x, deckY + 0.25 + sign * 0.11, z, 0.019, 0.019, pitch - 0.38);
+          stone(x, deckY + 0.25, z + sign * (pitch - 0.4) / 2, 0.019, 0.208, 0.019);
+        }
+        const boss = new THREE.Mesh(new THREE.OctahedronGeometry(1), MAT.marble);
+        boss.position.set(x, deckY + 0.25, z); boss.scale.set(0.026, 0.078, 0.19); g.add(boss);
+      }
+      // Abacus under each short support, aligned with the centre of the bay.
+      stone(sx * railX, deckY + 0.724, z, 0.149, 0.047, 0.186);
+      stone(sx * railX, deckY + 0.499, z, 0.138, 0.046, 0.154);
+    }
   }
   const pav = A.pavilion({ n: 4, r: 2.9, h: 3.4, platform: porch.rise, plaque: p.plaque });
   pav.position.y = deckY; g.add(pav);
