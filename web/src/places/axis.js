@@ -1,4 +1,5 @@
-import { bridge, court, stairs, stepHeight } from '../axisFloors.js';
+import { entrance } from './entrance.js';
+import { bridge, court, stairs, stepHeight, foot, landing, porch } from '../axisFloors.js';
 // Builders for the axis district (moved verbatim from places.js).
 /* eslint-disable no-unused-vars */
 import * as THREE from 'three';
@@ -28,17 +29,9 @@ function flight(g, spec, x, width, sign = 1) {
   }
 }
 
-B.zhengmen = (p, g) => {
-  // 正门五间，上面筒瓦泥鳅脊（卷棚），门栏窗槅皆是细雕新鲜花样，并无朱粉涂饰，一色水磨群墙，下面白石台矶，凿成西番草花样。
-  const gate = A.hall({ w: 17, d: 6.5, h: 4.2, bays: 5, roofType: 'juanpeng', roofH: 2.3, colMat: MAT.columnPlain, beamMat: MAT.beamPlain,
-    latticeMat: MAT.latticePlain, doorMat: MAT.doorPlain, hangMat: MAT.hangLatticePlain, sillMat: MAT.brick, unpainted: true, openCenter: true,
-    lanterns: false, platMat: MAT.marble, platform: 0.9, plaque: p.plaque, frontOpen: false, backWall: false, sideWalls: true });
-  g.add(gate);
-  // 西番草 carving band on the white-stone base
-  const band = new THREE.Mesh(new THREE.BoxGeometry(18.3, 0.28, 7.8), new THREE.MeshStandardMaterial({ map: T.xifancaoTexture(), color: '#d6d0c0', roughness: 0.85 }));
-  band.position.y = 0.55; g.add(band);
-  addProp(p, 'shishi', -5, 6.2, 2.4, 0);
-  addProp(p, 'shishi', 5, 6.2, 2.4, 0);
+B.zhengmen = (p, g, base) => {
+  g.add(collide(entrance(p, base)));
+  for (const s of [-1, 1]) addProp(p, 'shishi', s * 5.25, 7.42, 2.58, -s * 0.08, base + 0.31);
   label(p, 12);
 };
 
@@ -223,13 +216,46 @@ B.qinfangting = (p, g) => {
       const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.12), MAT.dark);
       mouth.position.set(sx * (w / 2 + 0.115), crown + 0.2, zc); mouth.rotation.y = sx * Math.PI / 2; g.add(mouth);
     } }
-  // 石磴: stone steps down at both ends
-  for (const sz of [-1, 1]) flight(g, bridge, 0, w, sz);
+  // 石磴 and sloping handrails. Both flights end at the same elevation as the paved banks.
+  function stone(x, y, z, width, h, d, tilt = 0) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(width, h, d), MAT.marble);
+    m.position.set(x, y, z); m.rotation.x = tilt; g.add(m);
+  }
+  const run = foot - bridge.end, drop = deckY - landing.top;
+  const railX = w / 2 - 0.2;
+  for (const sz of [-1, 1]) {
+    flight(g, bridge, 0, w, sz);
+    stone(0, deckY + porch.rise / 4, sz * (porch.half + porch.tread / 2), porch.width, porch.rise / 2, porch.tread);
+    for (const sx of [-1, 1]) {
+      for (const offset of [0.22, 0.8]) {
+        stone(sx * railX, deckY + offset - drop / 2, sz * (bridge.end + run / 2),
+          0.165, 0.12, Math.hypot(run, drop), sz * Math.atan2(drop, run));
+      }
+      stone(sx * railX, deckY - drop / 2 + 0.44, sz * (bridge.end + run / 2), 0.13, 0.76, 0.13);
+      if (sz > 0) {
+        stone(sx * railX, landing.top + 0.49, foot, 0.22, 0.98, 0.22);
+        stone(sx * railX, landing.top + 0.99, foot, 0.28, 0.085, 0.28);
+      }
+    }
+  }
+  // The northern flight would otherwise end over open water. Carry a transverse 石板桥 on
+  // piers, leaving the feeder stream open below. Both ends join the bank paths.
+  const { center, depth, halfWidth, top } = landing;
+  stone(0, -0.87, -bridge.end - run / 2, w, 1.74, run);
+  stone(0, top - 0.185, -center, halfWidth * 2, 0.37, depth);
+  for (const x of [-6, -3, 0, 3, 6]) {
+    stone(x, -0.67, -center, 0.56, 2.18, depth - 0.45);
+    stone(x, top - 0.465, -center, 0.86, 0.19, depth - 0.22);
+  }
+  const outer = A.balustrade([[-halfWidth, -foot - depth + 0.16], [halfWidth, -foot - depth + 0.16]]);
+  outer.position.y = top; g.add(outer);
   for (const sx of [-1, 1]) {
-    const b = A.balustrade([[sx * (w / 2 - 0.2), -len / 2], [sx * (w / 2 - 0.2), len / 2]]);
+    const wing = A.balustrade([[sx * railX, -foot - 0.12], [sx * halfWidth, -foot - 0.12]]);
+    wing.position.y = top; g.add(wing);
+    const b = A.balustrade([[sx * railX, -len / 2], [sx * railX, len / 2]]);
     b.position.y = deckY; g.add(b);
   }
-  const pav = A.pavilion({ n: 4, r: 2.9, h: 3.4, platform: 0.3, plaque: p.plaque });
+  const pav = A.pavilion({ n: 4, r: 2.9, h: 3.4, platform: porch.rise, plaque: p.plaque });
   pav.position.y = deckY; g.add(pav);
   // 第四十回：说笑之间，已来至沁芳亭子上……贾母倚柱坐下，命刘姥姥也坐在旁边
   addProp(p, 'jiamu', -1.55, 1.75, 1.25, 0.5, deckY + 0.3);

@@ -10,9 +10,8 @@ loader.setMeshoptDecoder(MeshoptDecoder);
 const cache = {};
 // Stone props wear the shared scanned-stone shader instead of their baked (bone-white, blotchy) texture.
 const ROCK = new Set(['linglong', 'shizu']);
-// Stylised big-head figures read as toys next to the buildings: only loaded with ?figures=1.
+// Only one encounter per character is active in the garden.
 export const FIGURES = new Set(['baoyu_read', 'daiyu_read', 'daiyu_burial', 'baochai_fan', 'jiamu', 'liulaolao', 'yahuan_sweep', 'yahuan_tray']);
-const SHOW_FIGURES = typeof location !== 'undefined' && new URLSearchParams(location.search).get('figures') === '1';
 // Carved marble pieces: the generated albedo is close to right once it is not brightened; make the
 // surface matte stone (no plastic sheen) and slightly warm/aged.
 const MARBLE = new Set(['paifang', 'shishi', 'bei', 'ding']);
@@ -43,7 +42,7 @@ const SINK = { linglong: 0.3, shizu: 0.15 }; // others: 0.1 m (≥ the 2–3 cm 
 export async function placeProps(slots, parent) {
   const group = new THREE.Group(); group.name = 'props';
   parent.add(group);
-  await Promise.all(slots.filter((s) => SHOW_FIGURES || !FIGURES.has(s.model)).map(async (s) => {
+  await Promise.all(slots.filter((s) => (s.model !== 'daiyu_read' || s.place === 'xiaoxiang') && s.model !== 'yahuan_sweep').map(async (s) => {
     const res = await load(s.model);
     let obj;
     if (res) {
@@ -58,13 +57,14 @@ export async function placeProps(slots, parent) {
       if (s.floating) obj.position.y -= size.y * obj.scale.y * 0.18;
       const holder = new THREE.Group(); holder.add(obj); obj = holder;
     } else {
+      if (FIGURES.has(s.model)) return;
       obj = rock(s.height / 2, 7);
     }
-    obj.position.set(s.x, s.y - (s.floating ? 0 : (SINK[s.model] ?? 0.1)), s.z);
+    obj.position.set(s.x, s.y - (s.floating || FIGURES.has(s.model) ? 0 : (SINK[s.model] ?? 0.1)), s.z);
     obj.rotation.y = (s.rot || 0) - Math.PI / 2; // Tripo meshes face +x; turn them to face +z
     obj.userData.place = s.place;
     obj.userData.model = s.model;
-    obj.userData.baseRot = obj.rotation.y;
+    obj.userData.height = s.height;
     group.add(obj);
   }));
   return group;

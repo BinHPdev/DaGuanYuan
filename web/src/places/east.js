@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import L from '../layout.json';
 import * as A from '../arch.js';
+import { triplanarPBR } from '../pbr.js';
 import { MAT } from '../arch.js';
 import { heightAt, addFlat, GROUND } from '../terrain.js';
 import * as T from '../textures.js';
@@ -148,12 +149,27 @@ B.gongdu = (p, g) => {
 
 B.huazhong = (p, g) => {
   // 花冢: a small earth mound strewn with petals at the corner of the garden
-  const mound = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#7a6248', roughness: 1 }));
-  mound.scale.y = 0.45; g.add(mound);
-  for (let i = 0; i < 40; i++) {
-    const a = Math.random() * Math.PI * 2, r = Math.random() * 1.3;
-    const pet = new THREE.Mesh(new THREE.CircleGeometry(0.05, 5), new THREE.MeshStandardMaterial({ color: i % 3 ? '#f0a3b5' : '#e3485f', side: THREE.DoubleSide }));
-    pet.rotation.x = -Math.PI / 2; pet.position.set(Math.cos(a) * r, 0.62 * Math.sqrt(Math.max(0, 1 - (r / 1.4) ** 2)) + 0.02, Math.sin(a) * r); g.add(pet);
+  const soil = triplanarPBR(new THREE.MeshStandardMaterial({ roughness: 1 }), 'forest_ground_06', { scale: 0.72 });
+  const geo = new THREE.SphereGeometry(1.4, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+  const surface = (x, z) => 0.52 * Math.max(0, 1 - (x*x + z*z) / 1.96) ** 1.4
+    + 0.024 * Math.cos(8*x + z) * Math.sin(6*z) - 0.045;
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setY(i, surface(pos.getX(i), pos.getZ(i)));
+  geo.computeVertexNormals();
+  g.add(new THREE.Mesh(geo, soil));
+  const shades = ['#ffcfce', '#e28c97', '#fff2e8'].map(color =>
+    new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide }));
+  const petal = new THREE.CircleGeometry(1, 8);
+  for (let i = 0; i < 116; i++) {
+    const a = i * 2.4, r = 1.23 * Math.sqrt((i + 0.5) / 116);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const pet = new THREE.Mesh(petal, shades[i % shades.length]);
+    pet.scale.set(0.018 + 0.006 * Math.sin(i), 0.029, 1);
+    pet.position.set(x, surface(x,z) + 0.009, z);
+    pet.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), new THREE.Vector3(
+      surface(x-0.02,z)-surface(x+0.02,z), 0.04, surface(x,z-0.02)-surface(x,z+0.02)).normalize());
+    pet.rotateZ(i * 8.5);
+    g.add(pet);
   }
   addProp(p, 'daiyu_burial', 1.8, 1.4, 1.65, -2.3);
   addFlora(p, 'peach', -3, -6, 3, 2.5);

@@ -922,11 +922,19 @@ export function hall({
   const g = new THREE.Group();
   const W = w + corridor * 2, D = d + corridor * 2;
   g.add(at(rbox(W + 1.2, platform, D + 1.2, platMat), 0, platform / 2, 0)); // 台明 with worn arrises
+  g.userData.walkHall = { halfW: W / 2 + 0.6, halfD: D / 2 + 0.6, platform, w, d, bays, frontOpen };
   const y0 = platform;
   const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.3, d - 0.3).rotateX(-Math.PI / 2), MAT.floor); fl.position.y = y0 + 0.01; g.add(fl); // interior 方砖 floor
   if (steps && platform > 0.35) {
     const n = Math.max(2, Math.round(platform / 0.18)), bw0 = Math.min(w / bays, 4.5);
-    for (let k = 0; k < n; k++) g.add(at(rbox(bw0, platform * (n - k) / n, 0.34, platMat), 0, platform * (n - k) / n / 2, D / 2 + 0.6 + 0.17 + k * 0.34)); // 踏跺
+    const twoSided = openCenter && !backWall;
+    Object.assign(g.userData.walkHall, { steps: n, stairWidth: bw0, twoSided });
+    for (let k = 0; k < n; k++) {
+      const rise = platform * (n - k) / n;
+      const z = D / 2 + 0.6 + 0.17 + k * 0.34;
+      g.add(at(rbox(bw0, rise, 0.34, platMat), 0, rise / 2, z));
+      if (twoSided) g.add(at(rbox(bw0, rise, 0.34, platMat), 0, rise / 2, -z));
+    }
   }
   const bw = w / bays;
   const colR = Math.max(0.16, h * 0.05);
@@ -1359,16 +1367,30 @@ export function archBridge({ span = 12, w = 3.6, rise = 2.4, mat = MAT.stone, ra
 // 折带朱栏板桥: zigzag flat plank bridge with red railings, through points.
 export function zigzagBridge(points, { w = 1.8, y = 0.5, rail = MAT.redRail, deck = MAT.wood } = {}) {
   const g = new THREE.Group();
+  g.userData.walkBridge = { points, w, y: y + 0.1 };
+  // Meet the two handrails on the angle bisector. Extending each segment
+  // by a whole deck width used to bar the path at right-angle bends.
+  const normals = points.slice(1).map(([x,z], i) =>
+    new THREE.Vector2(points[i][1]-z, x-points[i][0]).normalize());
+  for (const side of [-1,1]) {
+    const edge = points.map(([x,z],i) => {
+      const n = normals[i] || normals[i-1], prev = normals[i-1] || n;
+      const offset = n.clone().add(prev).multiplyScalar(side*w/2 / Math.max(0.4, 1+n.dot(prev)));
+      return [x+offset.x,z+offset.y];
+    });
+    for (let i = 1; i < edge.length; i++) {
+      const [x,z] = edge[i-1], dx = edge[i][0]-x, dz = edge[i][1]-z;
+      const len = Math.hypot(dx,dz), count = Math.max(1,Math.ceil(len/1.3));
+      g.add(at(box(len,0.08,0.08,rail),x+dx/2,y+0.9,z+dz/2,-Math.atan2(dz,dx)));
+      for (let k = i === 1 ? 0 : 1; k <= count; k++)
+        g.add(at(box(0.08,0.9,0.08,rail), x+dx*k/count,y+0.45,z+dz*k/count));
+    }
+  }
   for (let i = 0; i < points.length - 1; i++) {
     const [x0, z0] = points[i], [x1, z1] = points[i + 1];
     const len = Math.hypot(x1 - x0, z1 - z0), ang = Math.atan2(z1 - z0, x1 - x0);
     const seg = new THREE.Group();
     seg.add(at(box(len + w, 0.2, w, deck), 0, y, 0));
-    for (const s of [-1, 1]) {
-      seg.add(at(box(len + w, 0.08, 0.08, rail), 0, y + 0.9, s * w / 2));
-      const n = Math.max(1, Math.round(len / 1.2));
-      for (let k = 0; k <= n; k++) seg.add(at(box(0.08, 0.9, 0.08, rail), -len / 2 + (k / n) * len, y + 0.45, s * w / 2));
-    }
     const nPost = Math.max(1, Math.round(len / 3));
     for (let k = 0; k <= nPost; k++) seg.add(at(cyl(0.1, 2.2, MAT.dark, 6), -len / 2 + (k / nPost) * len, y - 1.0, 0));
     seg.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);

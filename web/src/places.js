@@ -45,7 +45,8 @@ function gardenWall(root) {
     { pts: [[x0, z1], [x0, z0]], gaps: [] },
     { pts: [[x0, z0], [x1, z0]], gaps: [] },
     { pts: [[x1, z0], [x1, z1]], gaps: [[0, (-132 - z0 - 6) / (z1 - z0), (-132 - z0 + 6) / (z1 - z0)], [0, (122 - z0 - 6) / (z1 - z0), (122 - z0 + 6) / (z1 - z0)]] },
-    { pts: [[x1, z1], [x0, z1]], gaps: [[0, (x1 - 153) / (x1 - x0), (x1 - 147) / (x1 - x0)], [0, (x1 - 9) / (x1 - x0), (x1 + 9) / (x1 - x0)]] },
+    // The entrance has five 4.1 m bays and a 0.15 m outer cheek on each side.
+    { pts: [[x1, z1], [x0, z1]], gaps: [[0, (x1 - 153) / (x1 - x0), (x1 - 147) / (x1 - x0)], [0, (x1 - 10.4) / (x1 - x0), (x1 + 10.4) / (x1 - x0)]] },
   ];
   for (const s of segs) {
     // build in 6 m pieces so the wall follows the terrain ("随势砌去")

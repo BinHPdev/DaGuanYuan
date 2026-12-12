@@ -263,7 +263,7 @@ function butterflies() {
   const col = new THREE.Color();
   const B = Array.from({ length: N }, (_, i) => {
     const h = spots.length ? pick(spots) : { x: 0, z: 0, r: 10 };
-    im.setColorAt(i, col.set(pick(COLORS)));
+    im.setColorAt(i, col.set(i < 2 ? '#e2f4e8' : pick(COLORS)));
     const r = Math.max(4, Math.min(h.r * 1.2, 14));
     return {
       hx: h.x, hz: h.z, r, gy: C.heightAt(h.x, h.z),
@@ -272,7 +272,16 @@ function butterflies() {
     };
   });
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1);
+  // 第二十七回，曲桥旁一双玉色蝴蝶上下翻飞。
+  const pavilion = C.layout.places.find(p => p.id === 'dicui');
   const pos = (b, t, o) => {
+    if (b === B[0] || b === B[1]) {
+      const phase = b === B[0] ? 0 : 2.6;
+      o[0] = pavilion.x - 0.15 + 0.57 * Math.cos(t * 1.4 + phase);
+      o[1] = pavilion.z + 11.05 + 0.48 * Math.sin(t + phase);
+      o[2] = 2.35 + 0.28 * Math.sin(2.4 * t + phase);
+      return o;
+    }
     o[0] = b.hx + b.r * (0.65 * Math.sin(t * b.f[0] * 6.28 + b.p[0]) + 0.35 * Math.sin(t * b.f[1] * 6.28 * 1.7 + b.p[1]));
     o[1] = b.hz + b.r * (0.65 * Math.cos(t * b.f[3] * 6.28 * 1.3 + b.p[2]) + 0.35 * Math.sin(t * b.f[1] * 6.28 + b.p[3]));
     o[2] = b.gy + 1.3 + 0.7 * Math.sin(t * b.f[2] * 6.28 + b.p[1]) + 0.25 * Math.sin(t * 3.1 + b.p[2]);

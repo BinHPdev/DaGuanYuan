@@ -33,3 +33,13 @@ dev server 热更新导致页面重载时，run.mjs 会自动等待场景重新�
 ## 扩展
 - 加视角：在 `viewpoints` 里加 `{id, label, place, dist}` 或 `{id, label, pos, target}`；`time` 可填 0/1/2，或者填名称（需要页面提供 `__dgy.setTimeByName`），可选的视角标 `"optional": true`。
 - 加清单项：`checklists.<spot>` 里加 `{id, text, weight, source}`；出处写回目或 refs 图号。
+
+## R3 构建后巡检
+
+在 web 目录执行。需要本机 Chrome 和项目依赖。
+
+- `npm run check:garden` 构建并做一轮完整巡检。
+- `npm run loop` 立即检查当前构建，之后每 10 秒查看 dist/index.html 的内容摘要。Vite 输出的脚本引用变化后启动下一轮。用 `npm run loop -- --next` 跳过当前构建。Ctrl+C 停止。
+- 每次巡检启动仅本机可访问的临时 Vite 预览，依次执行 guide.mjs、encounters.mjs。两项也可单独运行，首个参数为站点 URL。encounters.mjs 的第二个参数是轮数。
+- guide 检查推荐路线是否实际前进，按 10 厘米间距检查断路和高差，输出 route.json、沿路及景点截图。encounters 检查步行、对话、分层、隐藏与手机布局，输出报告和截图。
+- 输出在 runs/guide-*、runs/people-* 和 runs/latest-check.json。changedDuringRun 表示中途构建有变化，需看下一轮结果。循环只做检测和记录，不修改代码。图像问题按 PROMPT.md 人工复核，修复后再次构建。

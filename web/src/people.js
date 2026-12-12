@@ -1,0 +1,237 @@
+import * as THREE from 'three';
+import { heightAt } from './terrain.js';
+import { stories, homeScenes, exchanges } from './stories.js';
+import { rigPerson } from './peopleRig.js';
+import './people.css';
+
+const $ = id => document.getElementById(id);
+const turn = a => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = THREE.MathUtils.clamp;
+const settingsKey = 'dgy.people';
+const cast = {
+  daiyu_read:   { action: '同读西厢', at: [148.6, 0, -109.1], angle: -0.58 },
+  baoyu_read:   { action: '桃下读书', angle: 0.35 },
+  daiyu_burial: { action: '携锄惜花', angle: 0.45 },
+  baochai_fan:  { action: '团扇扑蝶', at: [19.48, 0.6, -5.44], angle: 0.71 },
+  jiamu:        { action: '倚亭歇脚', at: [-1.28, 2, 75.55], angle: 1.13 },
+  liulaolao:    { action: '簪花说笑', at: [1.28, 2, 75.55], angle: -1.13 },
+  yahuan_tray:  { action: '捧茶穿院', at: [97.1, 0, 66], angle: 0 },
+};
+function button(label, fn, style = 'btn') {
+  const b = document.createElement('button');
+  b.textContent = label; b.className = style; b.onclick = fn;
+  return b;
+}
+
+export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }) {
+  const actors = [];
+  for (const [id, role] of Object.entries(cast)) {
+    const root = group.children.find(o => o.userData.model === id);
+    if (!root) continue;
+    if (role.at) root.position.set(...role.at);
+    if (id === 'daiyu_read') root.position.y = heightAt(root.position.x, root.position.z);
+    if (id === 'yahuan_tray') root.position.y = heightAt(97.1, 66) + 0.05;
+    root.rotation.y = role.angle - Math.PI / 2;
+    const pose = rigPerson(root, id, root.userData.height);
+    root.traverse(o => { if (o.isMesh) o.userData.noSnow = true; });
+    const story = id === 'daiyu_read' ? {
+      ...stories.daiyu_burial, place: '沁芳闸桥边', chapter: '第二十三回',
+      quote: stories.baoyu_read.quote, appearance: '手捧书卷，与宝玉同坐桃花下。',
+      greeting: '你也来瞧这本书？且等一等，我还差两行呢。',
+      choices: [{ ask: '花落到书上了，怎么办？', reply: '拿这绢袋接了去，别叫人踏了。', follow: [
+        {ask: '不如随水漂去？',reply: '这里的水倒干净，流出去又怎么说呢？我有个收花的去处。'}] }],
+    } : stories[id];
+    actors.push({ id, role, root, pose, story, time: 0, turn: 0,
+      original: { role, story, position: root.position.clone() } });
+  }
+  const layers = {
+    scenes: ['原著片段', ['baoyu_read','daiyu_burial','baochai_fan','jiamu','liulaolao','yahuan_tray']],
+    home: ['日常起居', ['baoyu_read','daiyu_read','baochai_fan','yahuan_tray']],
+    reading: ['第二十三回 · 宝黛共读', ['baoyu_read','daiyu_read']],
+    flowers: ['第二十七回 · 葬花与扑蝶', ['daiyu_burial','baochai_fan']],
+    visit: ['第四十回 · 刘姥姥游园', ['jiamu','liulaolao']],
+    off: ['纯园景', []],
+  };
+  let layer = 'scenes', visible = true;
+  try { const saved = localStorage.getItem(settingsKey); if (Object.hasOwn(layers,saved)) layer = saved; } catch {}
+  const params = new URLSearchParams(location.search);
+  if (Object.hasOwn(layers,params.get('layer'))) layer = params.get('layer');
+  if (params.has('figures')) layer = params.get('figures') === '0' ? 'off' : 'scenes';
+  const panel = document.createElement('dialog');
+  panel.id = 'encounter'; panel.setAttribute('aria-labelledby', 'enc-title');
+  const talk = button('', () => converse(near), 'btn primary');
+  talk.id = 'talk'; talk.hidden = true;
+  const line = document.createElement('aside');
+  line.id = 'scene-line'; line.hidden = true;
+  $('app').append(panel, talk, line);
+  let elapsed = 0, lastShadow = 0;
+  const menu = button('人物设置', showMenu);
+  menu.id = 'b-people'; $('tools').append(menu);
+  let active = null, near = null;
+  function display(value) {
+    layer = value;
+    lastShadow = 0;
+    line.hidden = true;
+    elapsed = 0;
+    visible = layer !== 'off';
+    for (const a of actors) {
+      const { id, root, original } = a;
+      root.visible = layers[layer][1].includes(id);
+      a.time = 0;
+      a.role = original.role;
+      a.story = original.story;
+      root.position.copy(original.position);
+      const h = layer === 'home' && homeScenes[id];
+      if (h) {
+        a.role = h;
+        const [x,z] = h.at;
+        root.position.set(x,heightAt(x,z)+0.045,z);
+        a.story = { ...original.story, place:h.place, chapter:'第十七回 · 园景', quote:h.quote, greeting:h.greeting,
+          appearance:id === 'daiyu_read' ? '在潇湘馆竹影下坐读。' : original.story.appearance,
+          choices: [{ask:h.ask,reply:h.reply,follow:[{ask:h.follow,reply:h.answer}]}] };
+      }
+      root.rotation.y = a.role.angle - Math.PI / 2;
+    }
+    renderer.shadowMap.needsUpdate = true;
+    near = null; talk.hidden = true;
+  }
+  display(layer);
+  panel.onclose = () => { active = null; keys.clear(); };
+  panel.onclick = e => {
+    const r = panel.getBoundingClientRect();
+    if (e.target === panel && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) panel.close();
+  };
+  function open(title, chat) {
+    keys.clear();
+    if (document.pointerLockElement) document.exitPointerLock();
+    panel.classList.toggle('chat', chat);
+    panel.innerHTML = '<h2 id="enc-title"></h2>';
+    $('enc-title').textContent = title;
+    panel.prepend(button(chat ? '告辞' : '收起', () => panel.close(), 'btn leave'));
+    if (!panel.open) panel.showModal();
+    panel.scrollTop = 0;
+  }
+  function showMenu() {
+    open('园中人物', false);
+    panel.insertAdjacentHTML('beforeend', '<label class="row">游园内容<select id="people-layer"></select></label><p><small id="people-note"></small></p>');
+    const select = $('people-layer');
+    for (const [id,[label]] of Object.entries(layers)) select.add(new Option(label,id));
+    select.value = layer;
+    select.onchange = () => {
+      display(select.value);
+      try { localStorage.setItem(settingsKey, layer); } catch {}
+      showMenu();
+      $('people-layer').focus();
+    };
+    $('people-note').textContent = !visible ? '已隐去人物和对话，保留园景、花鸟与时辰。' :
+      (layer === 'scenes' ? '不同回目的情景分置园中。' : layer === 'home' ? '按居所拟写的日常小景。' : '按回目选取的情景。') + '点选人物前往，走近按 E 或点交谈。';
+    const list = document.createElement('div');
+    for (const a of actors) {
+      if (!a.root.visible) continue;
+      const b = button('', () => visit(a), 'option');
+      b.dataset.person = a.id;
+      b.innerHTML = '<strong>' + a.story.name + '</strong>　' + a.role.action + '<br><small>' + a.story.place + '</small>';
+      list.append(b);
+    }
+    panel.append(list);
+  }
+  function visit(a) {
+    panel.close();
+    $('card').hidden = true;
+    const { x, y, z } = a.root.position;
+    const dir = a.root.rotation.y + Math.PI / 2;
+    let px = x + 2.45 * Math.sin(dir), pz = z + 2.45 * Math.cos(dir);
+    let floor = heightAt(px, pz);
+    if (layer === 'reading') {
+      px = x + (a.id === 'baoyu_read' ? 0.3 : -0.3); pz = z + 2.55;
+      floor = heightAt(px, pz);
+    }
+    if (a.id === 'baochai_fan' && layer !== 'home') floor = 0.6;
+    if (a.id === 'jiamu' || a.id === 'liulaolao') { px = 0; pz = 77.45; floor = 2; }
+    if (a.id === 'yahuan_tray') { px = 99.6; pz = z - 0.45; floor = heightAt(px, pz); }
+    setWalkPose(px, floor + 1.6, pz, x, y + a.root.userData.height * 0.67, z);
+  }
+  function converse(a, node = null) {
+    if (!a || !visible || mode() !== 'walk') return;
+    active = a;
+    const s = a.story;
+    open(s.name, true);
+    panel.insertAdjacentHTML('beforeend', '<small>' + s.place + ' · ' + s.chapter + '</small><p aria-live="polite">' + (node?.reply ?? s.greeting) + '</p>');
+    for (const choice of (node ? node.follow ?? [] : s.choices)) {
+      panel.append(button(choice.ask, () => converse(a, choice), 'option'));
+    }
+    if (node) panel.append(button('另问一事', () => converse(a), 'option'));
+    panel.insertAdjacentHTML('beforeend', '<details><summary>对白为拟写 · 展开原文与形象考据</summary><blockquote>' + s.quote + '</blockquote><small>' + s.appearance + '</small></details>');
+    panel.querySelector('.option')?.focus({preventScroll:true});
+  }
+  addEventListener('keydown', e => {
+    if (!panel.open && near && e.code === 'KeyE' && !e.repeat) { e.preventDefault(); converse(near); }
+  });
+  const v = new THREE.Vector3(), ahead = new THREE.Vector3();
+  function update(dt) {
+    if (!visible) return;
+    camera.getWorldDirection(ahead);
+    let best = Infinity, next = null;
+    const scene = exchanges[layer];
+    let speaker = null;
+    line.hidden = true;
+    if (scene && !panel.open && mode() === 'walk') {
+      const pair = actors.filter(a => a.root.visible);
+      const middle = v.copy(pair[0].root.position).lerp(pair[1].root.position, 0.5);
+      middle.y += 1;
+      middle.sub(camera.position);
+      if (middle.length() < 6 && middle.normalize().dot(ahead) > 0.45) {
+        elapsed = (elapsed + dt) % 28;
+        const cue = scene[Math.floor(elapsed / 5.5)];
+        if (cue && elapsed % 5.5 < 5) {
+          speaker = cue[0];
+          const text = '<small>情景拟写 · ' + pair.find(a => a.id === speaker).story.name + '</small><br>' + cue[1];
+          if (line.innerHTML !== text) line.innerHTML = text;
+          line.hidden = false;
+        }
+      } else elapsed = 0;
+    }
+    for (const a of actors) {
+      const { root, role, id } = a;
+      if (!root.visible) continue;
+      const p = root.position;
+      v.copy(camera.position).sub(p);
+      const d = Math.hypot(v.x, v.z);
+      const pause = active === a || (mode() === 'walk' && d < 3.4);
+      if (!pause) a.time += dt;
+      let phase = null;
+      if (id === 'yahuan_tray') {
+        // Carry tea along a clear strip of paving, pausing and turning at either end.
+        const t = a.time % 24, forward = t < 12, leg = t % 12;
+        const progress = Math.min(leg / 8, 1);
+        p.z = 66 + 6 * (forward ? progress : 1 - progress);
+        if (leg < 8 && !pause) phase = leg * 2 * Math.PI * 0.85;
+        if (d < 15 && !pause && leg < 8 && a.time - lastShadow > 0.25) {
+          renderer.shadowMap.needsUpdate = true;
+          lastShadow = a.time;
+        }
+        const heading = (forward ? 0 : Math.PI) + Math.PI * THREE.MathUtils.smoothstep(leg, 10, 12);
+        const goal = (pause ? Math.atan2(v.x, v.z) : heading) - Math.PI / 2;
+        root.rotation.y += turn(goal - root.rotation.y) * (1 - Math.exp(-6 * dt));
+      }
+      if (d > 55) continue;
+      const yaw = Math.atan2(v.x, v.z) - root.rotation.y - Math.PI / 2;
+      const partner = speaker && (id === 'baoyu_read' || id === 'liulaolao' ? -1 : 1);
+      const target = speaker ? 0.37 * partner : pause ? clamp(turn(yaw), -0.53, 0.53) : 0.12 * Math.sin(a.time * 0.65 + role.angle);
+      a.turn = THREE.MathUtils.damp(a.turn, target, 5, dt);
+      a.pose(performance.now() / 1000 + role.angle, active === a || id === speaker, phase, a.turn, layer);
+      if (mode() !== 'walk' || d > 3.8 || Math.abs(v.y - 1.6) > 1.45) continue;
+      v.y -= root.userData.height * 0.72;
+      const alignment = -v.normalize().dot(ahead);
+      const cost = d + (1 - alignment) * 5;
+      if (alignment > 0.48 && cost < best) { best = cost; next = a; }
+    }
+    near = next;
+    talk.hidden = !near || panel.open;
+    if (near) {
+      const text = '与' + near.story.name + '交谈 · E';
+      if (talk.textContent !== text) talk.textContent = text;
+    }
+  }
+  return { update, get layer() { return layer; }, get busy() { return panel.open; } };
+}

@@ -6,6 +6,7 @@
 //   occ     —— 从正上方把建筑、铺地、桥、驳岸石正交渲染一次得到的"顶面高度"，有东西压着的地方不长草
 import * as THREE from 'three';
 import L from './layout.json';
+import { pathField } from './paths.js';
 import { floraUniforms } from './flora.js';
 import { groundUniforms, PAVE, MOSS } from './terrain.js';
 import { snowUniform } from './snow.js';
@@ -115,7 +116,7 @@ const COMMON = /* glsl */`
   uniform float uTile, uFade0, uFade1, uTime, uWind;
   uniform vec4 uBounds; // xmin, xmax, zmin, zmax (garden wall)
   attribute vec2 aOff; attribute vec4 aRnd;
-  uniform sampler2D uPaveT;
+  uniform sampler2D uPaveT, uPath;
   varying vec3 vGCol; varying float vGH;
   float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -148,7 +149,9 @@ function grassMaterial(u, mode) {
         float dist = distance(vec3(gP.x, gy, gP.y), cameraPosition);
         float keep = 1.0 - smoothstep(uFade0, uFade1, dist);
         keep *= step(uBounds.x, gP.x) * step(gP.x, uBounds.y) * step(uBounds.z, gP.y) * step(gP.y, uBounds.w);
-        keep *= 1.0 - smoothstep(0.25, 0.55, m0.x);           // stone paths
+        float verge = texture2D(uPath, gP / uGrid.xy + 0.5).r * 4.0 - 2.0;
+        // Individual tufts return sporadically through the trodden shoulder.
+        keep *= smoothstep(0.025, 0.16 + 0.26 * aRnd.y, verge);
         keep *= 1.0 - step(0.5, texture2D(uPaveT, (gP + 0.5 * uGrid.xy) / uGrid.xy).r) * (1.0 - smoothstep(0.36, 0.44, m0.y)); // paved yards (same rectangles and water fade as terrain.js)
         float bankK = smoothstep(0.3, 0.75, m0.y);            // wet bank toward water: sedge-like, taller and darker
         keep *= 1.0 - smoothstep(0.92, 1.0, m0.y) * 0.8;
@@ -172,12 +175,15 @@ function grassMaterial(u, mode) {
         ${far ? `
         float nearIn = smoothstep(10.0, 13.0, dist);  // hand over from the near layer (10–13 m)
         keep *= nearIn;` : ''}
-        float gh = (0.24 + 0.34 * patchN * patchN + 0.16 * aRnd.y) * (0.8 + 0.5 * smoothstep(0.45, 0.8, clump)) * (1.0 - 0.45 * m0.z) * (1.0 - 0.6 * smoothstep(0.05, 0.25, m0.x));
+        float gh = (0.24 + 0.34 * patchN * patchN + 0.16 * aRnd.y) * (0.8 + 0.5 * smoothstep(0.45, 0.8, clump)) * (1.0 - 0.45 * m0.z) * mix(0.25, 1.0, smoothstep(0.08, 0.86, verge + 0.24 * (clump - 0.5)));
         gh *= 0.55 + 0.6 * bh1;                                   // blades of one clump differ in length
-        gh *= 1.0 + bankK * (1.2 + 0.8 * aRnd.z);
+        // Grass is worn down beneath the peach trees and around the flower grave.
+        float clearing = min(distance(gP, vec2(147.1, -109.25)), distance(gP, vec2(166.3, -96.0)));
+        gh *= mix(0.12, 0.78, smoothstep(0.8, 3.9, clearing + patchN * 0.55));
+        gh *= 1.0 + bankK * (0.84 + 0.64 * aRnd.z);
         gh *= 1.0 - 0.75 * uGSnow;   // buried in snow
         gh *= keep;
-        float gw = ${far ? '(0.09 + 0.05 * bh2) * (0.7 + 0.3 * keep)' : '(0.04 + 0.022 * bh2) * (0.6 + 0.4 * keep)'};
+        float gw = ${far ? '(0.09 + 0.05 * bh2) * (0.7 + 0.3 * keep)' : '(0.024 + 0.018 * bh2) * (0.6 + 0.4 * keep)'};
         `}
         ${flower ? `
         float ang = aRnd.x * 6.2831;
@@ -276,7 +282,7 @@ export function buildGrass(renderer, terrain, occluders) {
     uGround: { value: gt.ground }, uMask: { value: gt.mask }, uOcc: { value: occ },
     uGrid: { value: new THREE.Vector4(gt.W, gt.D, gt.nx, gt.nz) },
     uTile: { value: TILE }, uFade0: { value: FADE[0] }, uFade1: { value: FADE[1] },
-    uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
+    uPath: pathField, uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
     uBounds: { value: new THREE.Vector4(L.bounds.x[0] + 1.5, L.bounds.x[1] - 1.5, L.bounds.z[0] + 1.5, L.bounds.z[1] - 1.5) },
   };
   const group = new THREE.Group(); group.name = 'grass';

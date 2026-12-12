@@ -1,3 +1,4 @@
+import { paths } from './paths.js';
 // Instanced vegetation: species from the text (翠竹, 垂柳, 梨花, 西府海棠, 芭蕉, 杏花, 红梅, 青松, 梧桐, 芦苇, 荷叶 …).
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -1111,7 +1112,7 @@ export function buildFlora(requests, exclusions) {
   }
   // Groves instead of an even sprinkle: real gardens mass trees in clumps with an understorey,
   // leaving open lawns only in front of halls and by the water.
-  const pathNear = (x, z) => { let d = Infinity; for (const p of L.paths) d = Math.min(d, polyDist(x, z, p)); return d; };
+  const pathNear = (x, z) => { let d = Infinity; for (const p of paths) d = Math.min(d, polyDist(x, z, p)); return d; };
   const okTree = (x, z) => onLand(x, z) && !blocked(x, z, 4) && pathNear(x, z) > 3.5 && Math.abs(x) < 172 && Math.abs(z) < 142;
   for (let g = 0; g < 110; g++) {
     const cx = (rnd() * 2 - 1) * 168, cz = (rnd() * 2 - 1) * 138;
@@ -1134,7 +1135,7 @@ export function buildFlora(requests, exclusions) {
     emit(r < 0.45 ? 'generic' : r < 0.6 ? 'pine' : r < 0.72 ? 'peach' : r < 0.82 ? 'willow' : r < 0.9 ? 'wutong' : 'pear', x, z, { scale: 0.7 + rnd() * 0.6 });
   }
   // shrub hedges along path verges and at the foot of the garden walls
-  for (const p of L.paths) for (let k = 0; k < p.length - 1; k++) {
+  for (const p of paths) for (let k = 0; k < p.length - 1; k++) {
     const [ax, az] = p[k], [bx, bz] = p[k + 1], len = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / len, nz = (bx - ax) / len;
     for (let d = rnd() * 6; d < len; d += 4 + rnd() * 7) for (const side of [-1, 1]) {
       if (rnd() < 0.45) continue;

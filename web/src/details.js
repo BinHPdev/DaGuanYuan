@@ -1,3 +1,4 @@
+import { paths } from './paths.js';
 // Garden-scale detail: bridges where paths cross water, 湖石驳岸 bank rocks, stepping stones,
 // and the 元宵 lantern field (第十八回: 两边石栏上皆系水晶玻璃各色风灯 … 每一株悬灯数盏).
 import * as THREE from 'three';
@@ -160,6 +161,7 @@ export function stoneArchBridge({ span = 10, w = 3.6, rise = 2.2, rail = true, e
   }
   g.add(K.build());
   g.userData.deck = deck;
+  g.userData.walkArch = { halfLength: L, w };
   return g;
 }
 
@@ -215,7 +217,10 @@ export function buildBankRocks() {
     buckets[v].push(M.compose(P, Q, S).clone());
   };
   const FOOT = { zhengdian: 36, zhengmen: 12, paifang: 8, longcui: 14, tubi: 10 }; // building footprints without w/d in layout
-  const skip = (x, z) => L.places.some((q) => ((q.type === 'scene' || q.id === 'dicui') && Math.hypot(q.x - x, q.z - z) < 8)
+  const southWalk = L.places.find(p => p.id === 'dicui');
+  const skip = (x, z) => (Math.abs(x) < 12 && Math.abs(z - 59.7) < 3.2)
+    || Math.hypot(x - southWalk.x - 1, z - southWalk.z - 11.5) < 5.2
+    || L.places.some((q) => ((q.type === 'scene' || q.id === 'dicui') && Math.hypot(q.x - x, q.z - z) < 8)
     || (q.w && Math.abs(q.x - x) < Math.max(q.w, q.d) / 2 + 2 && Math.abs(q.z - z) < Math.max(q.w, q.d) / 2 + 2) || (FOOT[q.id] && Math.hypot(q.x - x, q.z - z) < FOOT[q.id]))
     || Math.hypot(x - 0, z - 76) < 15 || Math.hypot(x - 163, z + 126.5) < 9 || Math.hypot(x + 102, z + 74) < 9 || Math.hypot(x - 4.5, z - 30.6) < 9;
   // waterline course: dense, overlapping, partly underwater
@@ -236,7 +241,7 @@ export function buildBankRocks() {
   for (let i = 0; i < 300; i++) {
     const x = (rnd() * 2 - 1) * 172, z = (rnd() * 2 - 1) * 142;
     if (waterDepthMetric(x, z) > -2) continue;
-    let near = Infinity; for (const pth of L.paths) near = Math.min(near, polyDist(x, z, pth));
+    let near = Infinity; for (const pth of paths) near = Math.min(near, polyDist(x, z, pth));
     if (near < 2.5 || near > 9) continue;
     if (skip(x, z)) continue;
     const stand = rnd() < 0.25;

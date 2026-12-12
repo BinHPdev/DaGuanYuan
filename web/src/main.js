@@ -1,4 +1,7 @@
-import { axisFloor } from "./axisFloors.js";
+import { makeGuide } from './guide.js';
+import { route } from './gardenRoute.js';
+import { buildWalkMap } from './walk.js';
+import { setupPeople } from './people.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -310,6 +313,7 @@ const exclusions = L.places.filter((p) => p.w).map((p) => ({ x: p.x, z: p.z, hw:
 for (const [id, hw, hd] of [['zhengdian', 34, 26], ['zhengmen', 14, 10], ['paifang', 9, 5], ['longcui', 12, 12], ['tubi', 10, 10], ['luxue', 9, 6], ['qinfangting', 5, 15], ['cuizhang', 16, 10], ['aojing', 6, 5], ['qinfangzha', 9, 6], ['gongdu', 6, 6], ['huazhong', 5, 5], ['dicui', 6, 20], ['liaoting', 9, 11]]) {
   const p = L.places.find((q) => q.id === id); exclusions.push({ x: p.x, z: p.z, hw, hd });
 }
+exclusions.push({ x: 0, z: 59.7, hw: 10, hd: 2.6 });
 const floraGroup = buildFlora(flora, exclusions);
 scene.add(floraGroup);
 
@@ -345,7 +349,8 @@ const lanternSpots = [];
 const PLACE0 = Object.fromEntries(L.places.map((p) => [p.id, p]));
 let snowfall = null, lotusGroup = null, boatGlow = null, grassRef = null, rain = null, fengdeng = null;
 const lanternLights = buildLanternLights(scene, 8, 2);
-const figures = [];
+let people;
+const walkMap = buildWalkMap(PLACE0, [placesRoot, bridges], colliders);
 const batched = batch(placesRoot);
 scene.add(batched);
 const grass = buildGrass(renderer, terrain, [batched, bridges, bankRocks]);
@@ -486,26 +491,106 @@ orbit.update();
 
 let mode = 'orbit';
 const keys = new Set();
-const walk = { yaw: Math.PI, pitch: -0.05 };
-addEventListener('keydown', (e) => { if (mode === 'walk') keys.add(e.code); });
-addEventListener('keyup', (e) => keys.delete(e.code));
-document.querySelectorAll('#walkpad button').forEach((b) => {
-  const k = b.dataset.k;
-  b.addEventListener('pointerdown', (e) => { e.preventDefault(); keys.add(k); });
-  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => keys.delete(k));
-});
+function measureTools() {
+  document.documentElement.style.setProperty('--tools-end', ($('tools').getBoundingClientRect().bottom + 10) + 'px');
+}
+new ResizeObserver(measureTools).observe($('tools'));
+addEventListener('resize', measureTools);
+const EYE = 1.6;
+const walk = { yaw: 0, pitch: 0, eyeY: 0 };
+const guide = makeGuide(route, walkMap.floor, EYE, camera, walk, $('guide'));
+$('b-guide').onclick = () => {
+  setMode('walk', false);
+  $('card').hidden = true;
+  guide.start();
+};
+const busy = () => people?.busy || !$('about').hidden;
 let drag = null;
-renderer.domElement.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; });
-addEventListener('pointermove', (e) => {
-  if (!drag) return;
+function stopInput() { keys.clear(); drag = null; }
+addEventListener('blur', stopInput);
+addEventListener('keydown', e => {
+  if (busy() || e.altKey || e.metaKey || e.ctrlKey || e.target.matches?.('input,textarea,select')) return;
+  if (e.code === 'KeyF' && !e.repeat) { mode === 'walk' ? $('b-orbit').click() : setMode('walk'); return; }
+  if (mode !== 'walk') return;
+  if (guide.active && e.code === 'Space' && !e.repeat) { e.preventDefault(); $('guide').querySelector('.play').click(); return; }
+  if (guide.active && /^(Key[WASD]|Arrow|Escape)/.test(e.code)) guide.stop();
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+  keys.add(e.code);
+});
+addEventListener('keyup', e => keys.delete(e.code));
+document.querySelectorAll('#walkpad button').forEach(b => {
+  b.addEventListener('pointerdown', e => {
+    if (busy()) return;
+    e.preventDefault();
+    b.setPointerCapture(e.pointerId);
+    keys.add(b.dataset.k);
+  });
+  for (const ev of ['lostpointercapture', 'pointerup', 'pointercancel']) b.addEventListener(ev, () => keys.delete(b.dataset.k));
+});
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (busy() || drag) return;
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+  if (mode === 'walk') renderer.domElement.setPointerCapture(e.pointerId);
+});
+addEventListener('pointermove', e => {
+  if (busy() || drag?.id !== e.pointerId) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.moved += Math.abs(dx) + Math.abs(dy);
   drag.x = e.clientX; drag.y = e.clientY;
-  if (mode === 'walk') { walk.yaw -= dx * 0.004; walk.pitch = THREE.MathUtils.clamp(walk.pitch - dy * 0.003, -1.2, 1.0); }
+  if (mode === 'walk') {
+    if (guide.active && drag.moved > 3) guide.pause();
+    walk.yaw -= dx * 0.004;
+    walk.pitch = THREE.MathUtils.clamp(walk.pitch - dy * 0.003, -1.35, 1.35);
+  }
 });
-addEventListener('pointerup', (e) => { if (drag && drag.moved < 6) pick(e); drag = null; });
+addEventListener('pointercancel', e => { if (drag?.id === e.pointerId) drag = null; });
+addEventListener('pointerup', e => {
+  if (drag?.id !== e.pointerId) return;
+  if (!busy() && drag.moved < 6) pick(e);
+  drag = null;
+});
 
-function groundY(x, z) { return Math.max(heightAt(x, z), GROUND - 0.2, axisFloor(x, z, PLACE0, GROUND + 0.6)); }
+function setWalkPose(x, y, z, lookX, lookY, lookZ) {
+  guide.stop();
+  if (mode !== 'walk') setMode('walk', false);
+  camera.fov = 62;
+  camera.updateProjectionMatrix();
+  stopInput();
+  flight = null;
+  $('card').hidden = true;
+  camera.position.set(x, y, z);
+  walk.eyeY = y;
+  walk.yaw = Math.atan2(x - lookX, z - lookZ);
+  walk.pitch = Math.atan2(lookY - y, Math.hypot(x - lookX, z - lookZ));
+  camera.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ');
+}
+// Local (right, front, target right, target front, height above floor).
+const closeViews = {
+  zhengmen: [0, 9.6, 0, 2, 4.4], cuizhang: [0, 9, -3, 2, 2.9],
+  qinfangting: [0, 6.8, 0, 0, 2.8], zhengdian: [4, 15, 0, 6, 4.5],
+  xiaoxiang: [1.5, 7.4, 0, 0, 2.7], yihong: [0, 10.8, 3.8, 3.5, 3],
+  hengwu: [6, 2, 2, -5, 2.6], dicui: [2.7, 7.2, 0, 0, 3],
+  paifang: [3, 10, 0, 0, 5], huazhong: [2.5, 4, 1.5, 1.3, 1],
+  gongdu: [0, 3, -0.9, 0.3, 1], ouxiang: [2, 4, 0, 0, 2.1],
+};
+function enterPlace(p, close = false) {
+  if (close) {
+    const [x,z,tx,tz,h] = closeViews[p.id] || [1.4, p.d ? p.d*0.24 : 5.5, 0, 0, 2.6];
+    const a = p.rot || 0, c = Math.cos(a), s = Math.sin(a);
+    const spot = walkMap.nearest(p.x + c*x + s*z, p.z - s*x + c*z);
+    if (spot) {
+      setWalkPose(spot.x, spot.y + EYE, spot.z, p.x + c*tx + s*tz, spot.y + h, p.z - s*tx + c*tz);
+      camera.fov = 46;
+      camera.updateProjectionMatrix();
+      return;
+    }
+  }
+  const distance = { zhengmen: 12, qinfangting: 11, zhengdian: 24, dicui: 9, cuizhang: 12 }[p.id] ?? (p.d ? p.d / 2 - 4 : 8);
+  const x = p.x + distance * Math.sin(p.rot || 0);
+  const z = p.z + distance * Math.cos(p.rot || 0);
+  const spot = walkMap.nearest(x, z);
+  if (spot) setWalkPose(spot.x, spot.y + EYE, spot.z, p.x, spot.y + EYE + 0.3, p.z);
+}
 function collide(x, z, r = 0.45) {
   for (const [ax, az, bx, bz] of colliders) {
     const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
@@ -516,8 +601,17 @@ function collide(x, z, r = 0.45) {
   return [x, z];
 }
 
-function setMode(m) {
+function setMode(m, land = true) {
+  guide.stop();
+  const from = mode;
+  stopInput();
+  if (m !== 'tour' && autoplay) {
+    clearInterval(autoplay); autoplay = null; $('t-play').textContent = '自动';
+  }
   mode = m;
+  camera.fov = m === 'walk' ? 62 : 50;
+  camera.near = m === 'walk' ? 0.1 : 0.3;
+  camera.updateProjectionMatrix();
   $('b-orbit').setAttribute('aria-pressed', m === 'orbit');
   $('b-walk').setAttribute('aria-pressed', m === 'walk');
   $('b-tour').setAttribute('aria-pressed', m === 'tour');
@@ -525,13 +619,14 @@ function setMode(m) {
   $('walkpad').hidden = m !== 'walk';
   $('tour').hidden = m !== 'tour';
   $('hint').hidden = m === 'tour';
-  $('hint').textContent = m === 'walk' ? 'WASD / 方向键行走 · Shift 快走 · 拖动环顾 · 点击景点看原文'
-    : m === 'tour' ? '随贾政一行，依第十七回原文游园' : '拖动旋转 · 滚轮缩放 · 点击景点看原文';
+  $('hint').textContent = m === 'walk' ? 'WASD / 方向键行走 · Shift 快走 · 拖动环顾 · 小地图移步 · F 返回鸟瞰'
+    : '拖动旋转 · 滚轮缩放 · 点击景点看原文 · F 第一人称';
   if (m === 'walk') {
-    // start at the main gate looking north, as 贾政 did
-    const g = L.places[0];
-    camera.position.set(g.x, groundY(g.x, g.z + 16) + 1.65, g.z + 16);
-    walk.yaw = 0; walk.pitch = 0.02;
+    flight = null;
+    if (land && from !== 'walk') {
+      const current = from === 'tour' ? stops[tourIdx] : !$('card').hidden && PLACE[$('card').dataset.place];
+      enterPlace(current || PLACE.zhengmen);
+    }
   }
   if (m === 'orbit') { flyTo(null); orbit.target.set(camera.position.x, 0, camera.position.z).lerp(new THREE.Vector3(), 0.0); }
   if (m === 'tour') goStop(tourIdx);
@@ -567,6 +662,14 @@ function viewFor(p, dist) {
 
 // ---------------------------------------------------------------- info card
 const PLACE = Object.fromEntries(L.places.map((p) => [p.id, p]));
+for (const p of L.places) $('destinations').add(new Option(p.name.split('·')[0], p.id));
+$('destinations').onchange = e => {
+  const p = PLACE[e.target.value];
+  if (!p) return;
+  e.target.value = '';
+  e.target.blur();
+  enterPlace(p, true);
+};
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function showCard(p) {
   const c = $('card');
@@ -577,6 +680,16 @@ function showCard(p) {
     ${p.couplet ? `<div class="couplet">${esc(p.couplet[0])}，${esc(p.couplet[1])}。</div>` : ''}
     <blockquote>${esc(p.quote)}</blockquote>
     ${p.note ? `<div class="note">${esc(p.note)}</div>` : ''}`;
+  c.dataset.place = p.id;
+  const visit = document.createElement('button');
+  visit.className = 'btn primary visit';
+  visit.textContent = '第一人称 · 到此漫步';
+  visit.onclick = () => enterPlace(p);
+  const detail = document.createElement('button');
+  detail.className = 'btn visit';
+  detail.textContent = '近看细部';
+  detail.onclick = () => enterPlace(p, true);
+  c.append(visit, detail);
   c.hidden = false;
   c.querySelector('.close').onclick = () => (c.hidden = true);
 }
@@ -671,7 +784,19 @@ mm.addEventListener('click', (e) => {
   const r = mm.getBoundingClientRect();
   const px = ((e.clientX - r.left) / r.width) * MMW, pz = ((e.clientY - r.top) / r.height) * MMH;
   const wx = L.bounds.x[0] + ((px - pad) / (MMW - pad * 2)) * 360, wz = L.bounds.z[0] + ((pz - pad) / (MMH - pad * 2)) * 300;
-  if (mode === 'walk') { camera.position.set(wx, groundY(wx, wz) + 1.65, wz); return; }
+  if (busy()) return;
+  if (mode === 'walk') {
+    guide.stop();
+    const place = L.places.find(p => Math.hypot(p.x - wx, p.z - wz) < 5);
+    if (place) return enterPlace(place);
+    const spot = walkMap.nearest(wx, wz);
+    if (spot) {
+      stopInput();
+      walk.eyeY = spot.y + EYE;
+      camera.position.set(spot.x, walk.eyeY, spot.z);
+    }
+    return;
+  }
   if (mode === 'tour') setMode('orbit');
   flyTo({ pos: new THREE.Vector3(wx + 40, heightAt(wx, wz) + 55, wz + 60), target: new THREE.Vector3(wx, heightAt(wx, wz), wz) });
 });
@@ -850,14 +975,38 @@ snowifyScene(scene);
 applyTime(timeIdx);
 
 let last = performance.now();
-const fwd = new THREE.Vector3(), right = new THREE.Vector3();
+function walkFrame(dt) {
+  const pressed = (k, a) => Number(keys.has(k) || keys.has(a));
+  const forward = pressed('KeyW', 'ArrowUp') - pressed('KeyS', 'ArrowDown');
+  const side = pressed('KeyD', 'ArrowRight') - pressed('KeyA', 'ArrowLeft');
+  if (forward || side) {
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 4.5 : 2.1) * dt / Math.hypot(forward, side);
+    const c = Math.cos(walk.yaw), s = Math.sin(walk.yaw);
+    const { x, z } = camera.position;
+    const dx = (c * side - s * forward) * speed, dz = (-s * side - c * forward) * speed;
+    const move = (u, v) => {
+      const [xx, zz] = collide(x + u, z + v, 0.33);
+      if (Math.abs(xx) > 178 || zz < -148 || zz > 160) return false;
+      const floor = walkMap.floor(xx, zz);
+      if (floor === null || floor + EYE - walk.eyeY > 0.52) return false;
+      camera.position.x = xx;
+      camera.position.z = zz;
+      walk.eyeY = floor + EYE;
+      return true;
+    };
+    // Slide along banks and stair risers when the diagonal step is blocked.
+    if (!move(dx, dz) && (!dx || !move(dx, 0)) && dz) move(0, dz);
+  }
+  camera.position.y = THREE.MathUtils.damp(camera.position.y, walk.eyeY, 14, dt);
+  camera.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ');
+}
 function tick() {
   const now = performance.now(); const dt = Math.min((now - last) / 1000, 0.05); last = now;
   water.material.uniforms.uTime.value += dt;
   sky.position.copy(camera.position);
   updateShadowFrustum();
   updateWaterFallback();
-  if (grassRef) grassRef.visible = !TIMES[timeIdx].snow && camera.position.y - groundY(camera.position.x, camera.position.z) < 40; // blades are sub-pixel from higher up
+  if (grassRef) grassRef.visible = !TIMES[timeIdx].snow && camera.position.y - heightAt(camera.position.x, camera.position.z) < 40; // blades are sub-pixel from higher up
   for (const [t, v] of animatedTextures) t.offset.y -= v * dt; // flowing water strips
   updateDynamics(dt, now / 1000);
   // no fireflies in the autumn rain (dynamics.js treats any dark water-sky tint as night)
@@ -866,12 +1015,8 @@ function tick() {
   if (rain.visible) rain.userData.update(dt, camera);
   lanternLights.update(dt, camera);
   gradePass.uniforms.uT.value = now / 1000;
-  for (const f of figures) {
-    const t = now / 1000 + f.ph;
-    f.o.scale.y = f.s0 * (1 + 0.012 * Math.sin(t * 1.6));            // breathing
-    f.o.rotation.y = f.o.userData.baseRot + (f.sweep ? 0.28 * Math.sin(t * 2.2) : 0.04 * Math.sin(t * 0.4));
-  }
-  if (flight) {
+  if (busy()) stopInput();
+  else if (flight) {
     flight.t += dt / flight.dur;
     const k = flight.t >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * flight.t);
     camera.position.lerpVectors(flight.p0, flight.p1, k);
@@ -880,21 +1025,11 @@ function tick() {
     camera.lookAt(tg);
     if (flight.t >= 1) flight = null;
   } else if (mode === 'orbit') orbit.update();
-  if (mode === 'walk') {
-    const sp = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 9 : 3.6) * dt;
-    fwd.set(-Math.sin(walk.yaw), 0, -Math.cos(walk.yaw));
-    right.set(-fwd.z, 0, fwd.x);
-    let { x, z } = camera.position;
-    if (keys.has('KeyW') || keys.has('ArrowUp')) { x += fwd.x * sp; z += fwd.z * sp; }
-    if (keys.has('KeyS') || keys.has('ArrowDown')) { x -= fwd.x * sp; z -= fwd.z * sp; }
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) { x -= right.x * sp; z -= right.z * sp; }
-    if (keys.has('KeyD') || keys.has('ArrowRight')) { x += right.x * sp; z += right.z * sp; }
-    [x, z] = collide(x, z);
-    x = THREE.MathUtils.clamp(x, -178, 178); z = THREE.MathUtils.clamp(z, -148, 160);
-    const y = groundY(x, z) + 1.65;
-    camera.position.set(x, camera.position.y + (y - camera.position.y) * Math.min(1, dt * 10), z);
-    camera.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ');
+  if (mode === 'walk' && !busy()) {
+    if (guide.playing) guide.tick(dt);
+    else walkFrame(dt);
   }
+  people?.update(dt);
   updateLabels();
   drawMinimap();
   renderer.info.reset();
@@ -908,10 +1043,13 @@ addEventListener('resize', () => {
   composer.setSize(innerWidth, innerHeight);
 });
 tick();
-propsReady.then((g) => { renderer.shadowMap.needsUpdate = true; snowifyScene(scene);
-  // figures breathe and shift a little; the sweeping maid swings her broom
-  const FIG = ['baoyu_read', 'daiyu_read', 'daiyu_burial', 'baochai_fan', 'jiamu', 'liulaolao', 'yahuan_sweep', 'yahuan_tray'];
-  g?.children?.forEach((o, i) => { if (FIG.includes(o.userData.model)) figures.push({ o, ph: i * 1.7, sweep: o.userData.model === 'yahuan_sweep', y0: o.position.y, s0: o.scale.y }); });
+propsReady.then(group => {
+  people = setupPeople({ group, camera, renderer, mode: () => mode, setMode, setWalkPose, keys, scene });
+  renderer.shadowMap.needsUpdate = true;
+  snowifyScene(scene);
+  const initialMode = new URLSearchParams(location.search).get('mode');
+  if (initialMode === 'walk') setMode('walk');
+  if (initialMode === 'guide') $('b-guide').click();
   // keep the loading screen until the first HDRI sky is in (no flash of an unlit garden)
   Promise.resolve(skyReady).catch(() => {}).then(() => { const l = $('loading'); l.style.opacity = 0; setTimeout(() => (l.hidden = true), 700); }); });
 // ?time=雨 / 暮 / 元宵 / 雪 / 月夜 opens straight into that time of day
@@ -937,4 +1075,4 @@ function frameStats() {
   return { calls: frameInfo.calls, triangles: frameInfo.triangles, p5: pct(0.05), p50: pct(0.5), p95: pct(0.95), sat: +(satSum / n).toFixed(3) };
 }
 // _dbg: perf probes for the loop harness (toggle AO / bloom / MSAA from page.evaluate)
-window.__dgy = { camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };
+window.__dgy = { guide, walkMap, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };

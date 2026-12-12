@@ -252,6 +252,7 @@ B.zhedai = (p, g) => {
   }
   // bank ends: an abutment block and stone treads stepping to the ground on each side
   const grp = new THREE.Group(); grp.rotation.y = yaw; g.add(grp);
+  grp.userData.walkBridge = { points: pts, w: W, y: DECK };
   grp.updateMatrixWorld(true);
   const cY = Math.cos(yaw + (p.rot || 0)), sY = Math.sin(yaw + (p.rot || 0));
   const world = (x, z) => [p.x + x * cY + z * sY, p.z - x * sY + z * cY];

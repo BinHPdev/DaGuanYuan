@@ -21,7 +21,7 @@ const keepUI = !!arg('ui', false);
 const tag = arg('tag', '');
 const runsDir = path.join(HERE, 'runs');
 fs.mkdirSync(runsDir, { recursive: true });
-const prevRuns = fs.readdirSync(runsDir).filter((d) => fs.existsSync(path.join(runsDir, d, 'manifest.json'))).sort();
+const prevRuns = fs.readdirSync(runsDir).filter((d) => !d.startsWith('people-') && !d.startsWith('guide-') && fs.existsSync(path.join(runsDir, d, 'manifest.json'))).sort();
 let diffDir = arg('diff', null);
 if (diffDir === 'latest' || diffDir === true) diffDir = prevRuns.at(-1) || null;
 if (diffDir && !fs.existsSync(diffDir)) diffDir = path.join(runsDir, diffDir);
@@ -76,7 +76,7 @@ async function retry(fn, tries = 4) {
 }
 
 const t0 = Date.now();
-await page.goto(url);
+await page.goto(url, {waitUntil:'commit',timeout:120000});
 try { await waitScene(); } catch { errors.push('timeout waiting for scene load'); }
 const loadMs = Date.now() - t0;
 if (!(await page.evaluate(() => !!window.__dgy).catch(() => false))) {

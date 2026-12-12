@@ -1,0 +1,31 @@
+#encounter {
+  font: 16px/1.65 var(--f-body); color:var(--ink); background:var(--paper);
+  border:1px solid var(--line); border-top:3px solid var(--cinnabar);
+  width:min(410px,92vw); box-sizing:border-box; padding:20px;
+  max-height:86dvh; border-radius:5px; box-shadow:var(--shadow);
+}
+#encounter::backdrop {background:#141a1536}
+#encounter.chat {margin:auto 3vw 5vh auto;max-height:76dvh}
+#encounter.chat::backdrop {background:linear-gradient(90deg,transparent 40%,#0b161c4d)}
+#encounter h2 {margin:0;font:26px var(--f-display);letter-spacing:.12em}
+#encounter p {margin:12px 0}
+#encounter small,#encounter summary {font:13px/1.7 var(--f-ui);color:var(--ink-soft)}
+#encounter summary {cursor:pointer}
+#encounter .leave {float:right}
+#encounter .row {display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:12px}
+#encounter button {cursor:pointer}
+#encounter .option {text-align:left;display:block;width:100%;padding:9px 12px;margin:7px 0;border:1px solid var(--line);background:var(--paper-2);font:15px/1.5 var(--f-body);color:var(--ink);border-radius:3px}
+#encounter .option:hover,#encounter .option:focus-visible {border-color:var(--cinnabar);color:var(--cinnabar)}
+#encounter input {accent-color:var(--cinnabar);width:18px;height:18px;vertical-align:middle}
+#encounter blockquote {margin:10px 0;padding-left:12px;border-left:2px solid var(--cinnabar)}
+#talk {position:absolute;left:50%;bottom:17%;transform:translateX(-50%);padding:10px 20px;z-index:4;white-space:nowrap}
+body:has(#encounter[open]) :is(#tools,#title,#minimap,#walkpad,#hint,#labels,#card,#tour,#talk){visibility:hidden}
+@media(max-width:800px){
+  #encounter.chat {margin:auto auto 2dvh;max-height:48dvh;padding:14px}
+  #encounter.chat::backdrop {background:transparent}
+  #talk {bottom:calc(140px + env(safe-area-inset-bottom))}
+}
+#people-layer{font:15px var(--f-body);color:var(--ink);background:var(--paper-2);border:1px solid var(--line);border-radius:3px;max-width:70%;padding:7px}
+#scene-line{position:absolute;bottom:26%;left:50%;transform:translateX(-50%);width:max-content;max-width:min(520px,84vw);box-sizing:border-box;padding:9px 18px;border-radius:4px;background:#10201cdf;color:#fff8e9;font:16px/1.65 var(--f-body);pointer-events:none}
+#scene-line small{color:#e0bf8d;font:12px/1.5 var(--f-ui)}
+@media(max-width:720px){#scene-line{bottom:calc(200px + env(safe-area-inset-bottom));font-size:14px}}

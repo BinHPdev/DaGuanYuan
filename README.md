@@ -6,6 +6,17 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R3 · 第一人称与园中人物
+
+[游园实录、角色表和修复记录](docs/r3/README.md)
+
+![正门近景](docs/r3/wide.jpg)
+
+- 「推荐 · 自动漫步」从正门穿过翠嶂，经沁芳亭走至西岸。可暂停、变速、拖进度或随时接手。
+- 「各处近看」直达 27 处景点。F 切换第一人称，WASD 行走，拖动环顾。
+- 「人物设置」可选纯园景、日常起居、原著片段或单独回目。选人前往，靠近按 E 交谈。
+- [构建后自动巡检](loop/README.md)覆盖路线、分层和对话。
+
 ## R2 · 沁芳桥与省亲别墅
 
 [打开七组同机位对照](docs/r2/index.html)（下载后用浏览器打开）。拖动分界线可查看桥下三港、雨中亭灯、怡红院海棠、正殿踏跺、斗拱、水面倒影和芦雪广茅檐。

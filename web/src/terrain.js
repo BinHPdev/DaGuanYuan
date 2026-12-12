@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { texSet, wetUniform, WET_GLSL, WET_APPLY } from './pbr.js';
 import L from './layout.json';
+import { paths, pathField, bakePaths, PATH_GLSL } from './paths.js';
 import { snowUniform } from './snow.js';
 
 export const GROUND = 0.9; // ground level above the water surface (y = 0)
@@ -24,6 +25,7 @@ function noise(x, z) {
     + Math.sin((x + z) * 0.31) * 0.15;
 }
 
+const dicuiSite = L.places.find(p => p.id === 'dicui');
 const bridgeSite = L.places.find(p => p.id === 'qinfangting');
 // Signed "how far into water" measure: > 0 inside water, metres from the bank.
 export function waterDepthMetric(x, z) {
@@ -31,6 +33,11 @@ export function waterDepthMetric(x, z) {
   const e = Math.hypot((x - p.cx) / p.rx, (z - p.cz) / p.rz);
   let m = (1 - e) * Math.min(p.rx, p.rz) + noise(x, z) * 1.5;
   for (const s of L.water.streams) m = Math.max(m, s.width / 2 - polyDist(x, z, s.pts) + noise(x * 2, z * 2) * 0.5);
+  // The southern walkway crosses a shallow inlet up to its last landing.
+  const u = x - dicuiSite.x, v = z - dicuiSite.z;
+  if (Math.abs(u) < 10 && v >= 0 && v < 19) {
+    m = Math.max(m, 4.6 - Math.hypot(u - 0.7, Math.max(v - 8.6, 0)));
+  }
   // 三港: widen only the bridge pool, leaving both abutments on dry land.
   const dx = x - bridgeSite.x, dz = z - bridgeSite.z;
   if (Math.abs(dx) < 20 && Math.abs(dz) < 16) {
@@ -149,7 +156,15 @@ export function heightAt(x, z) {
   }
   const w = waterDepthMetric(x, z);
   const k = smooth(-1.5, 2.5, w);
-  return h * (1 - k) + WATER_BED * k;
+  const ground = h * (1 - k) + WATER_BED * k;
+  // Grade only the three dry bridge approaches. Keep the central feeder channel open under the crossing.
+  const bx = Math.abs(x - bridgeSite.x), bz = z - bridgeSite.z;
+  if (bx < 12 && bz > -21 && bz < 20) {
+    const south = (1 - smooth(3.1, 5.8, bx)) * (1 - smooth(1.45, 3.25, Math.abs(bz - 14.7)));
+    const north = (1 - smooth(1.25, 3.1, Math.abs(bx - 8.5))) * (1 - smooth(1.6, 3.6, Math.abs(bz + 16.3)));
+    return ground + (GROUND - 0.015 - ground) * Math.max(south, north);
+  }
+  return ground;
 }
 
 
@@ -185,7 +200,7 @@ const desat = (c, k) => { const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; 
 // dry grass and bare earth only in small patches (under trees, beside paths, on hill brows).
 const grass = new THREE.Color('#5e7040'), grass2 = new THREE.Color('#6a7a48'), moss = new THREE.Color('#4d6038');
 const dry = new THREE.Color('#7f7d50'), lush = new THREE.Color('#52663a'), earth = new THREE.Color('#6c6248');
-const path = new THREE.Color('#bdb5a2'), bank = new THREE.Color('#4f4b3c'), rockC = new THREE.Color('#7f7d6c');
+const bank = new THREE.Color('#4f4b3c'), rockC = new THREE.Color('#7f7d6c');
 const field = new THREE.Color('#8a9c48'), field2 = new THREE.Color('#5e5036');
 // large-scale variation (A4): a grey-green meadow broken by dry olive drifts, darker damp hollows, weedy hill
 // slopes, trodden earth along the paths and a mossy damp ring above the wet mud at the water
@@ -287,9 +302,8 @@ export function buildTerrain() {
     const w = waterDepthMetric(x, z);
     if (inside && w > -5 && w < -0.8) c.lerp(bankMoss, 0.55 * smooth(-5, -3, w) * (1 - smooth(-1.6, -0.8, w)) * (0.6 + 0.4 * f3)); // damp moss ring above the mud
     if (w > -2.2 && w < 1) c.lerp(bank, 0.75 * smooth(-2.2, -0.8, w));   // 湿泥: dark wet mud at the waterline
-    let pd = Infinity; for (const p of L.paths) pd = Math.min(pd, polyDist(x, z, p));
+    let pd = Infinity; for (const p of paths) pd = Math.min(pd, polyDist(x, z, p));
     if (inside && pd < 3.5) c.lerp(trodden, (1 - smooth(1.2, 3.5, pd)) * 0.4);  // 路缘踩实土
-    if (pd < 1.4) c.lerp(path, 1 - smooth(0.9, 1.4, pd));
     mask[i * 4] = 1 - smooth(0.9, 1.6, pd);                       // flagstone path
     mask[i * 4 + 1] = w > -3.5 && w < 1.5 ? smooth(-3.5, -0.6, w) : 0; // wet band toward the water
     const dWall = Math.min(L.bounds.x[1] - Math.abs(x), L.bounds.z[1] - Math.abs(z));
@@ -301,19 +315,20 @@ export function buildTerrain() {
   geo.setAttribute('aMask', new THREE.BufferAttribute(mask, 4));
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-  const soil = texSet('forest_ground_06'), litter = texSet('forest_leaves_02'), slab = texSet('large_grey_tiles'), mud = texSet('nature/brown_mud_leaves_01'), turf = texSet('nature/leafy_grass');
+  const soil = texSet('forest_ground_06'), litter = texSet('forest_leaves_02'), slab = texSet('concrete_floor_worn_001'), mud = texSet('nature/brown_mud_leaves_01'), turf = texSet('nature/leafy_grass');
+  bakePaths(W, D);
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uSoil: { value: soil.map }, uSoilN: { value: soil.normal }, uLit: { value: litter.map }, uLitN: { value: litter.normal },
-      uSlab: { value: slab.map }, uSlabN: { value: slab.normal }, uSlabO: { value: slab.orm }, uMud: { value: mud.map }, uMudN: { value: mud.normal }, uTurf: { value: turf.map }, uTurfN: { value: turf.normal },
+      uSlab: { value: slab.map }, uSlabN: { value: slab.normal }, uPath: pathField, uMud: { value: mud.map }, uMudN: { value: mud.normal }, uTurf: { value: turf.map }, uTurfN: { value: turf.normal },
       uPave: paveUniform,
       uWet: wetUniform, uTSnow: snowUniform, uCanopy: groundUniforms.uCanopy });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aMask; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMask = aMask; wpW = (modelMatrix * vec4(transformed, 1.0)).xyz; wnW = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uLitN, uSlab, uSlabN, uSlabO, uMud, uMudN, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uLitN, uSlab, uSlabN, uMud, uMudN, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
         // rain: only the stone paths take a sheen / mirror; grass and soil just darken (pbr.js multiplies its wet sheen by this)
-        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(smoothstep(0.15, 0.85, vMask.x) * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + XX_GLSL)
+        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + PATH_GLSL + XX_GLSL)
       .replace('#include <map_fragment>', `
         vec2 tw = wpW.xz;
         // anti-tiling: rotated, differently scaled lookups blended by a low-frequency noise
@@ -355,9 +370,21 @@ export function buildTerrain() {
           float weeds = (1.0 - smoothstep(0.2, 0.45, off)) * smoothstep(0.35, 0.65, wtNoise(tw * 1.7)) * 0.8;
           g = mix(g, mix(dirt, g, weeds), road * 0.85);
         }
-        vec3 slabC = texture2D(uSlab, tw * 0.45, mb * 0.6).rgb * 0.92;
-        float pathK = smoothstep(0.15, 0.85, vMask.x);  // widened to the paved yards below
-        g = mix(g, slabC, pathK);
+        vec4 pathData = texture2D(uPath, cuv);
+        float verge = pathData.r * 4.0 - 2.0;
+        float pathSd = verge + (wtNoise(tw * 11.0) - 0.5) * 0.024;
+        float pathAA = clamp(fwidth(verge), 0.005, 0.35);
+        vPathK = (1.0 - smoothstep(-pathAA, pathAA, pathSd)) * smoothstep(0.0, 0.42, wpW.y);
+        float pathK = vPathK;
+        float pathRough = 0.78, relief = 0.0;
+        if (verge < 0.82) {
+          float shoulder = 1.0 - smoothstep(0.02, 0.54, verge + 0.35 * (wtNoise(tw * 3.6) - 0.5));
+          vec3 packedEarth = mix(soilC, mudC, 0.4) * vec3(0.81, 0.76, 0.70);
+          g = mix(g, packedEarth, shoulder * 0.86);
+          g *= 0.64 + 0.36 * smoothstep(0.0, 0.09, verge);
+          vec3 flagstone = pathStone(tw, pathData, pathSd, relief, pathRough);
+          g = mix(g, flagstone, pathK);
+        }
         // 铺地: big grey stone slabs in staggered courses, dust packed into the joints
         float pSd = paveSd(tw);
         float paveK = (1.0 - smoothstep(-0.04, 0.04, pSd)) * (1.0 - smoothstep(0.36, 0.44, vMask.y));
@@ -397,7 +424,7 @@ export function buildTerrain() {
         diffuseColor.rgb = g;`)
       .replace('#include <color_fragment>', '')
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(0.95, 0.55 + 0.4 * texture2D(uSlabO, tw * 0.45).g, smoothstep(0.15, 0.85, vMask.x) * (1.0 - vMossK));
+        roughnessFactor = mix(0.95, pathRough, vPathK * (1.0 - vMossK));
         roughnessFactor = mix(roughnessFactor, 0.7, vPebK);
         roughnessFactor = mix(roughnessFactor, 0.78 + 0.15 * pJoint, vPaveK);
         roughnessFactor = mix(roughnessFactor, 0.32, vMask.y * 0.9);
@@ -406,11 +433,17 @@ export function buildTerrain() {
         if (detK < 0.995) { vec3 tn = mix(texture2D(uTurfN, tw * 0.33).xyz, texture2D(uSoilN, tw * 0.28).xyz, max(bare * 0.6, trod));
           tn = mix(tn, texture2D(uMudN, mat2(0.8, -0.6, 0.6, 0.8) * tw * 0.16).xyz, under * 0.8);
           tn = mix(tn, texture2D(uMudN, tw * 0.5).xyz, vMossK * 0.7);
-          tn = mix(tn, texture2D(uSlabN, tw * 0.45).xyz, smoothstep(0.15, 0.85, vMask.x) * (1.0 - vMossK));
+          tn = mix(tn, mix(texture2D(uSlabN, tw * 0.41).xyz, vec3(0.5, 0.5, 1.0), 0.46), vPathK * (1.0 - vMossK));
           tn = mix(tn, mix(texture2D(uSoilN, tw * 0.37).xyz, vec3(0.5, 0.5, 1.0), 0.75), vPaveK) * 2.0 - 1.0;  // slabs: nearly flat, a faint pitting
           tn.xy *= 1.0 - snowK * 0.85;
           tn.xy *= 1.0 - detK;
           vec3 wN = normalize(wnW + vec3(tn.x, 0.0, -tn.y) * 0.9);
+          // Convert millimetres of dressed-edge relief into world slopes.
+          vec2 dx = dFdx(tw), dy = dFdy(tw);
+          float det = dx.x * dy.y - dy.x * dx.y;
+          vec2 slope = (dFdx(relief) * vec2(dy.y, -dy.x) + dFdy(relief) * vec2(-dx.y, dx.x))
+                     * sign(det) / max(abs(det), 1e-9);
+          wN.xz -= clamp(slope, -0.38, 0.38) * vPathK * (1.0 - vPaveK) * (1.0 - vMossK) * (1.0 - snowK);
           normal = normalize((viewMatrix * vec4(wN, 0.0)).xyz); }`)
       .replace('#include <lights_fragment_begin>', 'float rPreWet = roughnessFactor;\n' + WET_APPLY + `
         // grass and soil soak up the rain: they darken but stay matte (no frosty sheen); only paths glisten
