@@ -1,6 +1,36 @@
 // quote 逐字摘自 research/yuanwen/chNNN.txt。每处重现各自的回目，人物对白为游园新编。
 // 形象据 assets/prompts.json 的服饰、持物与姿态。送茶丫鬟在此扮演第六十二回的袭人。
 export const stories = {
+  tanchun: {
+    name: '贾探春', place: '秋爽斋', chapter: '第三十七回',
+    quote: '可巧才是海棠詩開端，就叫個海棠社罷。',
+    appearance: '取“蕉下客”之意，拟作青碧衣衫，鬓侧簪白花，手执诗稿。',
+    greeting: '正少一位作诗的。题目有了，韵也拈了，你可别一听要限时辰就往外走！',
+    choices: [
+      { ask: '题目是什么？', reply: '白海棠。头一个“门”字，跟着是盆、魂、痕、昏。你挑一个，试试看。', follow: [
+        { ask: '就从“门”字起。', reply: '开门见花，未免直了些。你听，芭蕉上还有雨声，何不叫这阵凉风先来敲门？' },
+        { ask: '我想用黄昏的“昏”。', reply: '好。落日里别的颜色都暗下去，偏这一树白还看得清，收在这里有余味。' },
+      ] },
+      { ask: '为什么取号蕉下客？', reply: '我最爱芭蕉。二哥哥说，院里梧桐芭蕉尽有，就地取一个，倒省事。', follow: [
+        { ask: '那黛玉取什么号？', reply: '潇湘妃子。那一院子竹子，换谁也当不起这个号儿。' },
+      ] },
+    ],
+  },
+  xiangyun: {
+    name: '史湘云', place: '凹晶溪馆', chapter: '第七十六回',
+    quote: '這山上賞月雖好，終不及近水賞月更妙。',
+    appearance: '拟作藕红衣裙，发间一朵粉花。临水坐定，同黛玉联句。',
+    greeting: '且听！水边扑的一响，倒惊出我半句好诗来。寒塘渡鹤影，你接什么？',
+    choices: [
+      { ask: '冷月葬花魂。', reply: '你和林姐姐竟想到了一处。这字真好，只是清冷得叫人心里一缩。', follow: [
+        { ask: '何不再联一韵？', reply: '那就添点热闹的。听，那边又有笛子响了，先别忙着写，等这一曲吹完。' },
+        { ask: '怎么会想到鹤影？', reply: '还当水边那团黑影是个鬼呢！一惊飞，白翅膀一展，月亮底下倒看清了。' },
+      ] },
+      { ask: '山上赏月不好么？', reply: '山上看得远，水边看得多。天上一轮，水里一轮，风一吹，又碎成千百轮。', follow: [
+        { ask: '这馆名怎么解？', reply: '你从凸碧山庄下来，走到这水洼里，一高一低，名字自然也要成对。' },
+      ] },
+    ],
+  },
   baoyu_read: {
     name: '贾宝玉', place: '沁芳闸桥边', chapter: '第二十三回',
     quote: '正看到“落紅成陣”，只見一陣風過，把樹頭上桃花吹下一大半來，落的滿身滿書滿地皆是。',
@@ -224,6 +254,18 @@ export const homeScenes = {
 // Short original exchanges for nearby observers. The participants address each
 // other until the visitor starts a conversation.
 export const exchanges = {
+  society: [
+    ['tanchun','只说作诗，也须各起个别号，才好落款。'],
+    ['baoyu_read','你这里梧桐芭蕉尽有，何不就在院子里挑一个？'],
+    ['tanchun','那我便叫蕉下客。你且别笑，诗交不上来一样要罚。'],
+    ['baoyu_read','偏拈着门、盆两个字，倒叫我怎么下笔？'],
+  ],
+  moon: [
+    ['xiangyun','看那边，才从水里飞起来的！我有了，寒塘渡鹤影。'],
+    ['daiyu_read','且让我想想。你这影字，竟叫我往水里找了半天。'],
+    ['daiyu_read','冷月葬花魂。'],
+    ['xiangyun','好个葬花魂！只是这样清冷，咱们还得想一句暖和的。'],
+  ],
   reading: [
     ['baoyu_read','才看见“落红成阵”，可巧就落了这满书的花。'],
     ['daiyu_read','你且别翻。那瓣花底下，倒还藏着半句呢。'],
@@ -236,4 +278,26 @@ export const exchanges = {
     ['jiamu','难为你这一头花。待会儿吃了茶，再往竹子那边去。'],
     ['liulaolao','那敢情好。今儿这两条腿，可比眼睛忙多了。'],
   ],
+};
+
+
+// Replies belong to one chapter only, even when a seated model appears in another scene.
+export const poemGuests = {
+  society: {
+    name: '贾宝玉', place: '秋爽斋', chapter: '第三十七回',
+    quote: '這‘盆’‘門’兩個字不大好作呢！',
+    appearance: '盘膝展卷，在探春院里推敲白海棠诗。',
+    greeting: '你替我听听，珍重芳姿昼掩门。这一个门字，总算安顿下了。',
+    choices: [{ ask: '谁来评诗？', reply: '大嫂子掌着社，谁也不许徇情。偏我心里另有个头名。', follow: [
+      { ask: '你属意谁？', reply: '你去听林妹妹那一句“偷来梨蕊三分白”，再来问我。' },
+    ] }],
+  },
+  moon: {
+    name: '林黛玉', place: '凹晶溪馆', chapter: '第七十六回',
+    quote: '冷月葬花魂。', appearance: '临池对坐，听湘云吟出上句。',
+    greeting: '水上那一笔白，才还有个影子。你一来，它便散了。',
+    choices: [{ ask: '方才是鹤，还是月影？', reply: '鹤已去了，月亮还在。湘云把鹤写了，我只好写月。', follow: [
+      { ask: '这句可对得上？', reply: '她替我叫了好，又嫌我清冷。只这一会儿工夫，倒得了两句评语。' },
+    ] }],
+  },
 };

@@ -623,8 +623,16 @@ export function roof(w, d, H, type, mat = MAT.tile, opts = {}) {
     }
   }
   if (type === 'cuanjian') {
-    const top = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), MAT.gold);
-    top.position.y = H + 0.15; grp.add(top);
+    // 攒尖各脊汇入瓦座，座上收颈，承鎏金宝珠。
+    const seat = new THREE.LatheGeometry([[0.37, -0.32], [0.27, -0.10], [0.30, -0.05],
+      [0.30, 0], [0.18, 0.05], [0.14, 0.11], [0.21, 0.16], [0.21, 0.20], [0, 0.20]]
+      .map(([r, y]) => new THREE.Vector2(r, y)), 16);
+    grp.add(at(new THREE.Mesh(seat, MAT.ridgeDark), 0, H, 0));
+    grp.add(at(cyl(0.24, 0.045, MAT.gold, 16), 0, H + 0.21, 0));
+    const pearl = new THREE.LatheGeometry([[0.14, 0.22], [0.20, 0.30], [0.215, 0.395],
+      [0.19, 0.475], [0.11, 0.54], [0.04, 0.61], [0, 0.715]]
+      .map(([r, y]) => new THREE.Vector2(r, y)), 16);
+    grp.add(at(new THREE.Mesh(pearl, MAT.gold), 0, H, 0));
   }
   if (type === 'yingshan' || type === 'juanpeng' || type === 'thatch') {
     // gable walls under the roof ends
@@ -1020,7 +1028,7 @@ export function hall({
   platform = 0.6, platMat = MAT.stone, frontOpen = false, backWall = true, sideWalls = true,
   corridor = 0, roofH, plaque, plaqueOpts, couplet, dougong = false, lanterns = 'red', steps = true,
   doorMat, hangMat = MAT.hangLattice, sillMat = MAT.kanqiang, rustic = false, unpainted = false, openCenter = false,
-  paint, lattice, tone, doorOpen = 1.15,
+  paint, lattice, tone, doorOpen = 1.15, attachedPorch = false,
 } = {}) {
   // paint: 'hexi' | 'su' | 'xuanzi' | 'plain'  ·  lattice: 'bubujin' | 'denglong' | 'binglie' | 'guibei' | 'wanzi'
   if (paint && PAINT[paint]) beamMat = PAINT[paint]();
@@ -1030,11 +1038,17 @@ export function hall({
   const g = new THREE.Group();
   const W = w + corridor * 2, D = d + corridor * 2;
   const masonry = !rustic && (platMat === MAT.stone || platMat === MAT.marble);
-  if (masonry) stonePlatform(g, W + 1.2, platform, D + 1.2, platMat);
+  if (attachedPorch) {
+    // 抱厦的后沿止于正房阶条石前缘，避免两座台明和地砖重面闪烁。
+    const deck = new THREE.Group();
+    stonePlatform(deck, W + 1.2, platform, D, platMat);
+    g.add(at(deck, 0, 0, 0.6));
+  } else if (masonry) stonePlatform(g, W + 1.2, platform, D + 1.2, platMat);
   else g.add(at(rbox(W + 1.2, platform, D + 1.2, platMat), 0, platform / 2, 0));
   g.userData.walkHall = { halfW: W / 2 + 0.6, halfD: D / 2 + 0.6, platform, w, d, bays, frontOpen };
   const y0 = platform;
-  const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.3, d - 0.3).rotateX(-Math.PI / 2), MAT.floor); fl.position.y = y0 + 0.01; g.add(fl); // interior 方砖 floor
+  const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.3, d - (attachedPorch ? 0.75 : 0.3)).rotateX(-Math.PI / 2), MAT.floor);
+  g.add(at(fl, 0, y0 + 0.01, attachedPorch ? 0.225 : 0));
   if (steps && platform > 0.35) {
     const n = Math.max(2, Math.round(platform / 0.18)), bw0 = Math.min(w / bays, 4.5);
     const twoSided = openCenter && !backWall;
@@ -1053,7 +1067,7 @@ export function hall({
   if (corridor) { xs.unshift(-W / 2); xs.push(W / 2); }
   const zs = corridor ? [-D / 2, -d / 2, d / 2, D / 2] : [-d / 2, d / 2];
   for (const x of xs) for (const z of zs) {
-    if (!corridor && Math.abs(z) < d / 2 - 0.01) continue;
+    if (attachedPorch && z < 0) continue; // 后端梁头接正房额枋，窗前不重立柱
     const baseH = rustic ? 0 : columnBase(g, x, y0, z, colR, masonry ? platMat : MAT.stone);
     g.add(at(cyl(colR, h - baseH, colMat, masonry ? 16 : 10), x, y0 + (h + baseH) / 2, z));
   }
@@ -1136,9 +1150,11 @@ export function hall({
   // roof
   const oh = 1.3 + (dougong ? 0.3 : 0);
   const rH = roofH ?? Math.max(2.2, D * 0.42);
-  const r = roof(W + oh * 2, D + oh * 2, rH, roofType, roofMat, { overhang: oh, detail: !rustic && roofType !== 'thatch' });
-  r.position.y = top + dgH;
-  g.add(r);
+  if (roofType !== 'none') {
+    const r = roof(W + oh * 2, D + oh * 2, rH, roofType, roofMat, { overhang: oh, detail: !rustic && roofType !== 'thatch' });
+    r.position.y = top + dgH;
+    g.add(r);
+  }
   if (lanterns && !rustic) for (let i = 0; i < bays; i++) { // one gauze lantern per bay under the eave
     if (bays === 1 && i) break;
     if (plaque && bays > 1 && i === Math.floor(bays / 2)) continue; // keep the plaque clear
@@ -1199,11 +1215,16 @@ export function addPlaque(g, text, { y, z, height, width, x = 0, lamp = false, t
 
 export function addCouplet(g, [left, right], { y, h, x, z, style }) {
   // Right-hand board (上联) is read first and hangs on the viewer's right.
-  [[right, -x], [left, x]].forEach(([text, xx], i) => {
-    const t = T.coupletTexture(i === 0 ? left : right, { style });
+  [[left, x], [right, -x]].forEach(([text, xx]) => {
+    const t = T.coupletTexture(text, { style });
     const ht = h * 0.74, wd = Math.min(0.3, ht * t.userData.aspect);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(wd, ht), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));
-    m.position.set(i === 0 ? x : -x, y + h * 0.47, z);
+    const cy = y + h * 0.47;
+    // 楹联有木胎，背面贴柱。侧看仍能见到板厚与两端小压条。
+    g.add(at(box(wd + 0.014, ht + 0.024, 0.054, MAT.beamPlain), xx, cy, z - 0.03));
+    for (const side of [-1, 1]) g.add(at(box(wd + 0.024, 0.022, 0.067, MAT.frameWood),
+      xx, cy + side * (ht / 2 + 0.009), z - 0.03));
+    m.position.set(xx, cy, z);
     m.userData.keepSeparate = true;
     g.add(m);
   });
@@ -1213,8 +1234,7 @@ export function addCouplet(g, [left, right], { y, h, x, z, style }) {
 export function lou({ w = 14, d = 8, h1 = 3.8, h2 = 3.4, bays = 5, roofType = 'xieshan', plaque, roofMat = MAT.tile, paint, lattice, tone } = {}) {
   const g = new THREE.Group();
   const low = hall({ w, d, h: h1, bays, roofType: 'none', roofMat, paint, lattice, tone });
-  // replace the lower roof with a skirt roof (腰檐)
-  low.children = low.children.filter((c) => !(c.isGroup));
+  // 腰檐取代底层屋面，保留底层隔扇和灯具。
   g.add(low);
   const skirt = roof(w + 3.2, d + 3.2, 1.2, 'wudian', roofMat, { p: 1.3 });
   skirt.position.y = 0.6 + h1;
@@ -1223,10 +1243,28 @@ export function lou({ w = 14, d = 8, h1 = 3.8, h2 = 3.4, bays = 5, roofType = 'x
   const up = hall({ w: w - 1, d: d - 1, h: h2, bays, roofType, roofMat, platform: 0.3, platMat: MAT.wood, plaque, paint, lattice, tone });
   up.position.y = 0.6 + h1 + 0.9;
   g.add(up);
-  // balcony railing
+  // 平座出挑，栏杆落在挑出的边枋上。四角共用望柱。
   const ry = 0.6 + h1 + 1.2;
-  for (const z of [-(d + 0.6) / 2, (d + 0.6) / 2]) g.add(at(box(w + 0.6, 0.12, 0.12, MAT.redRail), 0, ry + 0.9, z));
-  for (const x of [-(w + 0.6) / 2, (w + 0.6) / 2]) g.add(at(box(0.12, 0.12, d + 0.6, MAT.redRail), x, ry + 0.9, 0));
+  g.userData.gallery = { w, d, y: ry };
+  // 平座从上层台明接至栏杆，四边同高。
+  g.add(at(box(w+1.8, 0.2, d+1.8, MAT.wood), 0, ry-0.112, 0));
+  for (const sign of [-1, 1]) {
+    for (const across of [true, false]) {
+      const rail = new THREE.Group();
+      const length = (across ? w : d) + 1.8;
+      g.add(at(rail, across ? 0 : sign * (w + 1.8) / 2, ry,
+        across ? sign * (d + 1.8) / 2 : 0, across ? 0 : Math.PI / 2));
+      rail.add(at(box(length + (across ? 0.32 : -0.32), 0.28, 0.4, MAT.wood), 0, -0.14, 0));
+      for (const y of [0.16, 0.77]) rail.add(at(box(length, 0.09, 0.085, MAT.redRail), 0, y, 0));
+      const count = Math.round(length / 1.55);
+      for (let k = 0; k <= count; k++) {
+        const x = length * (k / count - 0.5);
+        if (across || (k && k < count)) rail.add(at(box(0.115, 0.94, 0.115, MAT.redRail), x, 0.47, 0));
+        if (k < count) for (let j = 1; j < 5; j++)
+          rail.add(at(box(0.046, 0.52, 0.046, MAT.redRail), x + length * j / (5 * count), 0.465, 0));
+      }
+    }
+  }
   g.userData.top = up.position.y + up.userData.top;
   return g;
 }
@@ -1245,8 +1283,8 @@ export function pavilion({ n = 4, r = 2.6, h = 3.2, platform = 0.5, roofMat = MA
   const yAt = rr.children[0].geometry.userData.yAt;
   for (let i = 0; i < n; i++) {
     const a = (i + 0.5) * sector, x = Math.cos(a) * r, z = Math.sin(a) * r;
-    g.add(at(cyl(0.15, h, colMat, 16), x, platform + h / 2, z));
-    g.add(at(cyl(0.235, 0.14, MAT.stone, 12), x, platform + 0.07, z));
+    const foot = columnBase(g, x, platform, z, 0.15, MAT.stone);
+    g.add(at(cyl(0.15, h - foot, colMat, 16), x, platform + (h + foot) / 2, z));
     // 角梁在柱头落座，斗与挑出的拱承接翼角下皮。
     const dh = yAt(x, z) - 0.14;
     g.add(at(box(0.32, dh, 0.32, MAT.dougong), x, top + dh / 2, z, -a));
@@ -1255,6 +1293,21 @@ export function pavilion({ n = 4, r = 2.6, h = 3.2, platform = 0.5, roofMat = MA
     g.add(at(bay, Math.cos(angle) * mid, 0, Math.sin(angle) * mid, Math.PI / 2 - angle));
     bay.add(at(box(len, 0.35, 0.22, MAT.beam), 0, top - 0.175, 0));
     bay.add(at(box(len, 0.15, 0.31, MAT.dougongTop), 0, top + 0.075, 0));
+    // 檐椽从额枋放射到连檐，两端按屋面实高放样，避开角脊。
+    const count = Math.round(len / 0.21), projection = width / 2 - 0.05;
+    const under = (u, radius) => {
+      const v = new THREE.Vector3(radius, 0, radius * u).applyAxisAngle(new THREE.Vector3(0, 1, 0), -angle);
+      return new THREE.Vector3(-radius * u, top + yAt(v.x, v.z) - 0.213, radius - mid);
+    };
+    for (let j = 0; j < count; j++) {
+      const u = ((j + 0.5) / count - 0.5) * len / mid;
+      const tail = under(u, mid), tip = under(u, projection);
+      const delta = tip.clone().sub(tail);
+      const spar = cyl(0.054, delta.length(), MAT.columnGreen, 8);
+      spar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+      spar.position.lerpVectors(tail, tip, 0.5);
+      bay.add(spar);
+    }
     for (const sign of [-1, 1]) {
       const q = new THREE.Mesh(queTiGeo, MAT.gold);
       q.scale.set(-sign * 0.72, 0.72, 1);
@@ -1324,16 +1377,33 @@ export function enclosure(w, d, { gateW = 3.2, gateSide = 'front', ...wallOpts }
 // 垂花门 / small gate house.
 export function gateHouse({ w = 3.6, d = 2.6, h = 3.4, plaque, roofMat = MAT.tile, colMat = MAT.column } = {}) {
   const g = new THREE.Group();
-  for (const x of [-w / 2, w / 2]) for (const z of [-d / 2, d / 2]) g.add(at(cyl(0.15, h, colMat), x, h / 2, z));
+  for (const x of [-w / 2, w / 2]) {
+    g.add(at(box(0.23, 0.28, d, MAT.beam), x, h - 0.14, 0));
+    for (const z of [-d / 2, d / 2]) {
+      const foot = columnBase(g, x, 0, z, 0.15, MAT.stone);
+      g.add(at(cyl(0.15, h - foot, colMat, 16), x, (h + foot) / 2, z));
+    }
+  }
   g.add(at(box(w, 0.4, 0.25, MAT.beam), 0, h - 0.2, d / 2));
   g.add(at(box(w, 0.4, 0.25, MAT.beam), 0, h - 0.2, -d / 2));
-  for (const x of [-w / 2 + 0.35, w / 2 - 0.35]) g.add(at(cyl(0.12, 0.5, MAT.gold, 8), x, h - 0.6, d / 2 + 0.05)); // 垂柱
+  // 垂柱木身贴额，柱端收作莲苞，金饰只压在束腰处。
+  for (const sign of [-1, 1]) {
+    const x = sign * (w / 2 - 0.35), z = d / 2 + 0.05;
+    g.add(at(cyl(0.105, 0.35, colMat, 12), x, h - 0.575, z));
+    g.add(at(cyl(0.132, 0.04, MAT.gold, 12), x, h - 0.73, z));
+    const flower = new THREE.Mesh(LOTUS_FINIAL, MAT.dougongTop);
+    flower.rotation.x = Math.PI;
+    g.add(at(flower, x, h - 0.75, z));
+  }
   const r = roof(w + 2, d + 2, 1.5, 'juanpeng', roofMat, { overhang: 1, gableMat: MAT.brick });
   r.position.y = h; g.add(r);
   if (plaque) addPlaque(g, plaque, { y: h - 0.42, z: d / 2 + 0.2, height: 0.56, width: w * 0.62, style: colMat === MAT.columnGreen ? 'wood' : 'lacquer' });
   // door frame, two leaves standing open with 门钉, four 门簪 on the lintel, 抱鼓石 at the jambs
   const dw = Math.min(w - 0.6, 2.4), dh = h - 1.0, leafMat = colMat === MAT.columnGreen ? MAT.frameGreen : MAT.frameRed;
   g.add(at(box(dw + 0.3, 0.22, 0.3, leafMat), 0, dh + 0.11, 0)); // 中槛
+  g.add(at(box(w, 0.18, 0.24, MAT.beam), 0, h - 0.09, 0));
+  g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(dw, 0.6),
+    colMat === MAT.columnGreen ? MAT.hangLatticeGreen : MAT.hangLattice), 0, dh + 0.52, 0));
   for (const sx of [-1, 1]) g.add(at(box(0.16, dh, 0.3, leafMat), sx * (dw / 2 + 0.08), dh / 2, 0));
   for (let k = 0; k < 4; k++) {
     const zan = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.32, 6), MAT.gold); zan.rotation.x = Math.PI / 2;
@@ -1347,11 +1417,22 @@ export function gateHouse({ w = 3.6, d = 2.6, h = 3.4, plaque, roofMat = MAT.til
     const leaf = new THREE.Group(); leaf.position.x = -sx * dw / 4;
     leaf.add(at(box(dw / 2 - 0.02, dh - 0.02, 0.07, leafMat), 0, dh / 2, 0));
     leaf.add(at(new THREE.Mesh(studGeo, MAT.doorStud), 0, 0, 0));
+    const pull = -sx * (dw / 4 - 0.2);
+    const plate = cyl(0.085, 0.04, MAT.doorStud, 8);
+    plate.rotation.x = Math.PI / 2;
+    leaf.add(at(plate, pull, 1.09, 0.05));
+    leaf.add(at(new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.012, 5, 16), MAT.doorStud), pull, 1.02, 0.074));
     piv.add(leaf); piv.rotation.y = -sx * 1.35; g.add(piv);
     // 抱鼓石
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.22, 16), MAT.stone); drum.rotation.z = Math.PI / 2; drum.rotation.y = Math.PI / 2;
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.22, 16), MAT.stone); drum.rotation.z = Math.PI / 2;
     drum.position.set(sx * (dw / 2 + 0.2), 0.95, 0.42); g.add(drum);
-    g.add(at(box(0.26, 0.55, 0.9, MAT.stone), sx * (dw / 2 + 0.2), 0.28, 0.32));
+    const x = sx * (dw / 2 + 0.2);
+    g.add(at(rbox(0.29, 0.53, 0.93, MAT.stone), x, 0.265, 0.32));
+    g.add(at(rbox(0.315, 0.085, 0.96, MAT.stone, 0.012), x, 0.57, 0.32));
+    for (const side of [-1, 1]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.024, 5, 20), MAT.stone);
+      g.add(at(rim, x + side * 0.11, 0.95, 0.42, Math.PI / 2));
+    }
   }
   return g;
 }
@@ -1385,13 +1466,15 @@ export function corridor(points, { crossing, w = 2.4, h = 2.8, colMat = MAT.colu
     if (bay !== undefined) floor.userData.walkSlab = {w:len+0.3,d:w+0.4,h:0.3};
     seg.add(floor);
     for (const s of [-1, 1]) {
-      seg.add(at(box(len, 0.3, 0.2, MAT.beam), 0, h + 0.15, s * w / 2));
+      seg.add(at(perBay(box(len, 0.3, 0.2, MAT.beam), n), 0, h + 0.15, s * w / 2));
       // Leave a complete bay between posts for the crossing; retain both side benches.
       const bench = (start,end) => {
         if (end <= start) return;
         const width = (end-start)*len/n, x = (start+end)*len/(2*n)-len/2;
         seg.add(at(box(width,0.08,0.35,MAT.redRail),x,0.85,s*w/2));
-        seg.add(at(box(width,0.25,0.06,MAT.redRail),x,0.6,s*w/2));
+        seg.add(at(box(width,0.25,0.06,MAT.redRail),x,0.685,s*w/2));
+        for (let k = start; k < end; k++) for (const t of [0.2, 0.8])
+          seg.add(at(box(0.1, 0.51, 0.25, MAT.redRail), (k + t) * len / n - len / 2, 0.555, s*w/2));
       };
       if (bay === undefined) bench(0,n);
       else {
@@ -1401,7 +1484,7 @@ export function corridor(points, { crossing, w = 2.4, h = 2.8, colMat = MAT.colu
         seg.add(step);
       }
       for (let k = 0; k < n; k++) {
-        const hl = new THREE.Mesh(new THREE.PlaneGeometry(len / n - 0.24, 0.3), MAT.hangLattice);
+        const hl = new THREE.Mesh(new THREE.PlaneGeometry(len / n - 0.24, 0.3), colMat === MAT.columnGreen ? MAT.hangLatticeGreen : MAT.hangLattice);
         hl.position.set(-len / 2 + (k + 0.5) * (len / n), h - 0.15, s * w / 2); seg.add(hl);
       }
     }

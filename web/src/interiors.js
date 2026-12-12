@@ -4,7 +4,7 @@
 //   1. furnish(roomId, hallGroup, { w, d, h, platform })  — synchronous, while building places.
 //      Adds procedural floor / ceiling / partitions / paintings / curtains to hallGroup and
 //      drops empty "slot" Object3Ds marking where AI furniture models go.
-//   2. placeInteriorModels(root, scene)  — after the place groups are positioned (e.g. after
+//   2. placeInteriorModels(root, scene, camera, onLoaded)  — after the place groups are positioned (e.g. after
 //      batch()), finds every slot under `root`, loads its model and adds it to `scene` at the
 //      slot's world transform. Returns a Promise.
 // Local frame of a hall built by arch.hall(): origin = ground centre, front = +z, floor at
@@ -427,6 +427,22 @@ function blind(g, x, y, z, w) { // rolled-up bamboo blind over a doorway
   r.rotation.z = Math.PI / 2; put(g, r, x, y, z);
   for (const s of [-1, 1]) put(g, box(0.02, 0.22, 0.02, timber()), x + s * w * 0.35, y + 0.01, z + 0.08);
 }
+// 湘帘卷在檐下，青布包边，左右两道束带。门前的帘子收得更高。
+function windowBlind(g, x, y, z, width, drop) {
+  const binding = once('blind-binding', () => mat({ color: '#364b46' }));
+  const bamboo = once('slats', () => mat({ map: blindTex(), glow: 0.2 }));
+  put(g, box(width, drop, 0.022, bamboo), x, y - drop / 2, z);
+  const rod = new THREE.CylinderGeometry(0.052, 0.052, width + 0.05, 12).rotateZ(Math.PI / 2);
+  put(g, new THREE.Mesh(rod, bamboo), x, y - drop, z + 0.02);
+  for (const side of [-1, 1]) {
+    put(g, box(0.026, drop, 0.032, binding), x + side * (width / 2 - 0.013), y - drop / 2, z);
+    const tx = x + side * width * 0.31;
+    put(g, box(0.02, drop, 0.014, binding), tx, y - drop / 2, z + 0.014);
+    const loop = new THREE.CylinderGeometry(0.056, 0.056, 0.026, 12).rotateZ(Math.PI / 2);
+    put(g, new THREE.Mesh(loop, binding), tx, y - drop, z + 0.02);
+  }
+}
+
 // Pleats deepen below the rail. A tied panel narrows at waist height.
 function drape(width, height, material, tie = 0) {
   const geo = new THREE.PlaneGeometry(width, height, 32, 12);
@@ -476,6 +492,8 @@ const ROOMS = {
     const { w, d } = dims, bw = w / 3;
     const { y0, cy } = shell(g, dims, { floor: 'grey', ceiling: 'paper', wainscot: '#3d4a36' });
     blind(g, 0, cy - 0.1, d / 2 - 0.2, bw * 0.8);
+    for (const sign of [-1, 1])
+      windowBlind(g, sign * bw, cy + 0.09, d / 2 + 0.105, bw - 0.45, sign > 0 ? 0.42 : 0.56);
     // 碧纱橱 between the bright centre bay and the two dark side bays
     for (const sx of [-1, 1]) {
       // 一明两暗，中留过道；原来两片隔断在 z=0 相接，把暗间封死。
@@ -561,6 +579,14 @@ const ROOMS = {
     // 迎面一个女孩儿……原来是一幅画儿 — painted girl facing the door
     const lady = plane(0.9, 2.2, mat({ map: ladyTex(), glow: 0.3 })); lady.userData.keepSeparate = true;
     put(g, lady, 0, y0 + 1.25, -d / 2 + 0.19);
+    // 迎面仕女画嵌在紫檀板壁间，边框带两道细金线。
+    const panel = put(g, new THREE.Group(), 0, y0 + 1.25, -d / 2 + 0.2);
+    for (const s of [-1, 1]) {
+      put(panel, box(0.075, 2.34, 0.05, timber()), s * 0.483, 0, 0);
+      put(panel, box(0.9, 0.07, 0.05, timber()), 0, s * 1.135, 0);
+      put(panel, box(0.009, 2.2, 0.01, gilt()), s * 0.456, 0, 0.027);
+      put(panel, box(0.92, 0.009, 0.01, gilt()), 0, s * 1.1, 0.027);
+    }
     // 玻璃大镜 in a zitan board wall (west inner bay)
     slot(g, 'f_jingzi', -bw, y0, -d / 2 + 0.64, Math.PI / 2, S('f_jingzi', { len: 1.65 }));
     // 最精致的床帐 (east inner bay) and the incense 鼎 with its cover
@@ -579,6 +605,12 @@ const ROOMS = {
       const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.45, 8), mat({ color: '#f2d8a0', glow: 1.2 }));
       put(g, lamp, sx * bw * 0.64, y0 + 1.175, -d / 2 + 0.6);
       const stand = put(g, new THREE.Group(), sx * bw * 0.64, y0, -d / 2 + 0.6);
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const rib = put(stand, box(0.014, 0.452, 0.012, timber()),
+          Math.sin(angle) * 0.204, 1.175, Math.cos(angle) * 0.204, angle);
+        rib.rotateX(-Math.atan2(0.04, 0.45));
+      }
       for (const dx of [-0.18, 0.18]) for (const dz of [-0.16, 0.16])
         put(stand, box(0.045, 0.89, 0.045, timber()), dx, 0.445, dz);
       put(stand, box(0.5, 0.06, 0.46, timber()), 0, 0.92, 0);
@@ -708,13 +740,13 @@ function loadModel(name) {
   }).catch((e) => { console.warn('interior model failed', name, e); return null; }));
 }
 
-export async function placeInteriorModels(root, scene) {
+export async function placeInteriorModels(root, scene, camera, onLoaded) {
   root.updateMatrixWorld(true);
   const slots = [];
   root.traverse((o) => { if (o.userData.interiorModel) slots.push(o); });
   const group = new THREE.Group(); group.name = 'interior-models';
   scene.add(group);
-  await Promise.all(slots.map(async (sl) => {
+  async function spawn(sl) {
     const spec = sl.userData.interiorModel;
     const res = await loadModel(spec.model);
     if (!res) return;
@@ -729,7 +761,26 @@ export async function placeInteriorModels(root, scene) {
     const holder = new THREE.Group(); holder.add(turn);
     sl.matrixWorld.decompose(holder.position, holder.quaternion, holder.scale);
     group.add(holder);
-  }));
+    onLoaded?.();
+    return holder;
+  }
+  // Keep the room inspector eager. During walks, preload adjacent courts once
+  // and hide distant instances without discarding their shared GLB resources.
+  if (!camera) await Promise.all(slots.map(spawn));
+  else {
+    const entries = slots.map(slot => ({slot, pos: new THREE.Vector3().setFromMatrixPosition(slot.matrixWorld)}));
+    group.userData.update = () => {
+      for (const entry of entries) {
+        const d2 = entry.pos.distanceToSquared(camera.position);
+        if (!entry.requested && d2 < 70 ** 2) {
+          entry.requested = true;
+          spawn(entry.slot).then(holder => { entry.holder = holder; });
+        }
+        if (entry.holder) entry.holder.visible = d2 < 80 ** 2;
+      }
+    };
+    group.userData.update();
+  }
   return group;
 }
 

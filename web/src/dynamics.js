@@ -15,7 +15,7 @@ let nightLast = null;
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const _sky = new THREE.Color();
-const isWinter = () => (C.getTimeMode?.() || '') === '雪';
+const isWinter = () => C.getSeason?.() === 'winter' || (C.getTimeMode?.() || '') === '雪';
 const isNight = () => {
   const m = C.getTimeMode?.() || '昼';
   if (m === '月夜' || m === '元宵') return true;
@@ -167,7 +167,7 @@ function petals() {
 
   return {
     update(dt, t) {
-      im.visible = !isWinter(); // no blossoms falling in the snow
+      im.visible = !isWinter() && C.getSeason?.() === 'spring'; // no blossoms falling in the snow
       if (!im.visible) return;
       refresh -= dt;
       if (refresh <= 0) {
@@ -290,7 +290,7 @@ function butterflies() {
   const a = [0, 0, 0], c2 = [0, 0, 0];
   return {
     update(dt, t, night, changed) {
-      im.visible = !night && !isWinter();
+      im.visible = !night && !isWinter() && C.getSeason?.() !== 'autumn';
       if (!im.visible) return;
       uni.uT.value = t;
       for (let i = 0; i < N; i++) {

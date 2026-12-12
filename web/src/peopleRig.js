@@ -18,12 +18,13 @@ const smooth = THREE.MathUtils.smoothstep;
 // Rig the instance, leaving its cached source, maps and UV seams untouched. Bake the
 // glTF quantisation transform and placement scale into metres in the holder's frame.
 export function rigPerson(root, model, height) {
+  const poet = model === 'tanchun' || model === 'xiangyun';
   const source = root.getObjectByProperty('isMesh', true);
-  if (!source || !fit[model]) return () => {};
-  const [neck, cx, headScale, waist, reach] = fit[model];
+  if (!source || (!poet && !fit[model])) return () => {};
+  const [neck, cx, headScale, waist, reach] = fit[poet ? 'daiyu_read' : model];
   const fan = model === 'baochai_fan', hoe = model === 'daiyu_burial';
   const tray = model === 'yahuan_tray', broom = model === 'yahuan_sweep';
-  const reader = model.endsWith('_read');
+  const reader = poet || model.endsWith('_read');
   const standing = tray || hoe || fan || broom;
   const stretch = (1 - (1 - neck) * headScale) / neck;
   const neckY = neck * stretch;
@@ -112,7 +113,38 @@ export function rigPerson(root, model, height) {
   geo.setAttribute('skinIndex', ids);
   geo.setAttribute('skinWeight', weights);
   geo.computeBoundingSphere();
-  const skin = new THREE.SkinnedMesh(geo, source.material);
+  const material = poet ? source.material.clone() : source.material;
+  if (poet) {
+    // Colour only the bodice and lower skirt. Leave faces, manuscripts and stools intact.
+    const colors = new THREE.Float32BufferAttribute(new Float32Array(position.count * 3), 3);
+    const silk = new THREE.Color(model === 'tanchun' ? '#77b4b3' : '#f87d90');
+    for (let i=0; i<position.count; i++) {
+      const y = pos.getY(i)/height, x = pos.getX(i)/height;
+      const k = smooth(y,.13,.3)*(1-smooth(y,.65,.74))*(1-smooth(x,0,.105));
+      colors.setXYZ(i,1+k*(silk.r-1),1+k*(silk.g-1),1+k*(silk.b-1));
+    }
+    geo.setAttribute('color', colors);
+    material.vertexColors = true;
+    const ornament = new THREE.Group();
+    const s = model === 'tanchun' ? 1 : -1;
+    ornament.position.set(-.032*height,.206*height,.051*s*height);
+    const petal = new THREE.MeshStandardMaterial({color: s>0 ? '#fff2d5' : '#df6b78'});
+    const bud = new THREE.SphereGeometry(.013,8,6);
+    for (let j=0; j<5; j++) {
+      const angle = j * 2*Math.PI/5;
+      const part = new THREE.Mesh(bud,petal);
+      part.position.set(.017*Math.sin(angle),.017*Math.cos(angle),0);
+      ornament.add(part);
+    }
+    const gold = new THREE.MeshStandardMaterial({color:'#d3a55d',metalness:.36});
+    ornament.add(new THREE.Mesh(bud,gold));
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(.002,.003,.19,6),gold);
+    pin.rotation.x = Math.PI/2-.26*s;
+    pin.position.z = -.05*s;
+    ornament.add(pin);
+    head.add(ornament);
+  }
+  const skin = new THREE.SkinnedMesh(geo, material);
   skin.name = model;
   skin.castShadow = skin.receiveShadow = true;
   skin.boundingSphere = geo.boundingSphere.clone();
@@ -124,28 +156,56 @@ export function rigPerson(root, model, height) {
   skin.bind(new THREE.Skeleton(bones));
 
   const phase = model.length + model.charCodeAt(0) * 0.7;
-  return (elapsed, talking, walkPhase, headTurn = 0, layer) => {
+  let speaking = 0, walking = 0, lastPhase = 0;
+  return (elapsed, talking, walkPhase, headTurn = 0, layer, dt = 1/60) => {
+    speaking = THREE.MathUtils.damp(speaking, talking ? 1 : 0, 6, dt);
+    walking = THREE.MathUtils.damp(walking, walkPhase == null ? 0 : 1, 12, dt);
+    if (walkPhase != null) lastPhase = walkPhase;
     const t = elapsed + phase;
     const breath = Math.sin(t * 1.67);
-    const stride = standing && walkPhase != null ? Math.sin(walkPhase) : 0;
-    const lift = standing && walkPhase != null ? Math.cos(walkPhase) : 0;
-    const nod = talking ? Math.sin(5.3 * t) * 0.036 + Math.sin(8.1 * t) * 0.014 : 0;
+    const stride = standing ? walking * Math.sin(lastPhase) : 0;
+    const lift = standing ? walking * Math.cos(lastPhase) : 0;
+    const emphasis = speaking * (0.64 + 0.36 * Math.sin(2.27*t));
+    const nod = emphasis * (Math.sin(5.3*t)*.043 + Math.sin(8.1*t)*.017);
     spine.rotation.z = breath * 0.009 - Math.abs(stride) * 0.025;
     spine.rotation.y = stride * 0.046;
     spine.rotation.x = lift * 0.022;
     head.rotation.y = THREE.MathUtils.clamp(headTurn, -0.49, 0.49) + Math.sin(t * 0.83) * 0.036;
-    head.rotation.z = nod + 0.019 * Math.sin(1.14 * t) + (reader ? (talking ? 0.13 : -0.055) : 0);
+    head.rotation.z = nod + 0.019 * Math.sin(1.14 * t) + (reader ? (-.055 + .185*speaking) : 0);
     head.rotation.x = 0.018 * Math.sin(t * 0.73);
     hands.rotation.z = reader ? 0.05 * Math.sin(t * 1.13) : nod * 0.4;
     hands.position.y = height * ((neck - waist - 0.13) * stretch + 0.003 * breath);
+    if (reader) {
+      // Track a line, lift the book and glance up to answer.
+      const glance = smooth(Math.sin(t*.54),.7,.96) * (1-speaking);
+      head.rotation.y += .041 * Math.sin(t*1.4) * (1-speaking);
+      head.rotation.z += glance*.11;
+      hands.rotation.z -= speaking*.12 + glance*.035;
+      hands.position.y -= height*.018*speaking;
+    }
+    if (model === 'liulaolao') {
+      const laugh = emphasis * Math.max(0, Math.sin(t*1.93));
+      spine.rotation.z += laugh*(.066+.023*Math.sin(t*16));
+      head.rotation.x -= laugh*.08;
+    }
+    if (model === 'jiamu') {
+      head.rotation.z -= .052 * emphasis;
+      head.rotation.x += .03*Math.sin(t*.6);
+    }
+    if (tray) {
+      // Keep the tray level as weight shifts from one foot to the other.
+      hands.rotation.x = -spine.rotation.x;
+      hands.rotation.z = -spine.rotation.z;
+      hands.position.y += height*.014*speaking;
+    }
     if (broom) hands.rotation.y = 0.23 * Math.sin(t * 2);
     if (fan) {
-      const chase = layer === 'home' ? 0 : Math.max(0, Math.sin(t * 0.92)) ** 4;
+      const chase = layer === 'home' ? 0 : (1-speaking) * Math.max(0, Math.sin(t * 0.92)) ** 4;
       shoulder.rotation.x = (0.055 + chase * 0.18) * Math.sin(t * 2.7);
       spine.rotation.z -= chase * 0.07;
     }
-    if (hoe && !talking) {
-      const bow = Math.max(0, Math.sin(t * 0.7)) ** 4;
+    if (hoe) {
+      const bow = (1-speaking)*Math.max(0, Math.sin(t * 0.7)) ** 4;
       spine.rotation.z -= bow * 0.25;
       head.rotation.z -= bow * 0.13;
     }

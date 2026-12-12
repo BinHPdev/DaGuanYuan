@@ -96,12 +96,12 @@ B.yihong = (p, g) => {
   g.add(A.corridor([[2.4, d / 2 - 1.5], [w / 2 - 2, d / 2 - 1.5], [w / 2 - 2, -2]]));
   // main hall with 抱厦
   const yard = A.pavement(w - 6, 12, MAT.paving); yard.position.z = 6; g.add(yard);
-  const main = A.hall({ w: 17, d: 8, h: 3.8, bays: 5, roofType: 'xieshan', lanterns: 'palace', paint: 'su', lattice: 'guibei' });
+  const main = A.hall({ w: 17, d: 8, h: 3.8, bays: 5, roofType: 'xieshan', steps: false, lanterns: false, paint: 'su', lattice: 'guibei' });
   furnish('yihong', main, { w: 17, d: 8, h: 3.8, platform: 0.6 });
   main.position.z = -6; g.add(collide(main));
   // the 抱厦 is the facade one sees, so the '怡紅快綠' board hangs on its 额枋
-  const baosha = A.hall({ w: 10, d: 3.4, h: 3.3, bays: 5, roofType: 'juanpeng', frontOpen: true, backWall: false, sideWalls: false, platform: 0.6, lanterns: false, paint: 'su', plaque: p.plaque });
-  baosha.position.z = -6 + 4 + 1.6; g.add(baosha);
+  const baosha = A.hall({ w: 10, d: 3.4, h: 3.3, bays: 5, roofType: 'juanpeng', frontOpen: true, backWall: false, sideWalls: false, attachedPorch: true, platform: 0.6, lanterns: 'palace', paint: 'su', plaque: p.plaque, plaqueOpts: { width: 2.05 } });
+  baosha.position.z = -6 + 4 + 1.7; g.add(baosha);
   // 一边种着数本芭蕉，那一边乃是一棵西府海棠
   treeBed(g, -7, 5, 4.8, 3.5);
   treeBed(g, 6.4, 5.2, 3.6, 3.6);

@@ -290,6 +290,9 @@ B.zhengdian = (p, g) => {
   east.position.set(25, 0, -16); east.rotation.y = -Math.PI / 2; g.add(collide(east));
   const west = A.lou({ w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '含芳閣', paint: 'hexi' });
   west.position.set(-25, 0, -16); west.rotation.y = Math.PI / 2; g.add(collide(west));
+  main.userData.gallery.id = 'daguan';
+  west.userData.gallery.id = 'hanfang';
+  east.userData.gallery.id = 'zhuijin';
   // 复道萦纡: corridors tie hall, tower and side pavilions together
   g.add(A.corridor([[-13.5, -2], [-21, -2], [-21, -11]], {crossing:{0:0}}));
   g.add(A.corridor([[13.5, -2], [21, -2], [21, -11]], {crossing:{0:0}}));

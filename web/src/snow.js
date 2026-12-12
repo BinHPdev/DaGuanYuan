@@ -1,3 +1,4 @@
+import { roofMap, roofGLSL, shadeUnderRoof } from './shelter.js';
 // 第四十九回 琉璃世界白雪红梅: snow settles on every upward-facing surface; flakes fall around the viewer.
 // A shared uniform drives all materials so switching season is instant.
 import * as THREE from 'three';
@@ -12,6 +13,7 @@ export function snowify(mat, amount = 1, allFaces = false) {
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey?.bind(mat);
   mat.onBeforeCompile = (sh, r) => {
     prev?.call(mat, sh, r);
+    shadeUnderRoof(sh);
     sh.uniforms.uSnow = snowUniform;
     sh.uniforms.uSnowAmt = { value: amount };
     sh.uniforms.uSnowAll = { value: allFaces ? 1 : 0 };
@@ -47,7 +49,7 @@ float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
           // tile rolls (瓦垄) hold less snow than the flat channels and the rows read through faintly
           float n1 = snN(vSnowW.xz * 0.21), n2 = snN(vSnowW.xz * 1.7 + 3.1);
           float lo = 0.3 + 0.06 * n1 + 0.12 * n2;
-          float cover = uSnow * uSnowAmt * max(smoothstep(lo, lo + 0.22, up), uSnowAll);
+          float cover = (1.0-shelterK) * uSnow * uSnowAmt * max(smoothstep(lo, lo + 0.22, up), uSnowAll);
           // snow is not paint-white: albedo ~0.8, low-frequency brightness drift, slight blue where
           // it faces the open sky, a warmer, denser crust on the flats
           vec3 snowC = vec3(0.80, 0.82, 0.85) * (0.95 + 0.07 * n1 + 0.03 * n2);
@@ -81,6 +83,12 @@ export function buildSnowfall(count = 6000) {
   const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
   gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
   const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(c), size: 0.22, transparent: true, depthWrite: false, opacity: 0.9 }));
+  pts.material.onBeforeCompile=sh=>{
+    sh.uniforms.uRoofHeight=roofMap;
+    sh.vertexShader=roofGLSL+sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vec3 flake=(modelMatrix*vec4(transformed,1.)).xyz;
+      if(flake.y < roofY(flake.xz)) gl_Position=vec4(2.,2.,2.,1.);`);
+  };
   pts.frustumCulled = false; pts.visible = false;
   pts.userData.update = (dt, t, cam) => {
     const p = geo.attributes.position.array;

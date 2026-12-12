@@ -1,4 +1,5 @@
 import { paths } from './paths.js';
+import { bindPhenology } from './seasonalFlora.js';
 import { clearLanding, clearHall, herbBed, reedBed, crownLevel, bambooHeight } from './planting.js';
 // Instanced vegetation: species from the text (翠竹, 垂柳, 梨花, 西府海棠, 芭蕉, 杏花, 红梅, 青松, 梧桐, 芦苇, 荷叶 …).
 import * as THREE from 'three';
@@ -15,6 +16,12 @@ let seed = 12345;
 export const floraUniforms = { uTime: { value: 0 }, uWind: { value: 1 } };
 // Positions of flowering trees / flower beds, consumed by dynamics.js (petals, butterflies).
 export const floraInfo = { blossoms: [], flowerSpots: [] };
+let season = 'spring', applySeason;
+export function setSeason(value) {
+  if (!['spring', 'summer', 'autumn', 'winter'].includes(value) || value === season) return;
+  season = value;
+  applySeason?.(season);
+}
 
 const WIND = {
   outer: { amp: 0.1, h: 6, freq: 0.9 }, outerPine: { amp: 0.06, h: 8, freq: 0.75 },
@@ -725,8 +732,9 @@ const WILLOW_COLS = 4, WILLOW_TEXLEN = 16; // texture length = 16 × ribbon widt
 // dense: the far model's texture — more twiglets and broader leaves, so a few wide ribbons still
 // read as a full curtain at a distance.
 const STRAND_TEX = {};
-function strandTexture(dense = false) {
-  if (STRAND_TEX[dense]) return STRAND_TEX[dense];
+function strandTexture(dense = false, dormant = false) {
+  const key = dense + ':' + dormant;
+  if (STRAND_TEX[key]) return STRAND_TEX[key];
   const CW = 64, H = 1024, c = document.createElement('canvas'); c.width = CW * WILLOW_COLS; c.height = H;
   const g = c.getContext('2d');
   const leafAt = (x, y, dirA, len, wid, v) => {
@@ -741,11 +749,12 @@ function strandTexture(dense = false) {
     const pts = [];
     for (let y = y0; y <= yEnd; y += 8) pts.push([x0 + Math.sin(y * 0.011 + sway) * 3 + Math.sin(y * 0.031 + sway * 2) * 1.2, y]);
     if (pts.length < 2) return;
-    g.strokeStyle = 'rgb(120,112,82)';
+    g.strokeStyle = dormant ? 'rgb(173,143,107)' : 'rgb(120,112,82)';
     for (let i = 1; i < pts.length; i++) {
       const f = (pts[i][1] - y0) / Math.max(1, yEnd - y0);
       g.lineWidth = lw * (1 - 0.6 * f); g.beginPath(); g.moveTo(ox + pts[i - 1][0], pts[i - 1][1]); g.lineTo(ox + pts[i][0], pts[i][1]); g.stroke();
     }
+    if (dormant) return;
     // leaves: alternate, close-set; smaller and sparser toward the tip of the strand (canvas bottom)
     let side = Math.random() < 0.5 ? -1 : 1;
     for (let y = y0 + 3; y < yEnd - 4;) {
@@ -776,7 +785,7 @@ function strandTexture(dense = false) {
   }
   const t = bledTexture(c, { cutoff: 0.3 });
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-  return (STRAND_TEX[dense] = t);
+  return (STRAND_TEX[key] = t);
 }
 
 // Strand ribbons widen a little with distance (a few pixels wide stays a curtain, not sparkle).
@@ -1039,6 +1048,9 @@ function buildCanopyMap(buckets) {
 }
 
 export function buildFlora(requests, exclusions) {
+  floraInfo.blossoms.length = floraInfo.flowerSpots.length = LODS.length = 0;
+  lodCam = null;
+  seed = 12345;
   const group = new THREE.Group(); group.name = 'flora';
   const umw = group.updateMatrixWorld.bind(group);
   group.updateMatrixWorld = (force) => { if (lodCam) for (const u of LODS) u(lodCam.position); umw(force); };
@@ -1222,6 +1234,18 @@ export function buildFlora(requests, exclusions) {
     }
   }
 
+  // The entrance keeps its white-wall silhouette and unobstructed approach.
+  // Opposite bank: "繞堤柳借三篙翠，隔岸花分一脈香". Fill only gaps
+  // left by the woodland pass, retaining the bank and trunk clearances.
+  const layoutSeed = seed;
+  for (const [kind, x, z, scale] of [
+    ['pine', -16.8, 141.6, 1.15], ['pine', 17.4, 142.3, 1.07],
+    ['wutong', -22.6, 137.3, 1.08], ['wutong', 21.2, 136.4, 0.91],
+    ['willow', -10.8, 65.1, 0.98], ['willow', 13.4, 65.4, 1.04],
+    ['peach', -7.6, 64.5, 1.07], ['peach', -14.6, 67.3, 0.92],
+    ['apricot', 8.2, 64.1, 1.02], ['peach', 18.7, 66.1, 0.87],
+  ]) if (onLand(x, z) && !blocked(x, z)) emit(kind, x, z, { scale });
+  seed = layoutSeed;
   buildCanopyMap(buckets);
 
   // Record flowering trees and flower beds for petals / butterflies.
@@ -1305,8 +1329,8 @@ export function buildFlora(requests, exclusions) {
     } else if (SPEC[type]) {
       const sp = SPEC[type], tpl = treeTemplate(sp);
       if (tpl.shrub) {
-        add(tpl.core, windify(vcBase.clone(), WIND[type]), mats, { snow: 0.7 });
-        add(tpl.leaf, cardMat(texFor(tpl.tex), WIND[type]), mats, { jitter: 0.06, snow: 0.55 });
+        add(tpl.core, windify(vcBase.clone(), WIND[type]), mats, { snow: 0.7, name: type + '-core' });
+        add(tpl.leaf, cardMat(texFor(tpl.tex), WIND[type]), mats, { jitter: 0.06, snow: 0.55, name: type + '-leaf' });
         continue;
       }
       add(tpl.wood, barkMat(type, WIND[type]), mats, { snow: 0.7, name: type + '-wood' });
@@ -1316,15 +1340,36 @@ export function buildFlora(requests, exclusions) {
     } else if (SPECIES[type]) {
       const geo = SPECIES[type]();
       const mat = WIND[type] ? windify(vcBase.clone(), WIND[type]) : vcBase;
-      const im = add(geo, mat, mats, { shadow: LAND_TREE.has(type) });
+      add(geo, mat, mats, { shadow: LAND_TREE.has(type), name: type });
     }
   }
   if (buckets.bamboo) group.add(...bambooMeshes(buckets.bamboo));
   if (buckets.banana) group.add(cardMesh(buckets.banana, 'banana'), bananaStemMesh(buckets.banana));
   // 芦苇: in snow the plumes frost over on every face (荻芦夜雪)
   if (buckets.reed) { const rm = cardMesh(buckets.reed, 'reed'); rm.userData.snowAmt = 0.6; rm.userData.snowAll = true; group.add(rm); }
-  if (buckets.lotus) { const lm = lotusMeshes(buckets.lotus); lm.forEach((o) => (o.userData.lotus = true)); group.add(...lm); }
-  if (buckets.petals) group.add(discMesh(buckets.petals, '#f3b6c2', 0.12, WIND.petals));
+  if (buckets.lotus) {
+    // Weather hides the entire bed under snow. Seasonal visibility of the
+    // leaves, flowers and seed heads is independent of that parent switch.
+    const bed = new THREE.Group();
+    bed.userData.lotus = true;
+    bed.add(...lotusMeshes(buckets.lotus));
+    group.add(bed);
+  }
+  if (buckets.petals) {
+    const petals = discMesh(buckets.petals, '#f3b6c2', 0.12, WIND.petals);
+    petals.name = 'petals';
+    group.add(petals);
+  }
+  const changePlants = bindPhenology(group, {
+    spec: SPEC, leafMap: () => texFor('small'), winterWillow: dense => strandTexture(dense, true),
+    bareWood, openLotus, seedHead: () => colored(lotusPodGeo(), '#8c7344'),
+  });
+  const blossoms = floraInfo.blossoms.slice();
+  applySeason = value => {
+    changePlants(value);
+    floraInfo.blossoms = value === 'spring' ? blossoms : [];
+  };
+  applySeason(season);
   return group;
 }
 
@@ -1569,6 +1614,7 @@ function cardMesh(mats, kind) {
   });
   const leafMat = windify(kind === 'banana' ? a2c(lm0) : lm0, WIND[kind]);
   const im = new THREE.InstancedMesh(geo, kind === 'banana' ? foliageLit(leafMat, { keepFaces: true, trans: 0.35 }) : foliageLit(leafMat, { trans: 0.12 }), mats.length);
+  im.name = kind + '-leaf';
   mats.forEach((m, i) => im.setMatrixAt(i, m));
   if (kind === 'banana') jitterInstances(im, mats.length, 0.08, 0.06);
   skipOverridePasses(im);
@@ -1712,6 +1758,57 @@ function lotusLeafMaterial() {
   mat.customProgramCacheKey = () => 'lotus-leaf2';
   return windify(mat, WIND.lotus);
 }
+// Winter broadleaf trees need secondary branches once the opaque crown cores
+// disappear. Join tapered forks to the existing branch ends. Built lazily once.
+function bareWood(sp, trunkGeo) {
+  const parts = [trunkGeo], bark = sp.t[2] || '#cfc6b8';
+  for (const [r, , x, y, z, sy = 1] of sp.lobes) {
+    const base = new THREE.Vector3(x * 0.8, y - r * sy * 0.3, z * 0.8);
+    const n = sp === SPEC.outer ? 3 : 5;
+    for (let k = 0; k < n; k++) {
+      const a = k * 2.4 + x + z, h = 0.68 + 0.34 * Math.sin(k * 4.2 + z);
+      const tip = base.clone().add(new THREE.Vector3(Math.cos(a) * r * 0.88, h * r * sy, Math.sin(a) * r * 0.88));
+      const fork = base.clone().lerp(tip, 0.56).add(new THREE.Vector3(0.12 * Math.sin(a), 0.12 * r, 0.12 * Math.cos(a)));
+      const twig = fork.clone().add(new THREE.Vector3(Math.cos(a + 0.8) * r * 0.42, r * sy * 0.46, Math.sin(a + 0.8) * r * 0.42));
+      parts.push(tubeAlong([base, fork, tip], r * 0.023, 0.006, 3, bark));
+      if (sp !== SPEC.outer) parts.push(tubeAlong([fork, twig], r * 0.01, 0.004, 3, bark));
+    }
+  }
+  return mergeGeometries(parts);
+}
+
+// 藕香榭夏荷. Overlapping petals rise from the same receptacle, opening
+// progressively toward the outside. One instanced draw replaces the closed bud.
+function openLotus() {
+  const pos = [], col = [], idx = [];
+  const ivory = new THREE.Color('#fff4de'), rose = new THREE.Color('#d5577b'), tint = new THREE.Color();
+  for (let k = 0; k < 23; k++) {
+    const a = k * 2.39996, u = k / 22, reach = 0.055 + u * 0.117;
+    const dx = Math.cos(a), dz = Math.sin(a), start = pos.length / 3;
+    for (let i = 0; i <= 5; i++) {
+      const t = i / 5, rad = 0.014 + reach * t ** 1.25;
+      const width = 0.002 + (0.032 + u * 0.026) * Math.sin(Math.PI * t) ** 0.74;
+      tint.copy(ivory).lerp(rose, t ** 2 * (0.65 + 0.32 * u));
+      for (let j = -1; j <= 1; j++) {
+        const h = (0.16 - u * 0.087) * t + Math.sin(t * Math.PI) * (0.024 + 0.012 * j * j);
+        pos.push(dx * rad - dz * width * j, h, dz * rad + dx * width * j);
+        col.push(tint.r, tint.g, tint.b);
+        if (i && j > -1) {
+          const b = start + 3 * i + j + 1;
+          idx.push(b - 4, b - 3, b, b - 4, b, b - 1);
+        }
+      }
+    }
+  }
+  const petals = new THREE.BufferGeometry();
+  petals.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  petals.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  petals.setIndex(idx);
+  petals.computeVertexNormals();
+  const heart = colored(new THREE.SphereGeometry(0.041, 8, 5).scale(1, 0.65, 1).translate(0, 0.055, 0), '#e7ad3b');
+  return mergeGeometries([petals, heart]);
+}
+
 function lotusMeshes(mats) {
   const leafMat = lotusLeafMaterial();
   const floatM = [], standM = [], witherM = [], stalkM = [], budM = [], podM = [];
@@ -1735,7 +1832,11 @@ function lotusMeshes(mats) {
       E.set((rnd() - 0.5) * 0.6, rnd() * 6.28, (rnd() - 0.5) * 0.6);
       standM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x, h, P.z), new THREE.Quaternion().setFromEuler(E), new THREE.Vector3(r * 1.15, r * 1.15, r * 1.15)));
       stalk(P.x, P.z, h);
-      if (rnd() < 0.16) budM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x + 0.35, h + 0.15 + rnd() * 0.25, P.z + 0.25), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))), stalk(P.x + 0.35, P.z + 0.25, h + 0.15);
+      if (rnd() < 0.36) {
+        const hy = h + 0.15 + rnd() * 0.25;
+        budM.push(new THREE.Matrix4().makeRotationY(P.x * 7).setPosition(P.x + 0.35, hy, P.z + 0.25));
+        stalk(P.x + 0.35, P.z + 0.25, hy);
+      }
       if (rnd() < 0.08) { const hy = h + 0.1 + rnd() * 0.3; podM.push(new THREE.Matrix4().compose(new THREE.Vector3(P.x - 0.3, hy, P.z + 0.2), new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.5, 0, (rnd() - 0.5) * 0.5)), new THREE.Vector3(1, 1, 1))); stalk(P.x - 0.3, P.z + 0.2, hy); }
     } else if (q < 0.42) {
       // withered, curled leaf, half-standing or slumped on the water
@@ -1750,9 +1851,10 @@ function lotusMeshes(mats) {
     }
   }
   const out = [];
-  const mk = (geo, mat, list, order, tint) => {
+  const mk = (name, geo, mat, list, order, tint) => {
     if (!list.length) return;
     const im = new THREE.InstancedMesh(geo, mat, list.length);
+    im.name = 'lotus-' + name;
     list.forEach((mm, i) => im.setMatrixAt(i, mm));
     if (tint) { const c = new THREE.Color(); list.forEach((_, i) => im.setColorAt(i, tint(c))); }
     im.renderOrder = order; im.castShadow = order === 0; im.receiveShadow = true;
@@ -1761,18 +1863,18 @@ function lotusMeshes(mats) {
   };
   const green = (c) => { const v = 0.82 + rnd() * 0.3, h = (rnd() - 0.5) * 0.1; return c.setRGB(v * (1 + h * 0.6), v, v * (1 - h)); };
   const brown = (c) => { const v = 0.85 + rnd() * 0.3; return rnd() < 0.5 ? c.setRGB(1.35 * v, 1.0 * v, 0.55 * v) : c.setRGB(1.15 * v, 0.95 * v, 0.6 * v); };
-  mk(lotusLeafGeo(0.04, 0.035), leafMat, floatM, 2, green);
-  mk(lotusLeafGeo(0.3, 0.09), leafMat, standM, 0, green);
-  mk(lotusLeafGeo(0.22, 0.12, 0.8), leafMat, witherM, 0, brown);
-  mk(new THREE.CylinderGeometry(0.011, 0.016, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#5d6e45', roughness: 0.8 }), stalkM, 0);
+  mk('float', lotusLeafGeo(0.04, 0.035), leafMat, floatM, 2, green);
+  mk('stand', lotusLeafGeo(0.3, 0.09), leafMat, standM, 0, green);
+  mk('wither', lotusLeafGeo(0.22, 0.12, 0.8), leafMat, witherM, 0, brown);
+  mk('stem', new THREE.CylinderGeometry(0.011, 0.016, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#5d6e45', roughness: 0.8 }), stalkM, 0);
   const bud = new THREE.SphereGeometry(0.075, 10, 8).scale(1, 1.75, 1).translate(0, 0.08, 0);
   { // bud: green-white base blushing to a deep pink tip
     const pa = bud.attributes.position, col = new Float32Array(pa.count * 3), c0 = new THREE.Color('#d9dcc4'), c1 = new THREE.Color('#c8506e'), t = new THREE.Color();
     for (let i = 0; i < pa.count; i++) { t.copy(c0).lerp(c1, sstep(0.02, 0.2, pa.getY(i))); col[i * 3] = t.r; col[i * 3 + 1] = t.g; col[i * 3 + 2] = t.b; }
     bud.setAttribute('color', new THREE.BufferAttribute(col, 3));
   }
-  mk(bud, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }), budM, 0);
-  mk(lotusPodGeo(), new THREE.MeshStandardMaterial({ color: '#7d8650', roughness: 0.85 }), podM, 0);
+  mk('bud', bud, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.6 }), budM, 0);
+  mk('pod', lotusPodGeo(), new THREE.MeshStandardMaterial({ color: '#7d8650', roughness: 0.85 }), podM, 0);
   return out;
 }
 

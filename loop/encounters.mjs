@@ -52,7 +52,8 @@ try {
       }
       for (const [layer,ids] of Object.entries({
         home:['baoyu_read','daiyu_read','baochai_fan','yahuan_tray'],
-        reading:['baoyu_read','daiyu_read'],flowers:['daiyu_burial','baochai_fan'],visit:['jiamu','liulaolao']
+        reading:['baoyu_read','daiyu_read'],flowers:['daiyu_burial','baochai_fan'],visit:['jiamu','liulaolao'],
+        society:['tanchun','baoyu_read'],moon:['xiangyun','daiyu_read']
       })) {
         await click('#b-people');
         await p.selectOption('#people-layer',layer);

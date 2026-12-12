@@ -75,12 +75,7 @@ function stylobate(g) {
       for (const side of [-1, 1]) block(g, relief, c, 0.58, side * edge, span - 0.06, 0.4, 0.065);
       block(g, relief, s * end, 0.58, (k - 1) * 3, 2.94, 0.4, 0.065).rotation.y = Math.PI / 2;
     }
-    // 垂带石沿两面踏跺落地。Rise and run match hall's six 34 cm treads.
-    const run = Math.round(platform / 0.18) * 0.34;
-    for (const side of [-1, 1]) {
-      const curb = block(g, MAT.marble, s * (bay / 2 + 0.15), 0.67, side * (edge + run / 2), 0.32, 0.27, Math.hypot(run, platform));
-      curb.rotation.x = side * Math.atan2(platform, run);
-    }
+    // 两面垂带石已随 hall 的踏跺生成，避免两套石件相互穿插。
   }
 }
 
@@ -105,12 +100,10 @@ function screens(g) {
   const lintel = top - 0.72;
   const clear = bay - 0.52;
   for (const x of [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map(n => n * bay)) {
-    place(g, new THREE.CylinderGeometry(0.23, 0.24, h, 16), MAT.columnPlain, x, platform + h / 2, screen);
+    // 前后檐柱自带鼓镜，内排木柱单独落在白石础上。
+    place(g, new THREE.CylinderGeometry(0.32, 0.36, 0.17, 16), MAT.marble, x, platform + 0.085, screen);
+    place(g, new THREE.CylinderGeometry(0.23, 0.24, h - 0.17, 16), MAT.columnPlain, x, platform + (h + 0.17) / 2, screen);
     block(g, MAT.beamPlain, x, top - 0.22, (face + screen) / 2, 0.24, 0.36, face - screen);
-    for (const z of [face, -face]) {
-      place(g, new THREE.CylinderGeometry(0.33, 0.38, 0.18, 16), MAT.marble, x, platform + 0.21, z);
-      place(g, new THREE.CylinderGeometry(0.32, 0.32, 0.055, 16), MAT.stone, x, platform + 0.32, z);
-    }
   }
   block(g, MAT.beamPlain, 0, top - 0.35, screen, bay * 5, 0.72, 0.32);
   for (const n of [-2, -1, 1, 2]) {
@@ -139,7 +132,17 @@ function screens(g) {
       block(pivot, MAT.wood, -s * w / 2, y, 0, w, 0.12, 0.16);
       for (let k = 1; k <= 4; k++) place(pivot, new THREE.SphereGeometry(0.039, 8, 6), MAT.doorStud, -s * k * w / 5, y, 0.085);
     }
+    // 板门拼缝与门轴，轴销落在门枕上，铜环以穿鼻连接背板。
+    for (let j = 1; j < 6; j++) {
+      const seam = -s * w * j / 6;
+      block(pivot, MAT.dark, seam, height / 2, 0.053, 0.007, height - 0.12, 0.003);
+    }
+    for (const y of [0.1, height - 0.1]) {
+      place(pivot, new THREE.CylinderGeometry(0.083, 0.083, 0.28, 12), MAT.doorStud, 0, y, 0);
+      block(pivot, MAT.doorStud, -s * 0.22, y, 0.088, 0.44, 0.062, 0.02);
+    }
     const x = -s * (w - 0.28);
+    place(pivot, new THREE.CylinderGeometry(0.037, 0.037, 0.096, 10), MAT.doorStud, x, 1.452, 0.138).rotation.x = Math.PI / 2;
     place(pivot, new THREE.CylinderGeometry(0.165, 0.165, 0.05, 8), MAT.doorStud, x, 1.43, 0.08).rotation.x = Math.PI / 2;
     place(pivot, new THREE.TorusGeometry(0.112, 0.022, 6, 20), MAT.doorStud, x, 1.34, 0.145);
   }

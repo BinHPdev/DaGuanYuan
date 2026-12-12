@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
-import { stories, homeScenes, exchanges } from './stories.js';
+import { stories, homeScenes, exchanges, poemGuests } from './stories.js';
 import { rigPerson } from './peopleRig.js';
 import './people.css';
 
@@ -8,7 +8,13 @@ const $ = id => document.getElementById(id);
 const turn = a => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = THREE.MathUtils.clamp;
 const settingsKey = 'dgy.people';
+// The apron belongs to 凹晶馆, rotated 0.3 radians about its local origin.
+function pool(x,z) {
+  return [-36+x*Math.cos(.3)+z*Math.sin(.3), heightAt(-36,-62)+.55, -62-x*Math.sin(.3)+z*Math.cos(.3)];
+}
 const cast = {
+  tanchun: { action:'蕉下结社', angle:-1.05 },
+  xiangyun: { action:'临水联诗', angle:-.73 },
   daiyu_read:   { action: '同读西厢', at: [148.6, 0, -109.1], angle: -0.58 },
   baoyu_read:   { action: '桃下读书', angle: 0.35 },
   daiyu_burial: { action: '携锄惜花', angle: 0.45 },
@@ -25,9 +31,18 @@ function button(label, fn, style = 'btn') {
 
 export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }) {
   const actors = [];
+  const reader = group.children.find(o => o.userData.model === 'daiyu_read');
+  // Clone before binding. The three readers must never share a skeleton or material tint.
+  if (reader) for (const id of ['tanchun','xiangyun']) {
+    const guest = reader.clone(true);
+    guest.userData.model = id;
+    group.add(guest);
+  }
   for (const [id, role] of Object.entries(cast)) {
     const root = group.children.find(o => o.userData.model === id);
     if (!root) continue;
+    if (id === 'tanchun') root.position.set(101, heightAt(101,-17.55)+.08, -17.55);
+    if (id === 'xiangyun') root.position.set(...pool(3.2,3.72));
     if (role.at) root.position.set(...role.at);
     if (id === 'daiyu_read') root.position.y = heightAt(root.position.x, root.position.z);
     if (id === 'yahuan_tray') root.position.y = heightAt(97.1, 66) + 0.05;
@@ -45,11 +60,13 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
       original: { role, story, position: root.position.clone() } });
   }
   const layers = {
-    scenes: ['原著片段', ['baoyu_read','daiyu_burial','baochai_fan','jiamu','liulaolao','yahuan_tray']],
+    scenes: ['原著片段', ['baoyu_read','daiyu_burial','baochai_fan','jiamu','liulaolao','yahuan_tray','tanchun','xiangyun']],
     home: ['日常起居', ['baoyu_read','daiyu_read','baochai_fan','yahuan_tray']],
     reading: ['第二十三回 · 宝黛共读', ['baoyu_read','daiyu_read']],
     flowers: ['第二十七回 · 葬花与扑蝶', ['daiyu_burial','baochai_fan']],
     visit: ['第四十回 · 刘姥姥游园', ['jiamu','liulaolao']],
+    society: ['第三十七回 · 海棠诗社', ['tanchun','baoyu_read']],
+    moon: ['第七十六回 · 凹晶联诗', ['xiangyun','daiyu_read']],
     off: ['纯园景', []],
   };
   let layer = 'scenes', visible = true;
@@ -77,7 +94,8 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
     for (const a of actors) {
       const { id, root, original } = a;
       root.visible = layers[layer][1].includes(id);
-      a.time = 0;
+      a.time = a.turn = a.voice = 0;
+      a.resume = null;
       a.role = original.role;
       a.story = original.story;
       root.position.copy(original.position);
@@ -89,6 +107,16 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
         a.story = { ...original.story, place:h.place, chapter:'第十七回 · 园景', quote:h.quote, greeting:h.greeting,
           appearance:id === 'daiyu_read' ? '在潇湘馆竹影下坐读。' : original.story.appearance,
           choices: [{ask:h.ask,reply:h.reply,follow:[{ask:h.follow,reply:h.answer}]}] };
+      }
+      if (layer === 'society' && id === 'baoyu_read') {
+        a.role = { action:'限韵咏海棠', angle:-2.09 };
+        a.story = poemGuests.society;
+        root.position.set(101,heightAt(101,-15.75)+.08,-15.75);
+      }
+      if (layer === 'moon' && id === 'daiyu_read') {
+        a.role = { action:'对月续句', angle:-1.82 };
+        a.story = poemGuests.moon;
+        root.position.set(...pool(3.2,5.15));
       }
       root.rotation.y = a.role.angle - Math.PI / 2;
     }
@@ -146,6 +174,12 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
       px = x + (a.id === 'baoyu_read' ? 0.3 : -0.3); pz = z + 2.55;
       floor = heightAt(px, pz);
     }
+    if (a.id === 'xiangyun' || layer === 'moon') {
+      [px,floor,pz] = pool(1.1,a.id === 'xiangyun' ? 4 : 4.9);
+    }
+    if (a.id === 'tanchun' || layer === 'society') {
+      px = 98.65; pz = z; floor = heightAt(px,pz)+.08;
+    }
     if (a.id === 'baochai_fan' && layer !== 'home') floor = 0.6;
     if (a.id === 'jiamu' || a.id === 'liulaolao') { px = 0; pz = 77.45; floor = 2; }
     if (a.id === 'yahuan_tray') { px = 99.6; pz = z - 0.45; floor = heightAt(px, pz); }
@@ -154,17 +188,21 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
   function converse(a, node = null) {
     if (!a || !visible || mode() !== 'walk') return;
     active = a;
+    a.voice = clamp((node?.reply ?? a.story.greeting).length / 5, 1.6, 8);
+    if (node) a.resume = node;
     const s = a.story;
     open(s.name, true);
     panel.insertAdjacentHTML('beforeend', '<small>' + s.place + ' · ' + s.chapter + '</small><p aria-live="polite">' + (node?.reply ?? s.greeting) + '</p>');
     for (const choice of (node ? node.follow ?? [] : s.choices)) {
       panel.append(button(choice.ask, () => converse(a, choice), 'option'));
     }
+    if (!node && a.resume) panel.append(button('接着上回说 · ' + a.resume.ask, () => converse(a, a.resume), 'option'));
     if (node) panel.append(button('另问一事', () => converse(a), 'option'));
     panel.insertAdjacentHTML('beforeend', '<details><summary>对白为拟写 · 展开原文与形象考据</summary><blockquote>' + s.quote + '</blockquote><small>' + s.appearance + '</small></details>');
     panel.querySelector('.option')?.focus({preventScroll:true});
   }
   addEventListener('keydown', e => {
+    if (document.querySelector('#garden-options[open],body.photograph')) return;
     if (!panel.open && near && e.code === 'KeyE' && !e.repeat) { e.preventDefault(); converse(near); }
   });
   const v = new THREE.Vector3(), ahead = new THREE.Vector3();
@@ -173,10 +211,10 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
     camera.getWorldDirection(ahead);
     let best = Infinity, next = null;
     const scene = exchanges[layer];
-    let speaker = null;
+    let speaker = null, pair;
     line.hidden = true;
-    if (scene && !panel.open && mode() === 'walk') {
-      const pair = actors.filter(a => a.root.visible);
+    if (scene && actors.filter(a => a.root.visible).length === 2 && !panel.open && mode() === 'walk') {
+      pair = actors.filter(a => a.root.visible);
       const middle = v.copy(pair[0].root.position).lerp(pair[1].root.position, 0.5);
       middle.y += 1;
       middle.sub(camera.position);
@@ -216,10 +254,12 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
       }
       if (d > 55) continue;
       const yaw = Math.atan2(v.x, v.z) - root.rotation.y - Math.PI / 2;
-      const partner = speaker && (id === 'baoyu_read' || id === 'liulaolao' ? -1 : 1);
-      const target = speaker ? 0.37 * partner : pause ? clamp(turn(yaw), -0.53, 0.53) : 0.12 * Math.sin(a.time * 0.65 + role.angle);
+      const other = speaker && (pair[0] === a ? pair[1] : pair[0]).root.position;
+      const partner = other && turn(Math.atan2(other.x-p.x,other.z-p.z)-root.rotation.y-Math.PI/2);
+      const target = speaker ? clamp(partner,-.48,.48) : pause ? clamp(turn(yaw), -0.53, 0.53) : 0.12 * Math.sin(a.time * 0.65 + role.angle);
       a.turn = THREE.MathUtils.damp(a.turn, target, 5, dt);
-      a.pose(performance.now() / 1000 + role.angle, active === a || id === speaker, phase, a.turn, layer);
+      a.voice = Math.max(0, a.voice-dt);
+      a.pose(performance.now() / 1000 + role.angle, (active === a && a.voice > 0) || id === speaker, phase, a.turn, layer, dt);
       if (mode() !== 'walk' || d > 3.8 || Math.abs(v.y - 1.6) > 1.45) continue;
       v.y -= root.userData.height * 0.72;
       const alignment = -v.normalize().dot(ahead);

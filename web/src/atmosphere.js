@@ -1,3 +1,4 @@
+import {roofMap,roofGLSL} from './shelter.js';
 // Atmosphere: exponential height fog (patched into every built-in shader), rain streaks around the
 // camera, and a small pool of point lights that follow the lanterns nearest the camera.
 import * as THREE from 'three';
@@ -51,18 +52,21 @@ export function buildRain(count = 9000) {
   geo.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
-    uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(0.9, 0.3) }, uBright: { value: 0.11 } },
-    vertexShader: `attribute float aSeed, aEnd; uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; varying float vA; varying float vE;
+    uniforms: { uRoofHeight:roofMap, uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(0.9, 0.3) }, uBright: { value: 0.11 } },
+    vertexShader: `
+${roofGLSL}
+attribute float aSeed, aEnd; uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; varying float vA; varying float vE;
       void main(){
         const float R = 34.0, H = 22.0, speed = 9.0;
         vec3 p = position;
         p.y = mod(p.y - uTime * speed * (0.85 + 0.3 * aSeed) - uCam.y, H) + uCam.y - H * 0.35;
         p.xz += uWind * (H - p.y + uCam.y) * 0.08;
         p.xz = mod(p.xz - uCam.xz + R, 2.0 * R) - R + uCam.xz;   // wrap around the camera
+        float dry=step(p.y,roofY(p.xz));
         float len = 0.55 + 0.35 * aSeed;
         p.y += aEnd * len; p.xz -= uWind * aEnd * len * 0.12;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        vA = (1.0 - smoothstep(6.0, R, -mv.z)) * (0.5 + 0.5 * aSeed); vE = aEnd;
+        vA = (1.-dry)*(1.0 - smoothstep(6.0, R, -mv.z)) * (0.5 + 0.5 * aSeed); vE = aEnd;
         gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `uniform float uBright; varying float vA; varying float vE;
       void main(){ gl_FragColor = vec4(vec3(0.75, 0.8, 0.85) * uBright * vA * (0.3 + 0.7 * vE), 1.0); }`,

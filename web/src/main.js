@@ -1,3 +1,7 @@
+import {bakeShelter,roofHeight} from './shelter.js';
+import {soundscape} from './soundscape.js';
+import {BokehPass} from 'three/examples/jsm/postprocessing/BokehPass.js';
+import './experience.css';
 import { bakeCourtShade, courtMap } from './courtShade.js';
 import { makeGuide } from './guide.js';
 import { buildSigns } from './wayfinding.js';
@@ -19,7 +23,7 @@ import L from './layout.json';
 import { groundUniforms, buildTerrain, heightAt, GROUND } from './terrain.js';
 import { buildWater } from './water.js';
 import { registerFlats, buildPlaces, flora, props, labels, collectColliders } from './places.js';
-import { buildFlora } from './flora.js';
+import { buildFlora, setSeason } from './flora.js';
 import { placeProps } from './props.js';
 import { placeInteriorModels, setInteriorLight } from './interiors.js';
 import { animatedTextures } from './places.js';
@@ -146,6 +150,9 @@ const TIMES = [
   { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.014, exp: 2.6, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, tint: '#b8c6ff',
     fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#03060a', '#080d11'], grade: { sat: 0.9, satLo: 0.65, redKeep: 0.8, cool: 0.35, vig: 0.12, grain: 0.03 } },
 ];
+const query=new URLSearchParams(location.search);
+const seasons=['spring','summer','autumn','winter'];
+let chosenSeason=seasons.includes(query.get('season'))?query.get('season'):'spring';
 let timeIdx = 0, skyReady = null;
 let bloomPass = null, gradePass = null;
 const water = buildWater(new THREE.Vector3(0, 1, 0));
@@ -226,12 +233,16 @@ function applyTime(i) {
   setWindowGlow(t.yuanxiao ? 0.8 : t.night ? 0.35 : t.rain ? 0.45 : i === 1 ? 0.06 : 0);
   setInteriorLight(!!(t.night || t.rain), !!t.yuanxiao);
   snowUniform.value = t.snow ? 1 : 0;
+  $('light').selectedIndex=i;
+  $('season').value=t.snow?'winter':chosenSeason;
+  setSeason($('season').value);
+  renderer.shadowMap.needsUpdate=true;
   water.material.uniforms.uSnow.value = t.snow ? 1 : 0; // pond and streams freeze
   // round additive glow sprites read as fake: off; the boat lamps keep a small bright core only
   if (boatGlow) { boatGlow.visible = !!t.yuanxiao; boatGlow.material.size = 0.45; }
   if (snowfall) snowfall.visible = !!t.snow;
   if (grassRef) grassRef.visible = !t.snow; // 雪盖住草地
-  if (lotusGroup) lotusGroup.forEach((o) => (o.visible = !t.snow)); // 荷叶 gone in winter
+  if (lotusGroup) lotusGroup.forEach((o) => (o.visible = !t.snow && chosenSeason!=='winter')); // 荷叶 gone in winter
   if (lanternField) { lanternField.mesh.visible = !!t.yuanxiao; fieldGlow.visible = false; buildingGlow.visible = false; }
   if (festival) festival.visible = !!t.yuanxiao;
   $('b-time').textContent = '时辰：' + t.name;
@@ -308,6 +319,7 @@ const placesRoot = buildPlaces();
 placesRoot.add(buildSigns());
 scene.add(placesRoot);
 const colliders = collectColliders(placesRoot);
+bakeShelter(placesRoot);
 const bridges = buildBridges(), bankRocks = buildBankRocks();
 scene.add(bridges, bankRocks);
 let lanternField = null, fieldGlow = null, buildingGlow = null;
@@ -380,13 +392,21 @@ let snowfall = null, lotusGroup = null, boatGlow = null, grassRef = null, rain =
 const lanternLights = buildLanternLights(scene, 8, 2);
 let people;
 const walkMap = buildWalkMap(PLACE0, [placesRoot, bridges], colliders);
+const galleries = new Map();
+placesRoot.updateMatrixWorld(true);
+placesRoot.traverse(o => {
+  const spec=o.userData.gallery;
+  if (spec?.id) galleries.set(spec.id, {...spec, world:o.matrixWorld.clone(), local:o.matrixWorld.clone().invert()});
+});
 const batched = batch(placesRoot);
 scene.add(batched);
 const grass = buildGrass(renderer, terrain, [batched, bridges, bankRocks]);
 scene.add(grass);
 grassRef = grass;
-const interiorsReady = placeInteriorModels(placesRoot, scene);
-interiorsReady?.then?.(() => { renderer.shadowMap.needsUpdate = true; });
+let furniture;
+placeInteriorModels(placesRoot, scene, camera, () => {
+  renderer.shadowMap.needsUpdate = true;
+}).then(group => { furniture = group; });
 lanternField = buildLanternField();
 fieldGlow = buildGlow(lanternField.points, 3.4);
 buildingGlow = buildGlow(lanternSpots, 4.5);
@@ -506,7 +526,7 @@ lanternLights.setDoors(L.places.filter((p) => ['gate', 'courtyard', 'palace', 't
 lotusGroup = floraGroup.children.filter((o) => o.userData.lotus);
 
 const propsReady = placeProps(props, scene);
-initDynamics({ scene, camera, terrain, water, flora: floraGroup, heightAt, waterDepthMetric, layout: L, getTimeMode: () => TIMES[timeIdx].name });
+initDynamics({ scene, camera, terrain, water, flora: floraGroup, heightAt, waterDepthMetric, layout: L, getSeason: () => $('season').value, getTimeMode: () => TIMES[timeIdx].name });
 const fireflyPts = scene.children.find((o) => o.isPoints && o.geometry?.attributes?.aSeed && o.material?.uniforms?.uScale) || null;
 applyTime(0);
 
@@ -534,12 +554,37 @@ $('b-guide').onclick = () => {
   $('card').hidden = true;
   guide.start(rejoin);
 };
-const busy = () => people?.busy || !$('about').hidden;
+const settings=$('garden-options'),lens=$('lens'), joystick=$('walkpad');
+const ambience=soundscape();
+const stick={x:0,y:0,id:null};
+const busy = () => settings.open || people?.busy || !$('about').hidden;
 let drag = null;
-function stopInput() { keys.clear(); drag = null; }
+function resetStick(){
+  stick.x=stick.y=0;stick.id=null;
+  joystick.style.removeProperty('--jx');joystick.style.removeProperty('--jy');
+}
+function stopInput() { keys.clear(); drag = null; if(stick.id!==null)resetStick(); }
+function steer(e){
+  if(e.pointerId!==stick.id)return;
+  const r=joystick.getBoundingClientRect();
+  const x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
+  const k=Math.max(33,Math.hypot(x,y));
+  stick.x=x/k;stick.y=y/k;
+  joystick.style.setProperty('--jx',stick.x*33+'px');
+  joystick.style.setProperty('--jy',stick.y*33+'px');
+}
+joystick.addEventListener('pointerdown',e=>{
+  if(!matchMedia('(pointer:coarse)').matches || busy() || stick.id!==null)return;
+  joystick.setPointerCapture(e.pointerId);stick.id=e.pointerId;steer(e);
+});
+joystick.addEventListener('pointermove',steer);
+joystick.addEventListener('lostpointercapture',e=>{if(e.pointerId===stick.id)resetStick()});
 addEventListener('blur', stopInput);
 addEventListener('keydown', e => {
+  if (!lens.hidden && e.code==='Escape') { togglePhoto(); return; }
   if (busy() || e.altKey || e.metaKey || e.ctrlKey || e.target.matches?.('input,textarea,select')) return;
+  if (!e.repeat && e.code==='KeyP') {togglePhoto();return}
+  if (!lens.hidden && !/^(Key[WASD]|Arrow)/.test(e.code)) return;
   if (e.code === 'KeyF' && !e.repeat) { mode === 'walk' ? $('b-orbit').click() : setMode('walk'); return; }
   if (mode !== 'walk') return;
   if (guide.active && e.code === 'Space' && !e.repeat) { e.preventDefault(); $('guide').querySelector('.play').click(); return; }
@@ -576,11 +621,40 @@ addEventListener('pointermove', e => {
 addEventListener('pointercancel', e => { if (drag?.id === e.pointerId) drag = null; });
 addEventListener('pointerup', e => {
   if (drag?.id !== e.pointerId) return;
-  if (!busy() && drag.moved < 6) pick(e);
+  if (!busy() && lens.hidden && drag.moved < 6) pick(e);
   drag = null;
 });
 
+let gallery=null;
+function leaveGallery(){
+  gallery=null;
+  $('descend').hidden=true;
+}
+$('gallery').onchange=e=>{
+  const level=galleries.get(e.target.value);
+  if(!level) return;
+  settings.close();
+  e.target.value='';
+  // Look down the gaps between the three towers and the rear of the hall.
+  const main=level.id==='daguan';
+  const x=main?-8.6:0;
+  const at=new THREE.Vector3(x,level.y+EYE,level.d/2+.2).applyMatrix4(level.world);
+  const side=level.id==='hanfang'?-15:level.id==='zhuijin'?15:-23;
+  const target=new THREE.Vector3(side,level.y-2,level.d/2+28).applyMatrix4(level.world);
+  setWalkPose(at.x,at.y,at.z,target.x,target.y,target.z);
+  gallery=level;
+  $('descend').hidden=false;
+};
+$('descend').onclick=()=>{
+  if(!gallery)return;
+  const front=new THREE.Vector3(0,0,gallery.d/2+3).applyMatrix4(gallery.world);
+  const spot=walkMap.nearest(front.x,front.z);
+  if(!spot)return enterPlace(PLACE.zhengdian);
+  const center=new THREE.Vector3().setFromMatrixPosition(gallery.world);
+  setWalkPose(spot.x,spot.y+EYE,spot.z,center.x,spot.y+3,center.z);
+};
 function setWalkPose(x, y, z, lookX, lookY, lookZ) {
+  leaveGallery();
   guide.stop();
   if (mode !== 'walk') setMode('walk', false);
   camera.fov = 62;
@@ -601,7 +675,8 @@ const closeViews = {
   xiaoxiang: [1.5, 7.4, 0, 0, 2.7], yihong: [0, 10.8, 3.8, 3.5, 3],
   hengwu: [6, 2, 2, -5, 2.6], dicui: [2.7, 7.2, 0, 0, 3],
   paifang: [3, 10, 0, 0, 5], huazhong: [2.5, 4, 1.5, 1.3, 1],
-  gongdu: [0, 3, -0.9, 0.3, 1], ouxiang: [2, 4, 0, 0, 2.1],
+  gongdu: [0, 3, -0.9, 0.3, 1], ouxiang: [5, 12, 0, 0, 2.6],
+  tubi: [0, 7.3, 0, 36, -1.1], longcui: [0, 8, -5, 3, 3.1],
 };
 function enterPlace(p, close = false) {
   if (close) {
@@ -632,6 +707,7 @@ function collide(x, z, r = 0.45) {
 }
 
 function setMode(m, land = true) {
+  if(m !== 'walk' || !land) leaveGallery();
   guide.stop();
   const from = mode;
   stopInput();
@@ -834,6 +910,7 @@ mm.addEventListener('click', (e) => {
     if (place) return enterPlace(place);
     const spot = walkMap.nearest(wx, wz);
     if (spot) {
+      leaveGallery();
       stopInput();
       walk.eyeY = spot.y + EYE;
       camera.position.set(spot.x, walk.eyeY, spot.z);
@@ -886,7 +963,9 @@ bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 
 bloomPass.enabled = false;
 { const s0 = bloomPass.setSize.bind(bloomPass); bloomPass.setSize = (w, h) => s0(Math.round(w / 2), Math.round(h / 2)); }
 composer.addPass(bloomPass);
-composer.addPass(new OutputPass());
+let bokeh;
+const outputPass=new OutputPass();
+composer.addPass(outputPass);
 // Final grade (display space): a gentle S-curve, warm highlights / cool shadows, a faint vignette and
 // fine grain. No chromatic aberration (it reads as a cheap lens filter, not a camera).
 gradePass = new ShaderPass({
@@ -1022,13 +1101,88 @@ function renderReflection() {
     wr.tex.value = tex; wr.mat.value.copy(water.material.uniforms.uReflMat.value); wr.k.value = wetOn ? 1 : 0;
   }
 }
-let quality = (() => { try { return localStorage.getItem('dgy-quality') || 'high'; } catch { return 'high'; } })();
-function setQuality(q) {
-  quality = q;
-  try { localStorage.setItem('dgy-quality', q); } catch {}
-  $('b-quality').textContent = '画质：' + (q === 'high' ? '高' : '中');
+let quality = query.get("quality") || (() => { try { return localStorage.getItem('dgy-quality') || 'high'; } catch { return 'high'; } })();
+function resizeRender(){
+  const dpr=quality==='mid'?Math.min(devicePixelRatio,1):quality==='ultra'?Math.min(Math.max(1.25,devicePixelRatio),2):Math.min(devicePixelRatio,1.5);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(innerWidth,innerHeight);
+  composer.setPixelRatio(dpr);
+  composer.setSize(innerWidth,innerHeight);
+  const scale=quality==='ultra'?.56:.3;
+  reflector.getRenderTarget().setSize(Math.max(1,Math.round(innerWidth*scale)),Math.max(1,Math.round(innerHeight*scale)));
+  reflLast.time=null;
 }
-$('b-quality').onclick = () => setQuality(quality === 'high' ? 'mid' : 'high');
+function setQuality(q) {
+  quality=['mid','high','ultra'].includes(q)?q:'high';
+  try { if(!query.has('quality'))localStorage.setItem('dgy-quality',quality) } catch {}
+  $('quality').value=quality;
+  $('b-quality').textContent='画质：'+({high:'高',mid:'流畅',ultra:'极致'})[quality];
+  aoPass.updateGtaoMaterial({samples:quality==='ultra'?20:12});
+  resizeRender();
+}
+$('b-quality').onclick=()=>setQuality(({mid:'high',high:'ultra',ultra:'mid'})[quality]);
+$('quality').onchange=e=>setQuality(e.target.value);
+$('b-settings').onclick=()=>{stopInput();settings.showModal()};
+$('return-garden').onclick=()=>settings.close();
+$('light').onchange=e=>setTime(e.target.selectedIndex);
+$('season').onchange=e=>{
+  chosenSeason=e.target.value;
+  setTime(TIMES[timeIdx].snow&&chosenSeason!=='winter'?0:timeIdx);
+};
+$('volume').oninput=e=>ambience.enable(e.target.valueAsNumber/100);
+const themes={xiaoxiang:['autumn',4],yihong:['spring',0],ouxiang:['summer',0],tubi:['autumn',1],longcui:['winter',3],paifang:['winter',2]};
+$('theme').onchange=e=>{
+  const id=e.target.value;
+  if(!themes[id])return;
+  settings.close();e.target.value='';
+  const [season,light]=themes[id];
+  chosenSeason=season;setTime(light);enterPlace(PLACE[id],true);
+};
+let oldFov=50,wasPlaying=false;
+function focusPhoto(){
+  const focal=$('focal').valueAsNumber,focus=$('focus').valueAsNumber;
+  $('mm-out').value=focal+' mm';$('m-out').value=focus+' m';
+  camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(12/focal));
+  camera.updateProjectionMatrix();
+  if($('blur').checked&&!bokeh){
+    bokeh=new BokehPass(scene,camera,{focus,aperture:.00024,maxblur:.009});
+    composer.insertPass(bokeh,composer.passes.indexOf(outputPass));
+  }
+  if(bokeh){
+    bokeh.enabled=$('blur').checked;
+    bokeh.uniforms.focus.value=focus;
+    bokeh.uniforms.aperture.value=.00024*(focal/35)**2;
+  }
+}
+function togglePhoto(){
+  stopInput();
+  if(lens.hidden){
+    settings.close();wasPlaying=guide.playing;
+    if(wasPlaying)guide.pause();
+    if(mode==='tour'&&autoplay)$('t-play').click();
+    oldFov=camera.fov; lens.hidden=false;focusPhoto();
+  }else{
+    lens.hidden=true;document.body.classList.remove('clean-shot');
+    camera.fov=oldFov;camera.updateProjectionMatrix();
+    if(bokeh)bokeh.enabled=false;
+    if(wasPlaying&&guide.active&&!draggedPhoto) $('guide').querySelector('.play').click();
+  }
+  draggedPhoto=false;
+  document.body.classList.toggle('photograph',!lens.hidden);
+}
+let draggedPhoto=false;
+renderer.domElement.addEventListener('pointerdown',()=>{if(!lens.hidden)draggedPhoto=true});
+$('take-photo').onclick=$('leave-lens').onclick=togglePhoto;
+$('clear-lens').onclick=()=>document.body.classList.add('clean-shot');
+$('finder').onclick=()=>document.body.classList.remove('clean-shot');
+for(const id of ['blur','focal','focus'])$(id).oninput=focusPhoto;
+$('save-shot').onclick=()=>renderer.domElement.toBlob(blob=>{
+  if(!blob)return;
+  const link=document.createElement('a');
+  link.download='大观园-'+TIMES[timeIdx].name+'-'+Date.now()+'.png';
+  link.href=URL.createObjectURL(blob);link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+});
 setQuality(quality);
 snowifyScene(scene);
 applyTime(timeIdx);
@@ -1036,14 +1190,23 @@ applyTime(timeIdx);
 let last = performance.now();
 function walkFrame(dt) {
   const pressed = (k, a) => Number(keys.has(k) || keys.has(a));
-  const forward = pressed('KeyW', 'ArrowUp') - pressed('KeyS', 'ArrowDown');
-  const side = pressed('KeyD', 'ArrowRight') - pressed('KeyA', 'ArrowLeft');
+  const forward = pressed('KeyW', 'ArrowUp') - pressed('KeyS', 'ArrowDown') - stick.y;
+  const side = pressed('KeyD', 'ArrowRight') - pressed('KeyA', 'ArrowLeft') + stick.x;
   if (forward || side) {
-    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 4.5 : 2.1) * dt / Math.hypot(forward, side);
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 4.5 : 2.1) * dt / Math.max(1,Math.hypot(forward, side));
     const c = Math.cos(walk.yaw), s = Math.sin(walk.yaw);
     const { x, z } = camera.position;
     const dx = (c * side - s * forward) * speed, dz = (-s * side - c * forward) * speed;
     const move = (u, v) => {
+      if(gallery){
+        // Separate upper-floor collision ring. Keep the ground route and
+        // its height samples independent of the overlapping gallery.
+        const q=new THREE.Vector3(x+u,walk.eyeY,z+v).applyMatrix4(gallery.local);
+        const edge=Math.max(Math.abs(q.x)-gallery.w/2,Math.abs(q.z)-gallery.d/2);
+        if(edge<-.02 || edge>.54) return false;
+        camera.position.x=x+u; camera.position.z=z+v;
+        return true;
+      }
       const [xx, zz] = collide(x + u, z + v, 0.33);
       if (Math.abs(xx) > 178 || zz < -148 || zz > 160) return false;
       const floor = walkMap.floor(xx, zz);
@@ -1059,7 +1222,11 @@ function walkFrame(dt) {
   camera.position.y = THREE.MathUtils.damp(camera.position.y, walk.eyeY, 14, dt);
   camera.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ');
 }
+const previousPosition=new THREE.Vector3();
+let adaptation=0, gait=0, bob=0;
 function tick() {
+  camera.position.y-=bob; bob=0;
+  previousPosition.copy(camera.position);
   const now = performance.now(); const dt = Math.min((now - last) / 1000, 0.05); last = now;
   water.material.uniforms.uTime.value += dt;
   sky.position.copy(camera.position);
@@ -1088,18 +1255,30 @@ function tick() {
     if (guide.playing) guide.tick(dt);
     else walkFrame(dt);
   }
+  const pos=camera.position, distance=Math.hypot(pos.x-previousPosition.x,pos.z-previousPosition.z);
+  const moved=mode==='walk'&&distance<.5&&distance>.001?distance:0;
+  const roof=roofHeight(pos.x,pos.z);
+  const cover=roof>pos.y+.1?1:0;
+  adaptation=THREE.MathUtils.damp(adaptation,cover,cover?1.25:3.5,dt);
+  const weather=TIMES[timeIdx];
+  renderer.toneMappingExposure=weather.exp*(1+adaptation*(weather.night||weather.rain?.12:.31));
+  if(moved&&$('stride').checked&&lens.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+    gait+=moved;
+    bob=Math.sin(gait*8.26)*.009; pos.y+=bob;
+  }
+  ambience.update(pos,camera.rotation.y,moved,adaptation,weather,$('season').value);
+  furniture?.userData.update();
   people?.update(dt);
   updateLabels();
   drawMinimap();
   renderer.info.reset();
-  if (quality === 'high') { renderReflection(); composer.render(dt); } else { water.material.uniforms.uReflK.value = 0; if (PBR.wetRefl) PBR.wetRefl.k.value = 0; renderer.render(scene, camera); }
+  if (quality !== 'mid' || bokeh?.enabled) { renderReflection(); composer.render(dt); } else { water.material.uniforms.uReflK.value = 0; if (PBR.wetRefl) PBR.wetRefl.k.value = 0; renderer.render(scene, camera); }
   frameInfo.calls = renderer.info.render.calls; frameInfo.triangles = renderer.info.render.triangles;
   requestAnimationFrame(tick);
 }
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
+  resizeRender();
 });
 tick();
 propsReady.then(group => {
@@ -1107,6 +1286,7 @@ propsReady.then(group => {
   renderer.shadowMap.needsUpdate = true;
   snowifyScene(scene);
   const initialMode = new URLSearchParams(location.search).get('mode');
+  if(initialMode==='photo')togglePhoto();
   if (initialMode === 'walk') setMode('walk');
   if (initialMode === 'guide') $('b-guide').click();
   // keep the loading screen until the first HDRI sky is in (no flash of an unlit garden)
@@ -1134,4 +1314,4 @@ function frameStats() {
   return { calls: frameInfo.calls, triangles: frameInfo.triangles, p5: pct(0.05), p50: pct(0.5), p95: pct(0.95), sat: +(satSum / n).toFixed(3) };
 }
 // _dbg: perf probes for the loop harness (toggle AO / bloom / MSAA from page.evaluate)
-window.__dgy = { guide, walkMap, collide, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };
+window.__dgy = { roofHeight, get quality(){return quality}, get season(){return $('season').value}, guide, walkMap, collide, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };

@@ -1,3 +1,4 @@
+import { shadeUnderRoof } from './shelter.js';
 // Height field for the garden: hills, the 沁芳 stream network, the central pond, stone paths.
 import * as THREE from 'three';
 import { texSet, wetUniform, WET_GLSL, WET_APPLY } from './pbr.js';
@@ -465,8 +466,9 @@ export function buildTerrain() {
         #ifdef USE_FOG
           gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(700.0, 1450.0, max(abs(wpW.x), abs(wpW.z))));
         #endif`);
+    shadeUnderRoof(sh);
   };
-  mat.customProgramCacheKey = () => 'terrain-pbr5';
+  mat.customProgramCacheKey = () => 'terrain-pbr6';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.name = 'terrain';

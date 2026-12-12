@@ -6,6 +6,14 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R5 · 四时游园与登楼
+
+[同景对照](docs/r5/index.html) · [实测与修复记录](docs/r5/README.md) · [自动巡检](loop/README.md)
+
+- 在「游园设置」内切换四季、光景和画质，选「藕香荷风」或「踏雪寻梅」直达庭院。环境音和步行起伏默认关闭。
+- 选「登楼远眺」进入大观楼、含芳阁或缀锦阁二层，沿回廊走动，点「下楼」回到门前。
+- 按 P 调焦、调景深、保存 PNG。人物设置新增海棠诗社与凹晶联诗，也可切到纯园景。
+
 ## R4 · 桥岸、庭院与檐下细部
 
 [七组同机位对照](docs/r4/index.html) · [复查记录和帧率](docs/r4/README.md) · [增强巡检](loop/README.md)
