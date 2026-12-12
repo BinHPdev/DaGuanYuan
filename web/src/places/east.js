@@ -57,9 +57,22 @@ B.qinfangzha = (p, g) => {
 
 // Flush planting beds in paved courts. Stone edging leaves a low lip above the soil.
 const loam = triplanarPBR(new THREE.MeshStandardMaterial({ roughness: 1 }), 'forest_ground_06', { scale: 0.7 });
+const sedge = new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:0.85});
 function treeBed(g, x, z, w, d) {
   const soil = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), loam);
   soil.position.set(x, 0.06, z); g.add(soil);
+  // Several low, tapering drifts at the foot of the specimen trees. Leave
+  // the central root flare free and avoid a continuous clipped border.
+  for (const [a,b,n] of [[-0.29,-0.27,7],[0.28,0.24,5],[0.32,-0.31,3]]) {
+    for(let i=0;i<n;i++) {
+      const tuft=new THREE.Mesh(tuftGeometry(),sedge);
+      const t=i*2.4+x, r=Math.sqrt(i/n);
+      tuft.position.set(x+w*(a+0.112*r*Math.cos(t)),0.115,z+d*(b+0.08*r*Math.sin(t)));
+      tuft.scale.setScalar(0.86-0.36*r);
+      tuft.rotation.y=t;
+      g.add(tuft);
+    }
+  }
   for (const side of [-1, 1]) {
     const front = new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.21, 0.14), MAT.stone);
     front.position.set(x, 0.105, z + side * (d / 2 + 0.07)); g.add(front);

@@ -62,6 +62,9 @@ function shade(mat, key, uniforms, parts) {
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = AW_VERT(sh.vertexShader);
+    if (parts.uv) sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 silkUV;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nsilkUV=uv;');
     let fs = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + AW_GLSL + (parts.common || ''));
     fs = parts.replaceMap ? fs.replace('#include <map_fragment>', parts.replaceMap) : fs.replace('#include <map_fragment>', '#include <map_fragment>\nfloat awRough = -1.0;\n' + (parts.map || ''));
     if (parts.replaceMap) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\nfloat awRough = -1.0;\n' + (parts.map || ''));
@@ -288,16 +291,34 @@ function latticeShade(mat, paper) {
 
 function gauzeShade(mat) {
   return shade(mat, 'gz', {}, {
+    uv: true,
+    common: 'varying vec2 silkUV; float transmissionMask;',
     map: `{
       float wv = awN(vec2(wpW.x + wpW.z, wpW.y) * 260.0) * 0.5 + awN(vec2(wpW.x - wpW.z, wpW.y) * 90.0) * 0.5; // silk weave / slubs
       diffuseColor.rgb *= 0.86 + 0.22 * wv;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.1, 0.9, 0.85), 0.1 * awF(wpW.xz * 3.0 + wpW.y * 2.0)); // sun-faded
-      awRough = 0.93;
+      // The silk is brightest midway between ribs. A six-petal roundel on
+      // each palace panel is inked dark enough to silhouette when backlit.
+      vec2 p=vec2(fract(silkUV.x)-0.5, silkUV.y-0.5);
+      float lightK=(1.0-0.58*pow(abs(p.y)*2.0,2.0))*(1.0-0.32*pow(2.0*abs(p.x),4.0));
+      float foil=0.0;
+      if(silkUV.x<7.0){
+        p.y*=1.72;
+        float r=length(p);
+        float flower=0.18+0.045*cos(6.0*atan(p.y,p.x+1e-6));
+        float line=min(abs(r-flower),min(abs(r-0.29),abs(r-0.062)));
+        line=min(line,abs(max(abs(p.x)-0.38,abs(p.y)-0.76)));
+        float aa=max(fwidth(r),0.004);
+        foil=(1.0-smoothstep(0.007,0.01+aa,line))*(1.0-smoothstep(0.025,0.11,aa));
+      }
+      diffuseColor.rgb=mix(diffuseColor.rgb*(0.6+0.5*lightK),vec3(0.51,0.265,0.065),foil);
+      transmissionMask=lightK*(1.0-0.74*foil);
+      awRough = 0.93-0.41*foil;
     }`,
     emissive: `{
       float ndv = abs(dot(normalize(normal), normalize(vViewPosition)));
       float capF = 1.0 - 0.75 * pow(abs(normalize(wnW).y), 2.0);
-      totalEmissiveRadiance *= (0.12 + 0.88 * pow(ndv, 1.6)) * capF;
+      totalEmissiveRadiance *= 1.24 * transmissionMask * (0.12 + 0.88 * pow(ndv, 1.6)) * capF;
       // 红绢 by day: skylight through the thin silk keeps the face a clear red even in the eave shadow.
       // Uses the (night-dimmed) albedo, so it fades by itself when main.js darkens the lantern colour.
       totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.75, 0.7) * 0.22 * (0.35 + 0.65 * pow(ndv, 1.2)) * capF;
@@ -818,15 +839,22 @@ const LANTERN = (() => {
   const tassel = mergeGeometries(th);
   // 宫灯: hexagonal gauze body with posts, carved top and bottom rims
   const pBody = new THREE.CylinderGeometry(0.29, 0.29, 0.5, 6, 1, true);
+  for (const [geo, panels, offset] of [[pBody,6,0],[body,12,8]]) {
+    const uv=geo.attributes.uv;
+    for(let i=0;i<uv.count;i++) uv.setX(i,uv.getX(i)*panels+offset);
+  }
   const pf = [];
   for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; pf.push(new THREE.BoxGeometry(0.035, 0.56, 0.035).translate(Math.sin(a) * 0.29, 0, Math.cos(a) * 0.29).toNonIndexed()); }
   for (const y of [0.29, -0.29]) {
-    pf.push(new THREE.CylinderGeometry(0.34, 0.31, 0.07, 6).translate(0, y, 0).toNonIndexed());
-    pf.push(new THREE.CylinderGeometry(0.2, 0.3, 0.08, 6).translate(0, y + Math.sign(y) * 0.07, 0).toNonIndexed());
+    const high=y>0;
+    pf.push(new THREE.CylinderGeometry(high?0.34:0.31, high?0.31:0.34, 0.08, 6).translate(0, y, 0).toNonIndexed());
+    pf.push(new THREE.CylinderGeometry(high?0.2:0.3, high?0.3:0.2, 0.08, 6).translate(0, y + Math.sign(y) * 0.07, 0).toNonIndexed());
   }
   const pFrame = mergeGeometries(pf.map((g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); return g; }));
+  const rims = mergeGeometries([-1,1].map(side =>
+    new THREE.CylinderGeometry(0.344,0.344,0.012,6,1,true).translate(0,side*0.325,0)));
   const string = new THREE.CylinderGeometry(0.006, 0.006, 0.5, 4).translate(0, 0.25 + 0.31, 0);
-  return { body, frame, tassel, pBody, pFrame, string };
+  return { body, frame, tassel, pBody, pFrame, string, rims };
 })();
 export function lantern(kind = 'red') {
   const g = new THREE.Group();
@@ -834,6 +862,7 @@ export function lantern(kind = 'red') {
   if (kind === 'palace') {
     g.add(new THREE.Mesh(LANTERN.pBody, MAT.lantern));
     g.add(new THREE.Mesh(LANTERN.pFrame, MAT.lanternRib));
+    g.add(new THREE.Mesh(LANTERN.rims, MAT.lanternGold));
     for (let k = 0; k < 6; k += 2) { const t = new THREE.Mesh(LANTERN.tassel, MAT.lanternTassel); const a = (k / 6) * Math.PI * 2; t.position.set(Math.sin(a) * 0.31, -0.02, Math.cos(a) * 0.31); t.scale.setScalar(0.75); g.add(t); }
     const t = new THREE.Mesh(LANTERN.tassel, MAT.lanternTassel); t.position.y = 0.0; g.add(t);
   } else {
@@ -905,6 +934,85 @@ export function pavement(w, d, mat = MAT.paving, repeat = 3) {
 }
 
 // ---------------------------------------------------------------- halls
+// 台明：下承土衬石，中段砖砌退进，上口阶条石分缝。面层与柱础、踏跺共用
+// 既有石材批次。长条石仅上口倒棱，直立的拼缝在顶面形成一条窄 V 槽。
+const COPING = new Map();
+function coping(w, h, d, mat) {
+  const key = [w, h, d].join(':');
+  if (!COPING.has(key)) {
+    const pos = [], bevel = 0.012;
+    const ring = (i, y, inset) => [
+      (i === 0 || i === 3 ? -1 : 1) * (w / 2 - inset), y,
+      (i < 2 ? -1 : 1) * (d / 2 - inset),
+    ];
+    const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+    const base = i => ring(i, 0, 0), lip = i => ring(i, h - bevel, 0), top = i => ring(i, h, bevel);
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      quad(base(i), lip(i), lip(j), base(j));
+      quad(lip(i), top(i), top(j), lip(j));
+    }
+    quad(top(0), top(3), top(2), top(1));
+    quad(base(0), base(1), base(2), base(3));
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    COPING.set(key, geo);
+  }
+  return new THREE.Mesh(COPING.get(key), mat);
+}
+
+function stonePlatform(g, w, h, d, stone) {
+  const cap = Math.min(0.17, h * 0.32), foot = Math.min(0.14, h * 0.23);
+  const edge = 0.43, body = h - cap - foot;
+  g.add(at(rbox(w - 0.035, foot, d - 0.035, stone, 0.015), 0, foot / 2, 0));
+  g.add(at(box(w - 0.105, body, d - 0.105, stone === MAT.marble ? stone : MAT.brick), 0, foot + body / 2, 0));
+  g.add(at(box(w - edge * 2, cap, d - edge * 2, stone), 0, h - cap / 2, 0));
+  for (const sign of [-1, 1]) {
+    const nx = Math.ceil(w / 1.65), nz = Math.ceil((d - 2 * edge) / 1.65);
+    const dx = w / nx, dz = (d - 2 * edge) / nz;
+    for (let i = 0; i < nx; i++)
+      g.add(at(coping(dx, cap, edge, stone), (i + 0.5) * dx - w / 2, h - cap, sign * (d - edge) / 2));
+    for (let i = 0; i < nz; i++)
+      g.add(at(coping(edge, cap, dz, stone), sign * (w - edge) / 2, h - cap, (i + 0.5) * dz - d / 2 + edge));
+  }
+}
+
+// 方础上起低鼓镜，柱身从镜面起算。图形按柱半径和础高缩放。
+const BASE_DRUM = new THREE.LatheGeometry([
+  [1.38, 0], [1.38, 0.16], [1.24, 0.26], [1.22, 0.36],
+  [1.28, 0.53], [1.27, 0.72], [1.17, 0.95], [1.11, 1], [0, 1],
+].map(([r, y]) => new THREE.Vector2(r, y)), 16);
+
+function columnBase(g, x, y, z, r, stone) {
+  const height = Math.min(0.19, r * 0.85), foot = height * 0.42;
+  g.add(at(coping(3 * r, foot, 3 * r, stone), x, y, z));
+  const drum = new THREE.Mesh(BASE_DRUM, stone);
+  drum.scale.set(r, height - foot, r);
+  g.add(at(drum, x, y + foot, z));
+  return height;
+}
+
+// 垂带石夹住踏跺两侧（秋爽斋实景 p023_h3），不占用原来的通行净宽。
+// 上边顺着各级前沿连成斜面，下缘落地。
+function stairCheeks(g, width, height, depth, n, stone, twoSided) {
+  const run = (n - 1) * 0.34, rise = height / n, thick = 0.19;
+  const geo = rbox(thick, height, run, stone, 0.016).geometry.clone();
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getZ(i) / run + 0.5;
+    pos.setY(i, (pos.getY(i) + height / 2) * (1 - t * (height - rise) / height));
+  }
+  geo.computeVertexNormals();
+  for (const side of [-1, 1]) {
+    const x = side * (width + thick) / 2;
+    for (const sign of twoSided ? [-1, 1] : [1]) {
+      g.add(at(rbox(thick, height, 0.34, stone, 0.016), x, height / 2, sign * (depth + 0.17)));
+      g.add(at(new THREE.Mesh(geo, stone), x, 0, sign * (depth + 0.34 + run / 2), sign > 0 ? 0 : Math.PI));
+    }
+  }
+}
+
 // A timber-frame hall. w = width (along x), d = depth, h = column height.
 export function hall({
   w = 12, d = 7, h = 3.6, bays = 3, roofType = 'xieshan', roofMat = MAT.tile,
@@ -921,7 +1029,9 @@ export function hall({
   const frameMat = unpainted || rustic ? MAT.frameWood : (tone === 'green' || latticeMat === MAT.latticeGreen || colMat === MAT.columnGreen) ? MAT.frameGreen : MAT.frameRed;
   const g = new THREE.Group();
   const W = w + corridor * 2, D = d + corridor * 2;
-  g.add(at(rbox(W + 1.2, platform, D + 1.2, platMat), 0, platform / 2, 0)); // 台明 with worn arrises
+  const masonry = !rustic && (platMat === MAT.stone || platMat === MAT.marble);
+  if (masonry) stonePlatform(g, W + 1.2, platform, D + 1.2, platMat);
+  else g.add(at(rbox(W + 1.2, platform, D + 1.2, platMat), 0, platform / 2, 0));
   g.userData.walkHall = { halfW: W / 2 + 0.6, halfD: D / 2 + 0.6, platform, w, d, bays, frontOpen };
   const y0 = platform;
   const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.3, d - 0.3).rotateX(-Math.PI / 2), MAT.floor); fl.position.y = y0 + 0.01; g.add(fl); // interior 方砖 floor
@@ -929,11 +1039,12 @@ export function hall({
     const n = Math.max(2, Math.round(platform / 0.18)), bw0 = Math.min(w / bays, 4.5);
     const twoSided = openCenter && !backWall;
     Object.assign(g.userData.walkHall, { steps: n, stairWidth: bw0, twoSided });
+    if (masonry) stairCheeks(g, bw0, platform, D / 2 + 0.6, n, platMat, twoSided);
     for (let k = 0; k < n; k++) {
       const rise = platform * (n - k) / n;
       const z = D / 2 + 0.6 + 0.17 + k * 0.34;
-      g.add(at(rbox(bw0, rise, 0.34, platMat), 0, rise / 2, z));
-      if (twoSided) g.add(at(rbox(bw0, rise, 0.34, platMat), 0, rise / 2, -z));
+      g.add(at(rbox(bw0, rise, 0.34, platMat, 0.019), 0, rise / 2, z));
+      if (twoSided) g.add(at(rbox(bw0, rise, 0.34, platMat, 0.019), 0, rise / 2, -z));
     }
   }
   const bw = w / bays;
@@ -943,8 +1054,8 @@ export function hall({
   const zs = corridor ? [-D / 2, -d / 2, d / 2, D / 2] : [-d / 2, d / 2];
   for (const x of xs) for (const z of zs) {
     if (!corridor && Math.abs(z) < d / 2 - 0.01) continue;
-    g.add(at(cyl(colR, h, colMat), x, y0 + h / 2, z));
-    if (!rustic) g.add(at(cyl(colR * 1.55, 0.16, MAT.stone, 10), x, y0 + 0.08, z)); // 柱础
+    const baseH = rustic ? 0 : columnBase(g, x, y0, z, colR, masonry ? platMat : MAT.stone);
+    g.add(at(cyl(colR, h - baseH, colMat, masonry ? 16 : 10), x, y0 + (h + baseH) / 2, z));
   }
   // beams: 大额枋 + 垫板 + 平板枋 (painted); rustic halls keep plain beams
   const bh = rustic ? 0.4 : 0.42, db = rustic ? 0 : 0.18, pb = rustic ? 0 : 0.12;

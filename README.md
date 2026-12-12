@@ -6,6 +6,10 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R4 · 桥岸、庭院与檐下细部
+
+[七组同机位对照](docs/r4/index.html) · [复查记录和帧率](docs/r4/README.md) · [增强巡检](loop/README.md)
+
 ## R3 · 第一人称与园中人物
 
 [游园实录、角色表和修复记录](docs/r3/README.md)

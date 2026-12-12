@@ -1,3 +1,4 @@
+import {writeReview} from './quality.mjs';
 import { chromium } from '../web/node_modules/playwright/index.mjs';
 import { mkdir,writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -40,8 +41,20 @@ try {
   }));
   console.log(metrics);
   await writeFile(path+'/route.json',JSON.stringify(metrics,null,2));
+  const frames=[];
   const capture = async id => {
     await p.waitForTimeout(330);
+    frames.push(await p.evaluate(async id=>{
+      const {camera,stats}=window.__dgy;
+      const pose=[...camera.position.toArray(),...camera.quaternion.toArray(),camera.fov].map(n=>n.toFixed(3)).join(',');
+      // Use a median: one reflection refresh can nearly double a single frame.
+      const samples=[];
+      for(let i=0;i<7;i++){
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        samples.push(window.__dgy.renderer.info.render.triangles);
+      }
+      return {id,pose,...stats(),triangles:samples.sort((a,b)=>a-b)[3]};
+    },id));
     await p.screenshot({path:path+'/'+id+'.jpg',quality:90});
   };
   for(const d of [0,7,14,19,26,34,44,55,68,77,85,96,102,106,113,121]){
@@ -71,4 +84,6 @@ try {
   assert.deepEqual(metrics.stops.sort(),metrics.expected.sort());
   assert(metrics.moved && !metrics.blocked.length && !metrics.missing.length && metrics.step<=0.205);
   assert.equal(errors.length,0);
+  assert(frames.every(f=>Number.isFinite(f.sat) && f.p95>f.p5),'blank or missing measurement');
+  await writeReview(path,frames);
 } finally {await b.close()}

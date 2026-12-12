@@ -28,7 +28,7 @@ const WIND = {
   tumi: { amp: 0.03, h: 0.5, freq: 2.0 }, muxiang: { amp: 0.03, h: 0.5, freq: 2.0 },
   peony: { amp: 0.06, h: 0.8, freq: 1.8 }, shaoyao: { amp: 0.06, h: 0.7, freq: 1.9 }, rose: { amp: 0.06, h: 1.0, freq: 1.8 },
   // bamboo: culms sway slowly and far; the leaf clusters add a fast, small flutter on top
-  bamboo: { amp: 0.5, h: 8, freq: 0.6 }, banana: { amp: 0.16, h: 3.2, freq: 1.5, droop: 0.12 }, reed: { amp: 0.3, h: 2.4, freq: 1.7 },
+  bamboo: { amp: 0.5, h: 8, freq: 0.6 }, banana: { amp: 0.08, h: 3.2, freq: 1.5 }, reed: { amp: 0.3, h: 2.4, freq: 1.7 },
   lotus: { amp: 0.0, h: 1, freq: 1, bob: 0.035 }, petals: { amp: 0.0, h: 1, freq: 1, bob: 0.02 },
 };
 const LEAF_FLUTTER = { flutter: 0.035, flutterFreq: 6.5 };
@@ -373,7 +373,7 @@ function blossomTexture(kind) {
   return (LEAF_TEX['b-' + kind] = bledTexture(c));
 }
 
-// 竹叶簇: 2×2 atlas; each cell is one spray of 5–7 lanceolate leaves hanging from a point at the
+// 竹叶簇: 2×2 atlas; each cell is one spray of lanceolate leaves hanging from a point at the
 // top centre (leaf ≈ 10–17 cm on a ≈ 32 cm card). Colour baked: dark glossy green, paler
 // yellow-green undersides, the odd yellowed tip.
 let BAMBOO_TEX = null;
@@ -383,20 +383,22 @@ function bambooLeafTexture() {
   const g = c.getContext('2d');
   for (let cell = 0; cell < 4; cell++) {
     const ox = (cell % 2) * 256, oy = Math.floor(cell / 2) * 256;
-    const n = 6 + Math.floor(Math.random() * 4);
-    // twiglet
-    g.strokeStyle = 'rgb(92,100,62)'; g.lineWidth = 1.6;
-    const tx = ox + 128 + R(-10, 10);
-    g.beginPath(); g.moveTo(ox + 128, oy + 4); g.lineTo(tx, oy + 36); g.stroke();
+    const n = 8 + cell;
+    // Alternating blades on a bent twig, avoiding a radial rosette or detached leaf bases.
+    g.strokeStyle = 'rgb(92,100,62)'; g.lineWidth = 2.1;
+    const lean = (cell % 2 ? -1 : 1) * R(15, 32);
+    const twig = t => [ox + 128 + lean * t * t, oy + 1 + 85 * t];
+    g.beginPath(); g.moveTo(...twig(0)); g.quadraticCurveTo(ox + 128, oy + 43.5, ...twig(1)); g.stroke();
     for (let k = 0; k < n; k++) {
-      const ang = (k / (n - 1) - 0.5) * R(2.0, 2.6) + R(-0.15, 0.15); // fan around straight down
-      const len = R(100, 168), wid = len * R(0.12, 0.16);
-      const bx = tx + R(-4, 4), by = oy + 14 + k * R(3, 6);
+      const t = (k + 1) / n, [bx, by] = twig(t);
+      const ang = (k % 2 ? 1 : -1) * (1.28 - 1.05 * t) + R(-0.16, 0.16);
+      const len = Math.min(R(108, 160), (123 - Math.abs(lean) * t * t) / Math.max(0.1, Math.abs(Math.sin(ang))));
+      const wid = len * R(0.095, 0.142);
       g.save(); g.beginPath(); g.rect(ox + 1, oy + 1, 254, 254); g.clip();
       g.translate(bx, by); g.rotate(ang);
       // lanceolate blade drooping with a slight curve
       const curl = R(-14, 14);
-      const hue = R(84, 102), sat = R(16, 28), lit = R(19, 30);
+      const hue = R(80, 104), sat = R(15, 27), lit = R(21, 31) + 3 * t;
       const grd = g.createLinearGradient(-wid, 0, wid, 0);
       grd.addColorStop(0, `hsl(${hue},${sat}%,${lit - 4}%)`); grd.addColorStop(0.5, `hsl(${hue},${sat}%,${lit + 6}%)`); grd.addColorStop(1, `hsl(${hue + 4},${sat + 6}%,${lit + 12}%)`);
       g.fillStyle = grd;
@@ -405,7 +407,7 @@ function bambooLeafTexture() {
       g.bezierCurveTo(-wid * 0.6 + curl * 0.6, len * 0.7, -wid * 0.9, len * 0.12, 0, 0);
       g.fill();
       // yellowed / dried tip on a few leaves
-      if (Math.random() < 0.35) {
+      if (Math.random() < 0.17) {
         g.save(); g.clip();
         const tg = g.createLinearGradient(0, len * 0.55, 0, len);
         tg.addColorStop(0, 'rgba(160,150,80,0)'); tg.addColorStop(1, `rgba(${Math.floor(R(150, 185))},${Math.floor(R(140, 160))},80,0.85)`);
@@ -421,20 +423,24 @@ function bambooLeafTexture() {
 }
 
 // 竹竿: one internode per texture repeat (v). R = fine longitudinal streaks (multiplied),
-// B = node scar line, A = waxy white powder ring just below each node.
+// G = signed axial slope of the double ridge, B = sheath scar, A = wax bloom.
 let CULM_TEX = null;
 function culmTexture() {
   if (CULM_TEX) return CULM_TEX;
   const w = 64, h = 256, d = new Uint8Array(w * h * 4);
   const streak = Array.from({ length: w }, () => 0.9 + Math.random() * 0.1);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const v = y / h, o = (y * w + x) * 4; // v = 0 at the node at the bottom of the internode
+    const angle = x * 2 * Math.PI / w;
+    const v = (1 + y / h + 0.003 * Math.sin(angle * 2) + 0.002 * Math.sin(angle * 5)) % 1;
+    const o = (y * w + x) * 4;
     const s = streak[x] * (0.95 + 0.05 * Math.random());
     const scar = Math.exp(-((v - 0.012) ** 2) / 0.00004) + 0.6 * Math.exp(-((v - 0.988) ** 2) / 0.00002);
-    const ridge = Math.exp(-((v - 0.03) ** 2) / 0.00008);
-    const powder = Math.max(0, Math.min(1, (v - 0.86) / 0.05)) * Math.max(0, Math.min(1, (0.975 - v) / 0.02)) * (0.75 + 0.25 * Math.random());
+    const ridge = Math.exp(-((v - 0.03) ** 2) / 0.00012);
+    const lip = Math.exp(-((v - 0.98) ** 2) / 0.00018);
+    const slope = (v - 0.03) * ridge * 115 + (v - 0.98) * lip * 80;
+    const powder = sstep(0.81 + 0.08 * Math.cos(angle * 3), 0.96, v) * (1 - sstep(0.965, 0.99, v)) * (0.65 + 0.35 * Math.random());
     d[o] = Math.min(255, (s * (1 + ridge * 0.25)) * 230);
-    d[o + 1] = 0;
+    d[o + 1] = Math.round(128 + 126 * slope);
     d[o + 2] = Math.min(255, scar * 255);
     d[o + 3] = Math.min(255, powder * 255);
   }
@@ -1324,9 +1330,7 @@ export function buildFlora(requests, exclusions) {
 
 
 // ---------------------------------------------------------------- 翠竹 (潇湘馆 "有千百竿翠竹遮映")
-// Three culm templates. Each culm: 6-sided tube with one ring per node (slightly swollen there, so
-// the internodes read as gently waisted), tapering, arching outward near the top; thin branchlets
-// from the nodes of the upper half carry 40–70 sprays of small lanceolate leaves.
+// Three tapered five-sided culms. The shader resolves the node ridges.
 const BAMBOO_V = [
   { H: 8.4, r: 0.028 }, { H: 7.0, r: 0.024 }, { H: 9.6, r: 0.033 },
 ];
@@ -1342,9 +1346,9 @@ function bambooTemplate(v) {
   const tint = (t) => (t < 0.45 ? cc.copy(cLow).lerp(cMid, sstep(0.0, 0.45, t)) : cc.copy(cMid).lerp(cTop, sstep(0.45, 1, t)));
   const G = () => ({ pos: [], nrm: [], uv: [], col: [], at: [], idx: [] });
   // culm tube through the given node rings (one ring per node near, every few nodes far)
-  const tube = (g, ks, SIDES, bulge) => {
+  const tube = (g, ks, SIDES) => {
     ks.forEach((k, n) => {
-      const yy = ys[k], [cx, cy, cz] = center(yy), node = bulge && k >= 1 && k < ys.length - 1 ? 1.07 : 1.0, rr = radius(yy) * node, t = Math.max(0, yy) / H;
+      const yy = ys[k], [cx, cy, cz] = center(yy), rr = radius(yy) * 1.07, t = Math.max(0, yy) / H;
       tint(t);
       const b0 = g.pos.length / 3;
       for (let j = 0; j <= SIDES; j++) {
@@ -1355,17 +1359,17 @@ function bambooTemplate(v) {
     });
   };
   const near = G(), far = G();
-  tube(near, ys.map((_, k) => k), 5, true);
+  tube(near, ys.map((_, k) => k), 5);
   const farKs = ys.map((_, k) => k).filter((k) => k <= 1 || k === ys.length - 1 || k % 4 === 0);
-  tube(far, farKs, 3, false);
+  tube(far, farKs, 3);
   // branchlets (3-sided, 6 tris) from the nodes of the upper half, alternating sides
   const leafSpots = [];
   let side = rnd() * Math.PI * 2;
   for (let k = 2; k < ys.length; k++) {
-    const yy = ys[k]; if (yy < H * 0.48) continue;
+    const yy = ys[k]; if (yy < H * (0.29 + v * 0.057)) continue;
     side += Math.PI + (rnd() - 0.5) * 0.9;
     const [cx, cy, cz] = center(yy), t = yy / H;
-    const len = (0.45 + rnd() * 0.55) * (1.15 - 0.5 * t), el = 0.35 + rnd() * 0.4;
+    const len = (0.57 + rnd() * 0.66) * (1.07 - 0.55 * t), el = 0.23 + rnd() * 0.45;
     const dx = Math.cos(side) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(side) * Math.cos(el);
     const p1 = [cx + dx * len, cy + dy * len - len * len * 0.15, cz + dz * len];
     const g = near, b = g.pos.length / 3, tw = 0.006;
@@ -1378,11 +1382,17 @@ function bambooTemplate(v) {
       }
     }
     for (let j = 0; j < 3; j++) { const j1 = (j + 1) % 3; g.idx.push(b + j, b + 3 + j, b + j1, b + j1, b + 3 + j, b + 3 + j1); }
-    const nS = 3 + Math.floor(rnd() * 3);
-    for (let s = 0; s < nS; s++) { const f = 0.35 + 0.65 * (s + rnd() * 0.5) / nS; leafSpots.push([cx + (p1[0] - cx) * f, cy + (p1[1] - cy) * f, cz + (p1[2] - cz) * f, t]); }
+    const nS = 3 + Math.floor(rnd() * 2);
+    for (let s = 0; s < nS; s++) {
+      const f = s === nS - 1 ? 1 : 0.25 + 0.75 * (s + rnd() * 0.5) / nS;
+      leafSpots.push([cx + (p1[0] - cx) * f, cy + (p1[1] - cy) * f, cz + (p1[2] - cz) * f, t, side + (s % 2 ? -0.83 : 0.83)]);
+    }
   }
   // crown tip sprays
-  for (let s = 0; s < 12; s++) { const yy = H * (0.8 + rnd() * 0.2), [cx, cy, cz] = center(yy); leafSpots.push([cx + (rnd() - 0.5) * 0.3, cy, cz + (rnd() - 0.5) * 0.3, yy / H]); }
+  for (let s = 0; s < 7; s++) {
+    const yy = H * (0.8 + rnd() * 0.2);
+    leafSpots.push([...center(yy), yy / H, s * 2.4]);
+  }
   const culmGeo = (g) => {
     const c = new THREE.BufferGeometry();
     c.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
@@ -1397,8 +1407,9 @@ function bambooTemplate(v) {
   const [ax, , az] = center(H * 0.75);
   const sprays = (spots, mul) => {
     const lp = [], ln = [], luv = [], lc = [], lC = [], lK = [], li = [];
-    for (const [px, py, pz, t] of spots) {
-      const s = (0.22 + rnd() * 0.13) * (0.9 + 0.35 * t) * mul, yaw = rnd() * Math.PI * 2, rx = Math.cos(yaw), rz = Math.sin(yaw);
+    for (const [px, py, pz, t, dir] of spots) {
+      const s = (0.29 + rnd() * 0.14) * (1.08 + 0.08 * t) * mul;
+      const yaw = dir - Math.PI / 2 + (rnd() - 0.5) * 1.35, rx = Math.cos(yaw), rz = Math.sin(yaw);
       const out = 0.35 + rnd() * 1.3; // how far the spray tips away from vertical (many held out almost level)
       const dX = -rz * out, dZ = rx * out, dY = -1, dl = Math.hypot(dX, dY, dZ);
       const cell = Math.floor(rnd() * 4), u0 = (cell % 2) * 0.5, v1 = 1 - Math.floor(cell / 2) * 0.5;
@@ -1433,21 +1444,25 @@ function culmMaterial() {
   const mat = new THREE.MeshStandardMaterial({ map: culmTexture(), vertexColors: true, roughness: 0.5, envMapIntensity: 0.8 });
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aT; varying float vT; varying float vSeed;')
+      .replace('#include <common>', '#include <common>\nattribute float aT; varying float vT; varying float vSeed; varying vec3 vCulmAxis;')
       .replace('#include <uv_vertex>', `#include <uv_vertex>
         vT = aT;
         #ifdef USE_INSTANCING
           vSeed = dot(instanceMatrix[3].xz, vec2(0.173, 0.291));
+          vCulmAxis = normalize(mat3(modelViewMatrix) * instanceMatrix[1].xyz);
         #else
           vSeed = 0.0;
+          vCulmAxis = normalize(modelViewMatrix[1].xyz);
         #endif`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying float vT; varying float vSeed;
+        varying float vT; varying float vSeed; varying vec3 vCulmAxis;
         float cuH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float cuN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
           return mix(mix(cuH(i), cuH(i+vec2(1,0)), f.x), mix(cuH(i+vec2(0,1)), cuH(i+vec2(1,1)), f.x), f.y); }`)
-      .replace('#include <map_fragment>', `vec4 cuT = texture2D(map, vMapUv); diffuseColor.rgb *= cuT.r * 1.08;`)
+      .replace('#include <map_fragment>', `vec4 cuT = texture2D(map, vec2(vMapUv.x + vSeed, vMapUv.y)); diffuseColor.rgb *= cuT.r * 1.08;`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize(normal + vCulmAxis * ((cuT.g - 0.50196) * 1.35));`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec2 sp = vec2(vMapUv.x * 7.0 + vSeed * 3.1, vMapUv.y * 2.2 + vSeed * 7.7);
           float spot = smoothstep(0.58, 0.78, cuN(sp) * 0.7 + cuN(sp * 3.1) * 0.3) * (1.0 - smoothstep(0.12, 0.5, vT));
@@ -1518,28 +1533,31 @@ function cardMesh(mats, kind) {
     const parts = [];
     const nL = 9;
     for (let k = 0; k < nL; k++) {
-      const len = 2.0 + rnd() * 0.7, wid = 0.85 + rnd() * 0.2, segs = 14;
+      const age = k / (nL - 1);
+      const len = 2.0 + rnd() * 0.7, wid = (0.85 + rnd() * 0.2) * (0.74 + 0.26 * sstep(0, 0.4, age)), segs = 14;
       const g = new THREE.PlaneGeometry(wid, len, 6, segs); g.translate(0, len / 2, 0);
       const pa = g.attributes.position;
-      const rise = 0.9 + rnd() * 0.5, droop = 1.05 + rnd() * 0.55;
+      // Young central blades stand upright. Older outer blades arch down.
+      // Integrate the tangent over arc length to avoid stretching the tip.
+      const start = 0.1 + age * 0.77 + rnd() * 0.18, bend = 0.56 + age * 1.28 + rnd() * 0.38;
+      const radius = len / bend;
       for (let i = 0; i < pa.count; i++) {
         const x = pa.getX(i), y = pa.getY(i), t = y / len, ax = Math.abs(x) / (wid / 2);
         // arc: leaves rise then bend over; a grooved midrib with the two halves sagging toward the margin
         // (more so toward the tip), and a ripple along the edge
-        const ang = rise * (1 - t) * 0.6 + t * droop;
-        const zz = Math.sin(ang * t) * y * 0.9, yy = Math.cos(ang * t) * y * 0.9;
-        const groove = 0.035 * Math.exp(-ax * ax * 30), sag = ax * ax * (0.1 + 0.22 * t);
-        pa.setXYZ(i, x * (1 - 0.12 * ax * t), yy - sag + groove * 0.5 + Math.sin(y * 9 + k) * 0.03 * ax, zz + Math.abs(x) * 0.18 - groove);
+        const ang = start + bend * t;
+        const zz = radius * (Math.cos(start) - Math.cos(ang)), yy = radius * (Math.sin(ang) - Math.sin(start));
+        const fold = 0.024 * Math.exp(-ax * ax * 30) - ax * ax * (0.12 + 0.16 * t)
+          + Math.sin(y * 9 + k) * 0.036 * ax + x * t * Math.sin(2 * k) * 0.35;
+        pa.setXYZ(i, x * (1 - 0.12 * ax * t), yy + fold * Math.sin(ang), zz - fold * Math.cos(ang));
       }
       g.computeVertexNormals();
-      const tilt = new THREE.Matrix4().makeRotationX(0.35 + rnd() * 0.25);
-      g.applyMatrix4(tilt);
-      g.translate(0, 1.7 + rnd() * 0.5, 0);
-      g.rotateY((k / nL) * Math.PI * 2 + rnd() * 0.4);
+      g.translate(0, 2.24 - 0.52 * age + rnd() * 0.04, 0);
+      g.rotateY(k * 2.4 + rnd() * 0.28);
       // each leaf samples its own strip of the 4-leaf texture atlas
-      const uva = g.attributes.uv, cell = k % 4;
+      const uva = g.attributes.uv, cell = Math.min(3, Math.floor(age * 4));
       for (let i = 0; i < uva.count; i++) uva.setX(i, (cell + uva.getX(i)) / 4);
-      parts.push(g.toNonIndexed());
+      parts.push(g);
     }
     geo = mergeGeometries(parts);
   } else {
@@ -1594,7 +1612,7 @@ function bananaStemMesh(mats) {
     parts.push(g);
   });
   const geo = mergeGeometries(parts);
-  const mat = windify(new THREE.MeshStandardMaterial({ map: sheathTexture(), roughness: 0.9, side: THREE.DoubleSide, envMapIntensity: 0.35 }), { ...WIND.banana, amp: WIND.banana.amp * 0.3 });
+  const mat = windify(new THREE.MeshStandardMaterial({ map: sheathTexture(), roughness: 0.9, side: THREE.DoubleSide, envMapIntensity: 0.35 }), WIND.banana);
   const im = new THREE.InstancedMesh(geo, mat, mats.length);
   mats.forEach((m, i) => im.setMatrixAt(i, m));
   im.castShadow = im.receiveShadow = true; im.name = 'banana-stem';
@@ -1767,7 +1785,7 @@ function bananaLeafTexture() {
     const ox = L * 128;
     g.save(); g.beginPath(); g.rect(ox, 0, 128, H); g.clip();
     const outline = () => { g.beginPath(); g.moveTo(ox + 64, 0); g.bezierCurveTo(ox + 6, 50, ox + 3, 410, ox + 60, H); g.lineTo(ox + 68, H); g.bezierCurveTo(ox + 125, 410, ox + 122, 50, ox + 64, 0); };
-    const h0 = R(86, 100), s0 = R(20, 28), l0 = R(18, 24);
+    const h0 = R(86, 100), s0 = R(20, 28), l0 = R(21, 24) + (3 - L) * 2;
     const grad = g.createLinearGradient(ox, 0, ox + 128, 0);
     grad.addColorStop(0, `hsl(${h0},${s0}%,${l0 - 3}%)`); grad.addColorStop(0.46, `hsl(${h0},${s0}%,${l0 + 4}%)`);
     grad.addColorStop(0.5, `hsl(${h0 - 8},${s0 - 6}%,${l0 + 22}%)`); grad.addColorStop(0.54, `hsl(${h0},${s0}%,${l0 + 2}%)`); grad.addColorStop(1, `hsl(${h0 + 4},${s0}%,${l0 - 5}%)`);
@@ -1786,8 +1804,8 @@ function bananaLeafTexture() {
       g.beginPath(); g.moveTo(ox + 64, y); g.quadraticCurveTo(ox + 36, y - 10, ox + 4, y - R(20, 30)); g.moveTo(ox + 64, y); g.quadraticCurveTo(ox + 92, y - 10, ox + 124, y - R(20, 30)); g.stroke();
     }
     // dried brown margin + scorched patches
-    g.strokeStyle = 'rgba(120,92,52,0.75)'; g.lineWidth = R(3, 7); outline(); g.stroke();
-    for (let i = 0; i < 3; i++) {
+    g.strokeStyle = 'rgba(120,92,52,0.75)'; g.lineWidth = 0.5 + L * 1.6; outline(); g.stroke();
+    for (let i = 0; i < L; i++) {
       const side = Math.random() < 0.5 ? 1 : -1, y = R(60, 470), x = ox + 64 + side * R(35, 60), r = R(8, 22);
       const rg = g.createRadialGradient(x, y, 0, x, y, r);
       rg.addColorStop(0, 'rgba(125,96,55,0.85)'); rg.addColorStop(0.7, 'rgba(140,120,60,0.5)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
@@ -1796,13 +1814,13 @@ function bananaLeafTexture() {
     g.restore();
     // wind tears: thin slits from the margin along the vein direction, some almost to the midrib
     g.globalCompositeOperation = 'destination-out';
-    const nT = 10 + Math.floor(Math.random() * 9);
+    const nT = L * 4 + Math.floor(Math.random() * 3);
     for (let i = 0; i < nT; i++) {
       const y = R(40, 490), side = Math.random() < 0.5 ? -1 : 1, depth = R(22, 62), w = R(3, 8);
       g.beginPath(); g.moveTo(ox + 64 + side * 66, y - 24 - w); g.lineTo(ox + 64 + side * (64 - depth), y - 24 + (depth / 60) * 22); g.lineTo(ox + 64 + side * 66, y - 24 + w); g.fill();
     }
     // the tip is often frayed away
-    g.beginPath(); g.ellipse(ox + 64, 0, R(10, 30), R(10, 40), 0, 0, 7); g.fill();
+    if (L > 1) { g.beginPath(); g.ellipse(ox + 64, 0, R(10, 30), R(10, 40), 0, 0, 7); g.fill(); }
     g.globalCompositeOperation = 'source-over';
     g.restore();
   }

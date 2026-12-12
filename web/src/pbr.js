@@ -1,3 +1,4 @@
+import { courtMap } from './courtShade.js';
 // Photoscanned CC0 PBR sets (Poly Haven, see assets/CC0_SOURCES.md) and the shared "wet" state for rain.
 // Every set is diff.jpg (sRGB albedo), nor.jpg (OpenGL normal), orm.jpg (R = AO, G = roughness).
 import * as THREE from 'three';
@@ -133,11 +134,13 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
   if (tint) mat.color = new THREE.Color(tint);
   mat.roughness = rough;
   mat.onBeforeCompile = (sh) => {
+    if (joints) sh.uniforms.uCourtMap=courtMap;
     Object.assign(sh.uniforms, { uTpScale: { value: scale }, uTpNor: { value: s.normal }, uTpOrm: { value: s.orm }, uTpNs: { value: normalScale }, uWet: wetUniform, uTpStain: { value: st ? st.map : BLACK } }, wetReflUniforms);
     sh.vertexShader = TP_VERT(sh);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 wpW; varying vec3 wnW; uniform float uTpScale, uTpNs; uniform sampler2D uTpNor, uTpOrm, uTpStain;
+        ${joints ? 'uniform sampler2D uCourtMap;' : ''}
         float tpHash(float n){ return fract(sin(n) * 43758.5453); }
         ${WET_GLSL}
         vec3 tpW(){ vec3 b = pow(abs(normalize(wnW)), vec3(4.0)); return b / (b.x + b.y + b.z); }
@@ -176,9 +179,12 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
         float tpRoughAdd = 0.0;
         ${joints ? `{ // 铺地: moss and dirt in the joints, cracks, settled slabs (up-facing only)
           float up = smoothstep(0.7, 0.95, normalize(wnW).y);
+          vec2 shade = texture2D(uCourtMap,wpW.xz/vec2(420.,360.)+0.5).rg;
           float ao = tpSample(uTpOrm, tpB).r;
           float jt = (1.0 - smoothstep(0.42, 0.7, ao)) * up;
           float mz = wtNoise(wpW.xz * 0.35) * 0.6 + wtNoise(wpW.xz * 1.7 + 4.0) * 0.4;   // where it stays damp
+          mz += 0.18 * shade.g + 0.08 * shade.r;
+          diffuseColor.rgb *= 1.0 - up * (0.11 * shade.g + 0.055 * shade.r);
           float mossJ = jt * smoothstep(0.25, 0.6, mz) * (0.6 + 0.4 * wtNoise(wpW.xz * 9.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.06, 0.03) * (0.8 + 0.5 * wtNoise(wpW.xz * 5.0)), clamp(mossJ * 1.3, 0.0, 0.9));
           diffuseColor.rgb *= 1.0 - jt * 0.25;
@@ -203,7 +209,8 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = roughness;
         vec4 tpO = tpSample(uTpOrm, tpB); roughnessFactor = clamp(roughnessFactor * tpO.g + tpRoughAdd, 0.0, 1.0);`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-        reflectedLight.indirectDiffuse *= mix(1.0, tpO.r, 0.8);`)
+        reflectedLight.indirectDiffuse *= mix(1.0, tpO.r, 0.8);
+        ${joints ? 'reflectedLight.indirectDiffuse *= 1.0 - 0.42 * texture2D(uCourtMap,wpW.xz/vec2(420.,360.)+0.5).g * tpB.y;' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { vec3 p = wpW * uTpScale, N = normalize(wnW);
           vec3 tx = texture2D(uTpNor, p.zy).xyz * 2.0 - 1.0, ty = texture2D(uTpNor, p.xz).xyz * 2.0 - 1.0, tz = texture2D(uTpNor, p.xy).xyz * 2.0 - 1.0;

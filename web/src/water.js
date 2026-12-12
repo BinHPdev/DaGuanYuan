@@ -13,7 +13,7 @@ let built = false;
 const SOURCES = [ // white water only right below the 沁芳闸 weir, at the 蓼汀花溆 cave mouth and the 三港 spouts
   { x: 163.5, z: -127, r: 6.5, k: 1.0 },
   { x: -102, z: -74, r: 4.5, k: 0.55 },
-  { x: 2, z: 76, r: 3.5, k: 0.3 },
+  ...[-7, 0, 7].map(dz => ({ x: 3.8, z: 76 + dz, r: 2.6, k: dz === 0 ? 0.5 : 0.38 })),
 ];
 
 function buildField() {
@@ -102,6 +102,31 @@ function flowTexture() {
   return t;
 }
 
+// The terrain is built after the water material. Once both are in the scene, copy
+// just the wet triangles onto y=0. Interpolated signed depth then reaches exactly
+// zero at the terrain intersection, including steep banks and the small inlets.
+function wetSurface(terrain) {
+  const p = terrain.attributes.position, faces = terrain.index.array;
+  const ids = new Int32Array(p.count).fill(-1), positions = [], depths = [], indices = [];
+  for (let i = 0; i < faces.length; i += 3) {
+    if (p.getY(faces[i]) > 0 && p.getY(faces[i+1]) > 0 && p.getY(faces[i+2]) > 0) continue;
+    for (let j = i; j < i + 3; j++) {
+      const k = faces[j];
+      if (ids[k] < 0) {
+        ids[k] = depths.length;
+        positions.push(p.getX(k), 0, p.getZ(k));
+        depths.push(-p.getY(k));
+      }
+      indices.push(ids[k]);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('bedDepth', new THREE.Float32BufferAttribute(depths, 1));
+  geo.setIndex(indices);
+  return geo;
+}
+
 export function buildWater(sunDir) {
   const geo = new THREE.PlaneGeometry(FW, FD, 1, 1);
   geo.rotateX(-Math.PI / 2);
@@ -127,16 +152,19 @@ export function buildWater(sunDir) {
       },
     ]),
     vertexShader: /* glsl */ `
+      attribute float bedDepth; varying float vBed;
       varying vec3 vWorld; varying vec4 vReflUv; uniform mat4 uReflMat;
       #include <fog_pars_vertex>
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
+        vBed = bedDepth;
         vWorld = wp.xyz; vReflUv = uReflMat * wp;
         vec4 mvPosition = viewMatrix * wp;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
+      varying float vBed;
       uniform float uTime; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uSkyZenith; uniform vec3 uSkyHorizon; uniform float uSnow; uniform float uRain;
       uniform sampler2D uFlow; uniform vec4 uFlowRect; uniform float uFlowSpeed;
       varying vec3 vWorld; varying vec4 vReflUv; uniform mat4 uReflMat; uniform sampler2D uRefl; uniform float uReflK;
@@ -188,16 +216,22 @@ export function buildWater(sunDir) {
         vec2 flow = fl.rg * 2.0 - 1.0;
         float speed = length(flow);
         float foamMask = fl.b;
-        float depth = fl.a;                       // 0 at the bank → 1 at ≥ 8 m out
+        float column = max(vBed, 0.0);             // actual submerged depth in metres
+        float depth = fl.a * smoothstep(0.0, 0.6, column); // shelter near the shore
+        float openW = smoothstep(0.22, 0.6, foamMask);
+        float frozen = uSnow * (1.0 - openW);
 
         // two-phase flow map: two copies of the ripple field advected along the flow,
         // each reset every cycle and cross-faded so the stretching never shows.
         const float cyc = 1.8;
-        float ph0 = fract(uTime / cyc), ph1 = fract(uTime / cyc + 0.5);
+        // Stagger resets along the flow field to avoid a pond-wide pulse.
+        float cycle = uTime / cyc + dot(p, vec2(0.021, 0.013));
+        float ph0 = fract(cycle), ph1 = fract(cycle + 0.5);
         float w1 = smoothstep(0.0, 0.5, abs(ph0 - 0.5));
         vec2 adv = flow * uFlowSpeed * cyc;
         vec2 q0 = p - adv * ph0, q1 = p - adv * ph1 + vec2(17.3, 9.1);
-        vec2 gf = mix(grad(q0 * 1.1, footprint * 1.1), grad(q1 * 1.1, footprint * 1.1), w1);
+        float varianceGain = inversesqrt(w1*w1 + (1.0-w1)*(1.0-w1));
+        vec2 gf = mix(grad(q0 * 1.1, footprint * 1.1), grad(q1 * 1.1, footprint * 1.1), w1) * varianceGain;
         vec2 gf2 = vec2(0.0);
         float detail = smoothstep(0.06, 0.14, speed + foamMask) * (1.0 - smoothstep(0.08, 0.3, footprint));
         if (detail > 0.0) gf2 = mix(grad(q0 * 3.4 + 4.0, footprint * 3.4), grad(q1 * 3.4 + 4.0, footprint * 3.4), w1) * detail;
@@ -211,16 +245,18 @@ export function buildWater(sunDir) {
         vec2 cats = wave(p, normalize(vec2(0.9, 0.5)), 11.0) * 0.5 + wave(p, normalize(vec2(-0.6, 0.8)), 15.0) * 0.35 + wave(p, normalize(vec2(0.2, -1.0)), 19.0) * 0.25;
         vec2 g = chop * (0.25 + 0.75 * wind) * (1.0 - 0.6 * speed)
                + cats * 0.0012 * wind * (1.0 - smoothstep(0.08, 0.22, footprint))
-               + gf * (0.008 + 0.05 * speed) + gf2 * (0.004 + 0.03 * speed + 0.05 * foamMask);
+               + gf * (0.006 + 0.027 * speed) + gf2 * (0.006 + 0.022 * speed + 0.05 * foamMask);
         g *= 1.0 - 0.8 * smoothstep(0.25, 1.3, footprint);
         if (uRain > 0.0) {
           g *= 1.0 - 0.35 * uRain;
           float rings = 1.0 - smoothstep(0.025, 0.12, footprint);
           if (rings > 0.0) g += drops(p, uTime) * 0.13 * uRain * rings;
         }
+        // Sheltered shallows and solid ice do not carry open-water chop.
+        g *= (1.0 - frozen) * mix(0.22, 1.0, smoothstep(0.0, 0.54, column));
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 v = normalize(cameraPosition - vWorld);
-        float cosT = max(dot(n, v), 0.0);
+        float cosT = clamp(dot(n, v), 0.0, 1.0);
         float fres = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);   // Schlick, water F0 = 0.02
 
         // body colour: dark tea-green in deep water; near the bank the brown bed shows through
@@ -237,8 +273,8 @@ export function buildWater(sunDir) {
         vec3 scatD = skyAmb * mix(hueD, vec3(1.0), 0.3) * 0.15, scatS = skyAmb * mix(hueS, vec3(1.0), 0.25) * 0.19;
         vec3 deepC = mix(mix(uDeep, tea, 0.6) * 0.2, scatD, 0.8);
         vec3 midC = mix(mix(uShallow, tea, 0.6) * 0.26, scatS, 0.7);
-        vec3 bedC = vec3(0.13, 0.105, 0.065) * lvl * (depth < 0.15 ? 0.8 + 0.4 * vnoise(p * 0.7) : 1.0);
-        vec3 base = mix(bedC, midC, smoothstep(0.0, 0.12, depth));
+        vec3 bedC = vec3(0.13, 0.105, 0.065) * lvl * (column < 1.2 ? 0.8 + 0.4 * vnoise(p * 0.7) : 1.0);
+        vec3 base = mix(bedC, midC, smoothstep(0.0, 1.2, column));
         base = mix(base, deepC, smoothstep(0.12, 0.6, depth));
         base *= 0.9 + 0.15 * vnoise(p * 0.08) + 0.08 * speed;
         // reflect the actual sky gradient (same curve as the dome, pre-linearised): blue overhead, pale at the horizon
@@ -254,17 +290,31 @@ export function buildWater(sunDir) {
         // without the planar mirror: the banks' foliage mirrored in the near-shore band
         vec3 bankRefl = mix(vec3(0.035, 0.045, 0.025) * lvl, sky, smoothstep(0.03, 0.4, depth));
         vec3 refl = bankRefl;
-        if (uReflK > 0.0) {
+        if (uReflK > 0.0 && frozen < 1.0) {
           // Reproject the perturbed ray in the mirror camera. At grazing incidence
           // a vertical post breaks up vertically, regardless of the viewer's bearing.
           // Approximate the second leg with a shorter path by the bank.
-          float path = mix(2.0, 16.0, smoothstep(0.0, 0.75, depth));
+          float path = mix(0.4, 12.0, smoothstep(0.0, 0.65, depth));
           vec4 hit = vReflUv + uReflMat * vec4(rv * path, 0.0);
           vec2 uv = vReflUv.xy / max(vReflUv.w, 0.001);
           vec2 edge = min(uv, 1.0 - uv);
           vec2 ruv = mix(uv, hit.xy / max(hit.w, 0.001), smoothstep(vec2(0.0), vec2(0.055), edge));
           vec3 mir = texture2D(uRefl, ruv).rgb;
-          refl = mix(refl, mir, uReflK * (1.0 - uSnow));
+          // Filter unresolved wind ripples vertically across the image of a lamp
+          // or column. Keep the silhouettes of sheltered garden reflections sharp.
+          float spread = (0.001 + 0.002 * wind + 0.003 * speed + 0.006 * uRain)
+                       * smoothstep(0.0, 0.8, column);
+          vec2 offset = vec2(0.0, spread);
+          vec3 sides = texture2D(uRefl, ruv + offset).rgb + texture2D(uRefl, ruv - offset).rgb;
+          mir = mix(mir, 0.5 * sides, 0.32 + 0.22 * uRain);
+          #ifdef USE_FOG
+            // The reflection pass clears to fogColor instead of drawing the sky.
+            // Recover the sky gradient only in those otherwise flat, open patches.
+            vec3 delta = (mir - fogColor) / max(vec3(0.01), fogColor);
+            float clearSky = 1.0 - smoothstep(0.00001, 0.0025, dot(delta, delta));
+            mir = mix(mir, skyG, clearSky * 0.72);
+          #endif
+          refl = mix(refl, mir, uReflK);
         }
         // without the mirror (high or mid-quality views) the sky stands in: a broader lobe, slightly more of it
         // on ruffled patches, so from above the pond reads grey-blue-green rather than black
@@ -272,18 +322,19 @@ export function buildWater(sunDir) {
         float fr = mix(fres, max(fres, 0.055 + 0.035 * ruffle), noMir * smoothstep(0.03, 0.3, depth));
         vec3 skyBroad = mix(sky, (skyZ * 0.5 + skyH * 0.5), 0.5 * ruffle);
         refl = mix(refl, mix(refl, skyBroad, smoothstep(0.03, 0.4, depth)), noMir * ruffle);
-        vec3 col = mix(base, refl, fr);
-        col *= 1.0 + (ruffle - 0.5) * 0.12 * (1.0 - fr); // ruffled lanes lift a little more light out of the water
+        // The transmitted part comes from the real bed already drawn behind the
+        // surface. Account for it once, without dimming the reflected light.
+        float cosWater = sqrt(1.0 - 0.5625 * (1.0 - cosT * cosT));
+        float transmission = exp(-3.45 * column / cosWater);
+        float alpha = 1.0 - transmission * (1.0 - fr);
+        base *= 1.0 + (ruffle - 0.5) * 0.12;
+        vec3 col = base * (alpha - fr) + refl * fr;
         if (uSun.y > 0.0 && uSnow < 1.0) {
           vec3 h = normalize(normalize(uSun) + v);
           float nh = clamp(dot(n, h), 0.0, 1.0);
           vec3 glint = mix(vec3(1.0, 0.52, 0.26), vec3(1.0, 0.95, 0.85), smoothstep(0.06, 0.5, uSun.y));
           col += glint * (pow(nh, 1400.0) * 2.5 + pow(nh, 120.0) * 0.04) * (0.4 + 0.6 * wind + speed);
         }
-        // a dark wet rim right at the bank (mud and shadowed stone)
-        float shore = 1.0 - smoothstep(0.0, 0.035, depth);
-        col *= 1.0 - 0.45 * shore;
-
         // white water: thin streaks stretched along the current, only where the flow breaks (闸口/洞口/三港)
         float foam = 0.0;
         if (foamMask > 0.02) {
@@ -292,11 +343,10 @@ export function buildWater(sunDir) {
           float fn = vnoise(vec2(fo.x * 7.0, (fo.y - uTime * 1.6) * 0.9)) * 0.6 + vnoise(vec2(fo.x * 13.0 + 3.0, (fo.y - uTime * 2.3) * 1.7)) * 0.4;
           foam = clamp(smoothstep(0.62 - foamMask * 0.22, 0.8 - foamMask * 0.15, fn) * smoothstep(0.08, 0.5, foamMask), 0.0, 1.0);
           col = mix(col, mix(vec3(0.75, 0.78, 0.76) * lvl, sky, 0.25), foam * 0.8);
+          alpha = mix(alpha, 1.0, foam * 0.8);
         }
         // winter: matte, uneven ice under drifted snow; the fast water at the sluice and cave stays open
-        float frozen = 0.0;
         if (uSnow > 0.0) {
-          float openW = smoothstep(0.35, 0.7, foamMask);
           float crack = smoothstep(0.93, 1.0, abs(sin(dot(p, vec2(0.37, 0.21)) * 3.1 + hgt(p * 0.3) * 4.0)));
           float drift = smoothstep(0.45, 0.75, vnoise(p * 0.18) * 0.6 + vnoise(p * 0.9) * 0.4);
           vec3 ice = mix(vec3(0.36, 0.42, 0.45), vec3(0.22, 0.27, 0.3), smoothstep(0.1, 0.8, depth)) * (0.85 + 0.3 * hgt(p * 0.5)) - crack * 0.06;
@@ -304,24 +354,27 @@ export function buildWater(sunDir) {
           ice = mix(ice, sky * 0.8, fres * 0.6 * (1.0 - drift));
           vec3 snowC = vec3(0.86, 0.88, 0.9) * (0.92 + 0.08 * vnoise(p * 3.0));
           ice = mix(ice, snowC, max(drift, 1.0 - smoothstep(0.0, 0.08, depth)));
-          frozen = uSnow * (1.0 - openW);
           col = mix(col, ice, frozen);
+          alpha = mix(alpha, 1.0, frozen);
         }
-        // The bed transmits less light on the longer, oblique refracted path.
-        // Composite only the non-reflected fraction over the submerged terrain.
-        float cosWater = sqrt(1.0 - 0.5625 * (1.0 - cosT * cosT));
-        float transmission = 0.52 * exp(-depth * 18.0 / cosWater) * (1.0 - fr) * (1.0 - foam);
-        float alpha = 1.0 - transmission * (1.0 - frozen);
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(col / max(alpha, 0.001), alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
   mat.uniforms.uFlow.value = flowTexture();
+  mat.defaultAttributeValues.bedDepth = [1.6]; // raised upstream strip shares this material
   // old names kept as aliases (same uniform objects), so either spelling drives the shader
   mat.uniforms.uSkyTop = mat.uniforms.uSkyZenith; mat.uniforms.uSkyHor = mat.uniforms.uSkyHorizon;
   const mesh = new THREE.Mesh(geo, mat);
+  mesh.addEventListener('added', function fitBed() {
+    const bed = this.parent.getObjectByName('terrain')?.geometry;
+    if (!bed?.index) return;
+    this.geometry = wetSurface(bed);
+    geo.dispose();
+    this.removeEventListener('added', fitBed);
+  });
   mesh.position.y = 0;
   mesh.name = 'water';
   mesh.renderOrder = 1;

@@ -1,3 +1,4 @@
+import { bakeCourtShade, courtMap } from './courtShade.js';
 import { makeGuide } from './guide.js';
 import { buildSigns } from './wayfinding.js';
 import { route, arrivals } from './gardenRoute.js';
@@ -15,7 +16,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import L from './layout.json';
-import { buildTerrain, heightAt, GROUND } from './terrain.js';
+import { groundUniforms, buildTerrain, heightAt, GROUND } from './terrain.js';
 import { buildWater } from './water.js';
 import { registerFlats, buildPlaces, flora, props, labels, collectColliders } from './places.js';
 import { buildFlora } from './flora.js';
@@ -318,6 +319,8 @@ for (const [id, hw, hd] of [['zhengdian', 34, 26], ['zhengmen', 14, 10], ['paifa
 exclusions.push({ x: 0, z: 59.7, hw: 10, hd: 2.6 });
 const floraGroup = buildFlora(flora, exclusions);
 scene.add(floraGroup);
+bakeCourtShade(groundUniforms.uCanopy.value, colliders);
+groundUniforms.uCanopy.value = courtMap.value;
 
 // Static batching: merge every non-instanced mesh of the architecture by material.
 function batch(root) {
@@ -329,7 +332,14 @@ function batch(root) {
     if (o.userData.lantern) { const v = new THREE.Vector3(); o.getWorldPosition(v); lanternSpots.push([v.x, v.y, v.z]); }
     if (o.userData.keepSeparate) { keep.push(o); return; }
     let g = o.geometry.clone().applyMatrix4(o.matrixWorld);
-    if (g.index) g = g.toNonIndexed();
+    // Preserve shared vertices (roof rolls, shafts and mouldings). Mixed
+    // batches need a sequential index for geometry authored as triangle soup.
+    if (!g.index) {
+      const n = g.attributes.position.count;
+      const ids = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+      for (let i=0;i<n;i++) ids[i]=i;
+      g.setIndex(new THREE.BufferAttribute(ids,1));
+    }
     const keepAttrs = o.material.vertexColors ? ['position', 'normal', 'uv', 'color'] : ['position', 'normal', 'uv'];
     for (const k of Object.keys(g.attributes)) if (!keepAttrs.includes(k)) g.deleteAttribute(k);
     if (!g.attributes.normal) g.computeVertexNormals();
@@ -338,11 +348,28 @@ function batch(root) {
     (byMat.get(o.material) || byMat.set(o.material, []).get(o.material)).push(g);
   });
   const out = new THREE.Group(); out.name = 'batched';
-  for (const [mat, geos] of byMat) {
+  // Only split dense opaque batches. Frustum and shadow culling now reject
+  // distant courtyards independently, without splitting transparent layers.
+  function emit(mat,geos) {
+    if (!mat.transparent && geos.length > 1 && geos.reduce((n,g)=>n+g.index.count,0)>135000) {
+      const cells = new Map();
+      for (const g of geos) {
+        if (!g.boundingSphere) g.computeBoundingSphere();
+        const {x,z}=g.boundingSphere.center;
+        const id=Math.floor((x+180)/90)*10+Math.floor((z+150)/100);
+        if (!cells.has(id)) cells.set(id,[]);
+        cells.get(id).push(g);
+      }
+      if (cells.size>1) {
+        for (const group of cells.values()) emit(mat,group);
+        return;
+      }
+    }
     const m = new THREE.Mesh(mergeGeometries(geos), mat);
     m.castShadow = m.receiveShadow = true;
     out.add(m);
   }
+  for (const [mat,geos] of byMat) emit(mat,geos);
   for (const k of keep) { k.updateMatrixWorld(true); const c = k.clone(); k.matrixWorld.decompose(c.position, c.quaternion, c.scale); out.add(c); }
   return out;
 }
@@ -908,9 +935,11 @@ const streakQuad = new FullScreenQuad(new THREE.ShaderMaterial({
   fragmentShader: `uniform sampler2D tSrc; uniform float uLen, uGain; varying vec2 vUv;
     void main(){
       vec3 acc = vec3(0.0); float wsum = 0.0;
-      for (int i = -20; i <= 20; i++) {
-        float t = float(i) / 20.0;
-        float w = exp(-abs(t) * 3.0);
+      // Quadratic spacing concentrates taps near bright lamp cores.
+      for (int i = -10; i <= 10; i++) {
+        float u = float(i) / 10.0;
+        float t = u * abs(u);
+        float w = exp(-abs(t) * 3.0) * max(abs(u), 0.025);
         vec2 uv = vUv + vec2(0.0, t * uLen);
         acc += texture2D(tSrc, uv).rgb * w; wsum += w;
       }
@@ -939,8 +968,7 @@ function waterInView() {
   for (const p of waterPts) if (p.distanceToSquared(camera.position) < 260 * 260 && _frus.containsPoint(p)) return true;
   return false;
 }
-// When the camera holds still the mirror is refreshed every third frame (only ripples, boats and
-// lamps move in it); while it moves, every frame.
+// Each cached mirror retains the capture pose until the next render.
 const reflLast = { p: new THREE.Vector3(1e9, 0, 0), q: new THREE.Quaternion(), n: 0, vis: true, vf: 0 };
 function renderReflection() {
   // 元宵: the lamp strings mirror in the pond even from a pavilion-roof / low-flight height
@@ -949,13 +977,28 @@ function renderReflection() {
   const wr = PBR.wetRefl;
   const wetOn = !!(wr && low && TIMES[timeIdx].rain);
   if (wr) wr.k.value = 0; // wet materials must not sample the target being rendered (GL feedback loop); set again below
-  if (low && ++reflLast.vf % 10 === 1) reflLast.vis = waterInView();
+  // Re-evaluate immediately on a station jump or turn. Otherwise reuse the
+  // projection: reflections are sampled in world space, not screen space.
+  const shift = camera.position.distanceToSquared(reflLast.p);
+  const turn = camera.quaternion.angleTo(reflLast.q);
+  const changed = timeIdx !== reflLast.time;
+  if (low && (changed || shift>4 || turn>0.14 || ++reflLast.vf % 8===1)) {
+    camera.updateMatrixWorld();
+    reflLast.vis = waterInView();
+  }
   const need = low && (reflLast.vis || wetOn);
   water.material.uniforms.uReflK.value = need ? 1 : 0;
-  if (!need) return;
-  const still = camera.position.distanceToSquared(reflLast.p) < 1e-6 && camera.quaternion.angleTo(reflLast.q) < 1e-5;
+  if (!need) { reflLast.time = null; return; }
+  const stable = shift < 1e-6 && turn < 1e-5;
+  const smallMotion = shift < 0.085**2 && turn < 0.015;
+  const interval = stable ? (wetOn ? 5 : 3) : smallMotion ? 2 : 1;
+  if (!changed && ++reflLast.n < interval) {
+    if (wr && wr.tex.value) wr.k.value = wetOn ? 1 : 0;
+    return;
+  }
+  reflLast.n=0;
+  reflLast.time=timeIdx;
   reflLast.p.copy(camera.position); reflLast.q.copy(camera.quaternion);
-  if (still && ++reflLast.n % 3 !== 0) { if (wr && wr.tex.value) wr.k.value = wetOn ? 1 : 0; return; }
   // the mirror skips what is invisible or sub-pixel in it: grass blades, rain / snow particles, the dome
   // (the fog colour stands in for the sky). Lanterns and lit windows stay — they are what reflects at night.
   // from above 28 m (元宵 only) the dark night trees and bank stones are left out too: what has to

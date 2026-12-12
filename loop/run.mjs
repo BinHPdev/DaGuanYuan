@@ -3,6 +3,7 @@
 // and write loop/runs/<timestamp>/{<id>.png, manifest.json, report.html}.
 //
 // usage: node loop/run.mjs [--url http://localhost:5173/] [--only id1,id2] [--ui] [--diff <runDir|timestamp|latest>] [--tag note]
+import {views as craftViews, assess} from './bench.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,8 @@ const cfg = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i < 0 ? d : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true); };
 const url = arg('url', cfg.url);
-const only = arg('only', null);
+const craft = !!arg('craft',false);
+const only = arg('only', craft ? craftViews.join(',') : null);
 const keepUI = !!arg('ui', false);
 const tag = arg('tag', '');
 const runsDir = path.join(HERE, 'runs');
@@ -159,6 +161,11 @@ const card = (spot) => {
     ${refs ? `<details><summary>refs.md 参考</summary><div class="refs">${md2html(refs)}</div></details>` : ''}</div></div></section>`;
 };
 
+const audit = craft ? assess(manifest,prevManifest) : null;
+if (audit) {
+  fs.writeFileSync(path.join(outDir,'audit.json'), JSON.stringify(audit,null,2));
+  if (audit.errors.length || audit.misses.some(m=>m.includes('未取得'))) process.exitCode=1;
+}
 const html = `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><title>大观园 loop ${stamp}</title>
 <style>
 :root{--bg:#f4f1e8;--fg:#1f2420;--muted:#6b6a60;--line:#d8d2c2;--accent:#9b3a2a;--ok:#2f6b4f}
@@ -182,6 +189,7 @@ table.stats{border-collapse:collapse;font-size:12px;margin:6px 0} .stats td,.sta
 <h1>大观园 · loop 报告 ${esc(stamp)} ${tag ? '· ' + esc(tag) : ''}</h1>
 <div class="meta">url ${esc(url)} · 加载 ${(loadMs / 1000).toFixed(1)} s · 全局 fps <span class="${manifest.globalFps < cfg.fpsBudget ? 'bad' : ''}">${manifest.globalFps}</span> · 最低视角 fps <span class="${manifest.minFps < cfg.fpsBudget ? 'bad' : ''}">${manifest.minFps}</span>（预算 ≥ ${cfg.fpsBudget}）${prevManifest ? ' · 对比 ' + esc(prevManifest.stamp) : ''}</div>
 ${manifest.errors.length ? `<details open><summary class="bad">控制台错误 ${manifest.errors.length}</summary><pre>${esc(manifest.errors.join('\n'))}</pre></details>` : '<div class="meta">控制台无错误</div>'}
+${audit ? '<p>'+esc([...audit.errors,...audit.regressions,...audit.misses].join(' · ') || '十二机位达到本轮技术目标')+'</p>' : ''}
 <details><summary class="meta">逐视角测量（亮度为 sRGB 0–255 的 Rec.709 亮度分位）</summary><table class="stats"><tr><th>视角</th><th>fps</th><th>p5</th><th>p50</th><th>p95</th><th>饱和</th><th>calls</th><th>三角形</th></tr>${shots.filter((s) => s.file).map((s) => `<tr><td>${esc(s.id)}</td><td>${s.fps}</td><td>${s.p5 ?? ''}</td><td>${s.p50 ?? ''}</td><td>${s.p95 ?? ''}</td><td>${s.sat ?? ''}</td><td>${s.calls ?? ''}</td><td>${s.triangles !== undefined ? (s.triangles / 1e6).toFixed(2) + 'M' : ''}</td></tr>`).join('')}</table></details>
 <div id="sum" class="meta"></div>
 ${spots.map(card).join('')}

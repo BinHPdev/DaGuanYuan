@@ -235,7 +235,7 @@ const PAVE_STONE = /* glsl */`
     if (x < b0) { cell = k - 1.0; b1 = b0; b0 = pvB(k - 1.0, r); }
     else if (x > b1) { cell = k + 1.0; b0 = b1; b1 = pvB(k + 2.0, r); }
     float d = min(min(x - b0, b1 - x), min(p.y - r * rowH, (r + 1.0) * rowH - p.y));
-    float aa = max(fwidth(d), 1e-4), jw = 0.016;
+    float aa = max(fwidth(d), 1e-4), jw = 0.007;
     joint = (1.0 - smoothstep(jw - aa, jw + aa, d)) * clamp(2.5 * jw / (2.0 * jw + aa), 0.0, 1.0);
     edgeK = smoothstep(0.0, 0.07, d);
     vec2 id = vec2(cell, r);
@@ -339,7 +339,8 @@ export function buildTerrain() {
         vec3 litC = mix(texture2D(uLit, tw * 0.24, mb).rgb, texture2D(uLit, mat2(0.6, -0.8, 0.8, 0.6) * tw * 0.13, mb).rgb, at);
         vec3 mudC = texture2D(uMud, mat2(0.8, -0.6, 0.6, 0.8) * tw * 0.16, mb).rgb;
         vec2 cuv = (tw + vec2(${W / 2}.0, ${D / 2}.0)) / vec2(${W}.0, ${D}.0);
-        float can = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? texture2D(uCanopy, cuv).r : 0.0;
+        vec2 coverField = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? texture2D(uCanopy, cuv).rg : vec2(0.0);
+        float can = coverField.r;
         float under = smoothstep(0.06, 0.55, can);
         // ground cover, not a lawn: grass with patches of bare earth at several scales
         float mN = wtNoise(tw * 0.06) * 0.5 + wtNoise(tw * 0.27 + 7.0) * 0.32 + wtNoise(tw * 1.6) * 0.18;
@@ -441,9 +442,10 @@ export function buildTerrain() {
           // Convert millimetres of dressed-edge relief into world slopes.
           vec2 dx = dFdx(tw), dy = dFdy(tw);
           float det = dx.x * dy.y - dy.x * dx.y;
-          vec2 slope = (dFdx(relief) * vec2(dy.y, -dy.x) + dFdy(relief) * vec2(-dx.y, dx.x))
+          float course = mix(relief, -0.004*pJoint - 0.002*(1.0-pEdge), vPaveK);
+          vec2 slope = (dFdx(course) * vec2(dy.y, -dy.x) + dFdy(course) * vec2(-dx.y, dx.x))
                      * sign(det) / max(abs(det), 1e-9);
-          wN.xz -= clamp(slope, -0.38, 0.38) * vPathK * (1.0 - vPaveK) * (1.0 - vMossK) * (1.0 - snowK);
+          wN.xz -= clamp(slope, -0.38, 0.38) * max(vPathK, vPaveK) * (1.0 - vMossK) * (1.0 - snowK);
           normal = normalize((viewMatrix * vec4(wN, 0.0)).xyz); }`)
       .replace('#include <lights_fragment_begin>', 'float rPreWet = roughnessFactor;\n' + WET_APPLY + `
         // grass and soil soak up the rain: they darken but stay matte (no frosty sheen); only paths glisten
@@ -455,6 +457,9 @@ export function buildTerrain() {
           material.diffuseContribution = material.diffuseColor;
         }
         #include <lights_fragment_begin>`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        reflectedLight.indirectDiffuse *= 1.0 - 0.46 * coverField.g;
+        reflectedLight.indirectSpecular *= 1.0 - 0.30 * coverField.g;`)
       // the outer skirt dissolves into the haze toward its rim, so the land never shows an edge
       .replace('#include <fog_fragment>', `#include <fog_fragment>
         #ifdef USE_FOG
