@@ -17,3 +17,10 @@ body.clean-shot #finder{display:block;position:fixed;right:10px;bottom:10px;opac
   #walkpad:after{content:'';position:absolute;left:32px;top:32px;width:44px;height:44px;border-radius:50%;background:#ffffffe0;transform:translate(var(--jx,0),var(--jy,0))}
 }
 #descend{position:absolute;right:20px;top:32%;z-index:6}
+body.immersive #app>:is(#tools,#hint,#minimap,#title,#labels,#card){display:none}
+#restore-hud{position:absolute;top:12px;right:12px;opacity:.35;z-index:5}
+#restore-hud:hover,#restore-hud:focus{opacity:1}
+#garden-options{max-height:90dvh;overflow-y:auto;overscroll-behavior:contain}
+#garden-options footer{position:sticky;bottom:-20px;background:var(--paper);padding:8px 0}
+#tools #destinations{max-width:8em}
+@media(max-height:760px){#garden-options label{margin:6px 0}#garden-options h2{font-size:21px;margin:0}}

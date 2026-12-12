@@ -290,7 +290,7 @@ function butterflies() {
   const a = [0, 0, 0], c2 = [0, 0, 0];
   return {
     update(dt, t, night, changed) {
-      im.visible = !night && !isWinter() && C.getSeason?.() !== 'autumn';
+      im.visible = !night && !isWinter() && C.getSeason?.() !== 'autumn' && C.getTimeMode?.() !== '雨';
       if (!im.visible) return;
       uni.uT.value = t;
       for (let i = 0; i < N; i++) {
@@ -745,7 +745,7 @@ function fireflies(L) {
   C.scene.add(pts);
   return {
     update(dt, t, night) {
-      pts.visible = night && C.getTimeMode?.() !== '雨'; // no fireflies abroad in a downpour
+      pts.visible = night && !isWinter() && C.getSeason?.() === 'summer' && C.getTimeMode?.() !== '雨'; // no fireflies abroad in a downpour
       if (!pts.visible) return;
       mat.uniforms.uT.value = t;
       mat.uniforms.uScale.value = window.devicePixelRatio || 1;

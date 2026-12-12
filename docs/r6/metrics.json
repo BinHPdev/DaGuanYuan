@@ -1,0 +1,717 @@
+{
+  "status": {
+    "date": "2026-12-12T16:42:34.230Z",
+    "build": "65a87316e718f0da31134109916561fdf3e3ced8dec8c2aa9d90a759e64adf9f",
+    "guide": true,
+    "people": true,
+    "experience": true,
+    "inside": true,
+    "images": true,
+    "changedDuringRun": false
+  },
+  "controlBuild": "788313cba8bc84b1fc89236a582c13fbb8cfa62a56fa9e90311d2dd854627279",
+  "R5": {
+    "stamp": "20261213-004320",
+    "tag": "r5-control",
+    "loadMs": 15536,
+    "globalFps": 22,
+    "fpsBudget": 30,
+    "minFps": 18.8,
+    "errors": [],
+    "diff": null,
+    "shots": [
+      {
+        "id": "zhengmen_eye",
+        "label": "正门·人眼高度（贾政秉正看门）",
+        "spot": "zhengmen",
+        "file": "zhengmen_eye.png",
+        "fps": 25.2,
+        "calls": 1437,
+        "triangles": 13052721,
+        "p5": 55,
+        "p50": 139,
+        "p95": 181,
+        "sat": 0.163
+      },
+      {
+        "id": "qinfangting_eye",
+        "label": "沁芳亭·桥头",
+        "spot": "qinfangting",
+        "file": "qinfangting_eye.png",
+        "fps": 26.9,
+        "calls": 520,
+        "triangles": 6437499,
+        "p5": 69,
+        "p50": 121,
+        "p95": 166,
+        "sat": 0.186
+      },
+      {
+        "id": "xiaoxiang_in",
+        "label": "潇湘馆·院内",
+        "spot": "xiaoxiang",
+        "file": "xiaoxiang_in.png",
+        "fps": 28.3,
+        "calls": 966,
+        "triangles": 11821027,
+        "p5": 65,
+        "p50": 112,
+        "p95": 164,
+        "sat": 0.199
+      },
+      {
+        "id": "yihong_in",
+        "label": "怡红院·院内蕉棠",
+        "spot": "yihong",
+        "file": "yihong_in.png",
+        "fps": 37.5,
+        "calls": 571,
+        "triangles": 10324459,
+        "p5": 32,
+        "p50": 109,
+        "p95": 173,
+        "sat": 0.183
+      },
+      {
+        "id": "dusk",
+        "label": "暮色全景",
+        "spot": "global",
+        "file": "dusk.png",
+        "fps": 28,
+        "calls": 655,
+        "triangles": 5370189,
+        "p5": 17,
+        "p50": 63,
+        "p95": 198,
+        "sat": 0.275
+      },
+      {
+        "id": "yuanxiao",
+        "label": "元宵省亲灯景（第十八回，若已实现）",
+        "spot": "yuanxiao",
+        "file": "yuanxiao.png",
+        "fps": 21.2,
+        "calls": 420,
+        "triangles": 5816286,
+        "p5": 4,
+        "p50": 19,
+        "p95": 70,
+        "sat": 0.366
+      },
+      {
+        "id": "snow_longcui",
+        "label": "雪·栊翠庵红梅",
+        "spot": "longcui",
+        "file": "snow_longcui.png",
+        "fps": 26.8,
+        "calls": 713,
+        "triangles": 8046699,
+        "p5": 34,
+        "p50": 120,
+        "p95": 180,
+        "sat": 0.116
+      },
+      {
+        "id": "rain_qinfang",
+        "label": "雨·沁芳亭桥头（人眼）",
+        "spot": "qinfangting",
+        "file": "rain_qinfang.png",
+        "fps": 18.8,
+        "calls": 1037,
+        "triangles": 11532591,
+        "p5": 19,
+        "p50": 61,
+        "p95": 123,
+        "sat": 0.228
+      },
+      {
+        "id": "bamboo_close",
+        "label": "潇湘馆竹下·近看竹竿（人眼）",
+        "spot": "xiaoxiang",
+        "file": "bamboo_close.png",
+        "fps": 31.9,
+        "calls": 192,
+        "triangles": 5254845,
+        "p5": 36,
+        "p50": 99,
+        "p95": 160,
+        "sat": 0.222
+      },
+      {
+        "id": "roof_close",
+        "label": "蘅芜苑正厅檐口近景（瓦面与彩画）",
+        "spot": "hengwu",
+        "file": "roof_close.png",
+        "fps": 60.2,
+        "calls": 148,
+        "triangles": 4415739,
+        "p5": 81,
+        "p50": 135,
+        "p95": 171,
+        "sat": 0.112
+      },
+      {
+        "id": "wall_base",
+        "label": "园墙墙脚·虎皮石（人眼）",
+        "spot": "zhengmen",
+        "file": "wall_base.png",
+        "fps": 39,
+        "calls": 675,
+        "triangles": 9368649,
+        "p5": 115,
+        "p50": 158,
+        "p95": 211,
+        "sat": 0.117
+      },
+      {
+        "id": "hengwu_steps",
+        "label": "蘅芜苑云步石梯（第四十回 攏岸順著雲步石梯上去）",
+        "spot": "hengwu",
+        "file": "hengwu_steps.png",
+        "fps": 33.2,
+        "calls": 204,
+        "triangles": 5435657,
+        "p5": 34,
+        "p50": 75,
+        "p95": 145,
+        "sat": 0.198
+      }
+    ]
+  },
+  "R6": {
+    "stamp": "20261213-004123",
+    "tag": "craft",
+    "loadMs": 25662,
+    "globalFps": 26.3,
+    "fpsBudget": 30,
+    "minFps": 23,
+    "errors": [],
+    "diff": "20261213-003509",
+    "shots": [
+      {
+        "id": "zhengmen_eye",
+        "label": "正门·人眼高度（贾政秉正看门）",
+        "spot": "zhengmen",
+        "file": "zhengmen_eye.png",
+        "fps": 27.8,
+        "calls": 821,
+        "triangles": 6549201,
+        "p5": 67,
+        "p50": 157,
+        "p95": 195,
+        "sat": 0.133
+      },
+      {
+        "id": "qinfangting_eye",
+        "label": "沁芳亭·桥头",
+        "spot": "qinfangting",
+        "file": "qinfangting_eye.png",
+        "fps": 29.7,
+        "calls": 583,
+        "triangles": 5776703,
+        "p5": 88,
+        "p50": 147,
+        "p95": 190,
+        "sat": 0.145
+      },
+      {
+        "id": "xiaoxiang_in",
+        "label": "潇湘馆·院内",
+        "spot": "xiaoxiang",
+        "file": "xiaoxiang_in.png",
+        "fps": 30.6,
+        "calls": 538,
+        "triangles": 5941773,
+        "p5": 73,
+        "p50": 130,
+        "p95": 189,
+        "sat": 0.153
+      },
+      {
+        "id": "yihong_in",
+        "label": "怡红院·院内蕉棠",
+        "spot": "yihong",
+        "file": "yihong_in.png",
+        "fps": 39.8,
+        "calls": 212,
+        "triangles": 3917851,
+        "p5": 42,
+        "p50": 123,
+        "p95": 201,
+        "sat": 0.148
+      },
+      {
+        "id": "dusk",
+        "label": "暮色全景",
+        "spot": "global",
+        "file": "dusk.png",
+        "fps": 31.8,
+        "calls": 737,
+        "triangles": 4724097,
+        "p5": 17,
+        "p50": 62,
+        "p95": 198,
+        "sat": 0.271
+      },
+      {
+        "id": "yuanxiao",
+        "label": "元宵省亲灯景（第十八回，若已实现）",
+        "spot": "yuanxiao",
+        "file": "yuanxiao.png",
+        "fps": 27.1,
+        "calls": 471,
+        "triangles": 5129546,
+        "p5": 3,
+        "p50": 18,
+        "p95": 70,
+        "sat": 0.391
+      },
+      {
+        "id": "snow_longcui",
+        "label": "雪·栊翠庵红梅",
+        "spot": "longcui",
+        "file": "snow_longcui.png",
+        "fps": 36.1,
+        "calls": 800,
+        "triangles": 6837769,
+        "p5": 36,
+        "p50": 123,
+        "p95": 181,
+        "sat": 0.112
+      },
+      {
+        "id": "rain_qinfang",
+        "label": "雨·沁芳亭桥头（人眼）",
+        "spot": "qinfangting",
+        "file": "rain_qinfang.png",
+        "fps": 23,
+        "calls": 602,
+        "triangles": 5776084,
+        "p5": 20,
+        "p50": 62,
+        "p95": 123,
+        "sat": 0.227
+      },
+      {
+        "id": "bamboo_close",
+        "label": "潇湘馆竹下·近看竹竿（人眼）",
+        "spot": "xiaoxiang",
+        "file": "bamboo_close.png",
+        "fps": 40.2,
+        "calls": 209,
+        "triangles": 4615221,
+        "p5": 47,
+        "p50": 113,
+        "p95": 173,
+        "sat": 0.185
+      },
+      {
+        "id": "roof_close",
+        "label": "蘅芜苑正厅檐口近景（瓦面与彩画）",
+        "spot": "hengwu",
+        "file": "roof_close.png",
+        "fps": 49.9,
+        "calls": 160,
+        "triangles": 3770929,
+        "p5": 90,
+        "p50": 143,
+        "p95": 178,
+        "sat": 0.091
+      },
+      {
+        "id": "wall_base",
+        "label": "园墙墙脚·虎皮石（人眼）",
+        "spot": "zhengmen",
+        "file": "wall_base.png",
+        "fps": 34.5,
+        "calls": 409,
+        "triangles": 4721961,
+        "p5": 125,
+        "p50": 166,
+        "p95": 215,
+        "sat": 0.096
+      },
+      {
+        "id": "hengwu_steps",
+        "label": "蘅芜苑云步石梯（第四十回 攏岸順著雲步石梯上去）",
+        "spot": "hengwu",
+        "file": "hengwu_steps.png",
+        "fps": 33,
+        "calls": 215,
+        "triangles": 4793583,
+        "p5": 47,
+        "p50": 103,
+        "p95": 160,
+        "sat": 0.155
+      }
+    ]
+  },
+  "inside": {
+    "rooms": {
+      "xiaoxiang": {
+        "floor": 1.2774872927593206,
+        "eye": 2.8774872927593202,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 114
+      },
+      "tuiwu": {
+        "floor": 1.0774872927593206,
+        "eye": 2.677487292759321,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 147
+      },
+      "daoxiang": {
+        "floor": 1.6546819969224034,
+        "eye": 3.2546819969224035,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 124
+      },
+      "liangfang": {
+        "floor": 1.6546819969224034,
+        "eye": 3.254681996922404,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 130
+      },
+      "nongju": {
+        "floor": 1.6546819969224034,
+        "eye": 3.254681996922404,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 124
+      },
+      "hengwu": {
+        "floor": 2.190509991853461,
+        "eye": 3.7905099918534617,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 149
+      },
+      "zhengdian": {
+        "floor": 2.9,
+        "eye": 4.5,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 95
+      },
+      "yihong": {
+        "floor": 1.4290868143700584,
+        "eye": 3.029086814370059,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 96
+      },
+      "qiushuang": {
+        "floor": 1.3636105243923984,
+        "eye": 2.9636105243923985,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 104
+      },
+      "zhuijin": {
+        "floor": 0.9,
+        "eye": 2.5,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 122
+      },
+      "ouxiang": {
+        "floor": 1.25,
+        "eye": 2.85,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 118
+      },
+      "liaofeng": {
+        "floor": 1.697520765342548,
+        "eye": 3.297520765342548,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 120
+      },
+      "luxue": {
+        "floor": 1.3968219994137674,
+        "eye": 2.9968219994137675,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 130
+      },
+      "longcui": {
+        "floor": 2.1726956123850383,
+        "eye": 3.7726956123850384,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 123
+      },
+      "chashi": {
+        "floor": 1.932695612385038,
+        "eye": 3.532695612385038,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 135
+      },
+      "tubi": {
+        "floor": 13.290485783193693,
+        "eye": 14.890485783193693,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 173
+      },
+      "aojing": {
+        "floor": 3.0231891373329782,
+        "eye": 4.623189137332979,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 145
+      },
+      "dicui": {
+        "floor": 1.25,
+        "eye": 2.8500000000000005,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 110
+      },
+      "jiayin": {
+        "floor": 3.573094786702588,
+        "eye": 5.173094786702588,
+        "obstacle": false,
+        "wall": 0,
+        "luma": 97
+      }
+    },
+    "stairs": {
+      "daguan": {
+        "path": [
+          [
+            15.2,
+            1.6000000000000005,
+            5.25
+          ],
+          [
+            15.2,
+            4.791866464944006,
+            -1.968899999678115
+          ],
+          [
+            13.682599999785424,
+            4.79992754606913,
+            -1.968899999678115
+          ],
+          [
+            13.682599999785424,
+            7.992015878072207,
+            4.834650000214481
+          ],
+          [
+            11.31874999946356,
+            7.9999948909673115,
+            4.834650000214481
+          ],
+          [
+            13.580449999034414,
+            7.999999995507697,
+            4.834650000214481
+          ],
+          [
+            13.580449999034414,
+            4.824753009658476,
+            -1.958550000429284
+          ],
+          [
+            15.216199999034412,
+            4.80015258203151,
+            -1.958550000429284
+          ],
+          [
+            15.216199999034412,
+            1.6149159927510075,
+            5.092499999463399
+          ]
+        ],
+        "y": 6.3999999999999995
+      },
+      "hanfang": {
+        "path": [
+          [
+            9.199999999999989,
+            1.6000000000000005,
+            3.7499999999999982
+          ],
+          [
+            9.199999999999989,
+            4.392665446779461,
+            -2.9423999996781376
+          ],
+          [
+            7.651999999463584,
+            4.399940596581429,
+            -2.9423999996781376
+          ],
+          [
+            7.651999999463584,
+            7.192605971842587,
+            3.2563500003218646
+          ],
+          [
+            5.220649999678159,
+            7.199996164775595,
+            3.2563500003218646
+          ],
+          [
+            7.697450000107267,
+            7.199999998273004,
+            3.2563500003218646
+          ],
+          [
+            7.697450000107267,
+            4.4157816552285905,
+            -2.9703000004291553
+          ],
+          [
+            9.290900000214577,
+            4.400110963740152,
+            -2.9703000004291553
+          ],
+          [
+            9.290900000214577,
+            1.6119965209984635,
+            3.5960999992489775
+          ]
+        ],
+        "y": 5.6
+      },
+      "zhuijin": {
+        "path": [
+          [
+            9.199999999999989,
+            1.5999999999999996,
+            3.75
+          ],
+          [
+            9.199999999999989,
+            4.394879557821872,
+            -3.0580499993562498
+          ],
+          [
+            7.544899999678108,
+            4.3999702807175405,
+            -3.0580499993562498
+          ],
+          [
+            7.544899999678108,
+            7.190384984056887,
+            3.2037000011802057
+          ],
+          [
+            5.240899999678106,
+            7.199992588140768,
+            3.2037000011802057
+          ],
+          [
+            7.606549999356162,
+            7.199999995283644,
+            3.2037000011802057
+          ],
+          [
+            7.606549999356162,
+            4.425419185395553,
+            -2.853299998819793
+          ],
+          [
+            9.169849999785328,
+            4.40019630302222,
+            -2.853299998819793
+          ],
+          [
+            9.169849999785328,
+            1.606841889423439,
+            3.732900001287497
+          ]
+        ],
+        "y": 5.6
+      }
+    },
+    "episodes": {
+      "feast": {
+        "calls": 227,
+        "triangles": 3903135,
+        "p5": 38,
+        "p50": 106,
+        "p95": 193,
+        "sat": 0.204
+      },
+      "tea": {
+        "calls": 276,
+        "triangles": 4156485,
+        "p5": 29,
+        "p50": 78,
+        "p95": 162,
+        "sat": 0.214
+      },
+      "moon": {
+        "calls": 792,
+        "triangles": 8712898,
+        "p5": 5,
+        "p50": 41,
+        "p95": 136,
+        "sat": 0.457
+      },
+      "reading": {
+        "calls": 282,
+        "triangles": 5599575,
+        "p5": 70,
+        "p50": 141,
+        "p95": 185,
+        "sat": 0.208
+      },
+      "society": {
+        "calls": 217,
+        "triangles": 3875927,
+        "p5": 36,
+        "p50": 109,
+        "p95": 179,
+        "sat": 0.194
+      },
+      "flowers": {
+        "calls": 90,
+        "triangles": 3259571,
+        "p5": 66,
+        "p50": 146,
+        "p95": 174,
+        "sat": 0.189
+      },
+      "visit": {
+        "calls": 466,
+        "triangles": 5365901,
+        "p5": 49,
+        "p50": 112,
+        "p95": 181,
+        "sat": 0.195
+      }
+    },
+    "errors": []
+  },
+  "experience": {
+    "heights": [
+      7.8,
+      5,
+      0,
+      0
+    ],
+    "result": {
+      "frames": 156,
+      "median": 37.59999990463257,
+      "p95": 60.10000002384186,
+      "worst": 130.60000002384186,
+      "distance": 81.02859500088688,
+      "resources": {
+        "geometries": 659,
+        "textures": 302
+      }
+    },
+    "errors": []
+  }
+}

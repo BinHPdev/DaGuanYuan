@@ -284,11 +284,11 @@ B.zhengdian = (p, g) => {
   furnish('zhengdian', hallMain, { w: 26, d: 12, h: 5.2, platform: 1.4 });
   hallMain.position.z = 0; g.add(collide(hallMain));
   // 大观楼 behind, flanked by 缀锦阁 (east) and 含芳阁 (west)
-  const main = A.lou({ w: 22, d: 10, h1: 4.6, h2: 4.0, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, plaque: '大觀樓', paint: 'hexi' });
+  const main = A.lou({ stairSide: 1, w: 22, d: 10, h1: 4.6, h2: 4.0, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, plaque: '大觀樓', paint: 'hexi' });
   main.position.set(0, 0, -22); g.add(collide(main));
-  const east = A.lou({ w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '綴錦閣', paint: 'hexi' });
+  const east = A.lou({ stairSide: -1, w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '綴錦閣', paint: 'hexi' });
   east.position.set(25, 0, -16); east.rotation.y = -Math.PI / 2; g.add(collide(east));
-  const west = A.lou({ w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '含芳閣', paint: 'hexi' });
+  const west = A.lou({ stairSide: 1, w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '含芳閣', paint: 'hexi' });
   west.position.set(-25, 0, -16); west.rotation.y = Math.PI / 2; g.add(collide(west));
   main.userData.gallery.id = 'daguan';
   west.userData.gallery.id = 'hanfang';

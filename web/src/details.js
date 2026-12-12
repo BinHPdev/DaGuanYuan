@@ -259,14 +259,36 @@ export function buildBankRocks() {
   }
   const group = new THREE.Group(); group.name = 'bankRocks';
   const mat = rockMaterial();
-  variants.forEach((geo, vi) => {
-    if (!buckets[vi].length) return;
-    const im = new THREE.InstancedMesh(geo, mat, buckets[vi].length);
-    buckets[vi].forEach((m, i) => im.setMatrixAt(i, m));
-    im.castShadow = false; im.receiveShadow = true; // ~1.2M tris: keep them out of the shadow pass
-    im.computeBoundingSphere();
-    group.add(im);
+  // Same six seed shapes on a coarser marching grid past the near bank.
+  const distant=rockVariants(6,'mixed',9), levels=[];
+  variants.forEach((geo,vi)=>{
+    const list=buckets[vi];
+    if(!list.length)return;
+    const pair=[geo,distant[vi]].map(shape=>{
+      const im=new THREE.InstancedMesh(shape,mat,list.length);
+      im.receiveShadow=true;
+      list.forEach((m,i)=>im.setMatrixAt(i,m));
+      im.computeBoundingSphere();
+      group.add(im);
+      return im;
+    });
+    pair[1].count=0;
+    levels.push({list,pair});
   });
+  const last=new THREE.Vector3(1e5,0,0),at=new THREE.Vector3();
+  group.userData.update=(pos)=>{
+    if(last.distanceToSquared(pos)<4)return;
+    last.copy(pos);
+    for(const {list,pair} of levels){
+      pair[0].count=pair[1].count=0;
+      for(const m of list){
+        const d2=at.setFromMatrixPosition(m).distanceToSquared(pos);
+        const im=pair[d2<48*48?0:1];
+        im.setMatrixAt(im.count++,m);
+      }
+      for(const im of pair)im.instanceMatrix.needsUpdate=true;
+    }
+  };
   return group;
 }
 

@@ -51,9 +51,10 @@ try {
         await click('#encounter .leave');
       }
       for (const [layer,ids] of Object.entries({
-        home:['baoyu_read','daiyu_read','baochai_fan','yahuan_tray'],
+        home:['baoyu_read','daiyu_read','baochai_fan','yahuan_tray','tanchun','miaoyu'],
         reading:['baoyu_read','daiyu_read'],flowers:['daiyu_burial','baochai_fan'],visit:['jiamu','liulaolao'],
-        society:['tanchun','baoyu_read'],moon:['xiangyun','daiyu_read']
+        society:['tanchun','baoyu_read'],moon:['xiangyun','daiyu_read'],
+        feast:['xifeng','liulaolao'],tea:['miaoyu','jiamu']
       })) {
         await click('#b-people');
         await p.selectOption('#people-layer',layer);
@@ -62,10 +63,15 @@ try {
         for (const id of ids) {
           await click('[data-person="'+id+'"]');
           await shot(layer+'-'+id);
-          if (layer === 'reading' || layer === 'visit') assert(await p.isVisible('#scene-line'));
+          if (!['home','flowers'].includes(layer)) assert(await p.isVisible('#scene-line'));
           assert((await p.textContent('#talk')).includes(id === 'daiyu_read' ? '黛玉' : stories[id].name));
           await click('#talk');
           await click('#encounter .option');
+          if (layer === 'feast' || layer === 'tea') {
+            const partner = ids.find(other => other !== id);
+            await click('[data-partner="' + partner + '"]');
+            assert.equal(await p.textContent('#enc-title'),stories[partner].name);
+          }
           await click('#encounter .leave');
           await click('#b-people');
         }
@@ -75,6 +81,10 @@ try {
       await shot('empty');
       assert(await p.isHidden('#talk'));
       assert(await p.evaluate(()=>window.__dgy.scene.getObjectByName('props').children.filter(o=>o.getObjectByProperty('isSkinnedMesh',true)).every(o=>!o.visible)));
+      assert(await p.evaluate(()=>{
+        const props=window.__dgy.scene.getObjectByName('props').children.filter(o=>o.name.startsWith('chapter-'));
+        return props.length>0 && props.every(o=>!o.visible);
+      }),'chapter props still visible');
       await p.setViewportSize({width:390,height:844});
       await click('#b-people'); await p.selectOption('#people-layer','scenes'); await click('[data-person="baoyu_read"]');
       await click('#talk'); await shot('mobile');

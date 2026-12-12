@@ -1,6 +1,36 @@
 // quote 逐字摘自 research/yuanwen/chNNN.txt。每处重现各自的回目，人物对白为游园新编。
 // 形象据 assets/prompts.json 的服饰、持物与姿态。送茶丫鬟在此扮演第六十二回的袭人。
 export const stories = {
+  xifeng: {
+    name:'王熙凤', place:'秋爽斋 · 晓翠堂前', chapter:'第四十回',
+    quote:'鳳姐兒偏揀了一碗鴿子蛋放在劉姥姥桌上。',
+    appearance:'取凤姐理席一节，拟作朱衣金饰，珠穗垂鬓，端盘照看席面。',
+    greeting:'来得好！替我瞧瞧，姥姥桌上那双筷子，可还使得动？',
+    choices:[
+      {ask:'这筷子怎么这样沉？',reply:'老年间的东西，四棱象牙镶着金。单这一双，偏叫我同鸳鸯找了出来。',follow:[
+        {ask:'又偏给她鸽子蛋？',reply:'我倒想瞧瞧，这么滑溜的小东西，遇上那一双沉家伙，究竟是谁听谁的。'},
+        {ask:'姥姥恼了可怎么好？',reply:'我先给她赔个不是，再换一双趁手的来。只顾着笑，饿着客人，可就真该罚我了。'},
+      ]},
+      {ask:'这许多桌案，怎么一转眼就齐了？',reply:'老太太慢慢赏景，我们几个抄近路过来。等你听见一声传饭，里头早忙了半晌了。',follow:[
+        {ask:'还有什么要帮忙的？',reply:'你只替我瞧着门口，有人端热汤过来，先让出一条道儿。'},
+      ]},
+    ],
+  },
+  miaoyu: {
+    name:'妙玉', place:'栊翠庵 · 东禅堂前', chapter:'第四十一回',
+    quote:'妙玉親自捧了一個海棠花式雕漆填金雲龍獻壽的小茶盤，里面放一個成窯五彩小蓋鐘，捧與賈母。',
+    appearance:'素色长衣，束发收巾，双手托茶。器物用园中已有茶具拟制。',
+    greeting:'且慢。盖子略揭一线，先闻一闻。你猜这钟茶，用的什么水？',
+    choices:[
+      {ask:'是梅花上的雪么？',reply:'老太太这钟老君眉，用的是旧年蠲的雨水。梅花雪另在里头，怎肯一气都煮了？',follow:[
+        {ask:'那雪是何时收的？',reply:'五年前在玄墓蟠香寺，梅枝上收了那么一瓮，埋在地下，今夏才开。'},
+        {ask:'雨水与雪水如何分辨？',reply:'你再尝一口。若只在舌尖上找茶叶的滋味，便把水的轻重错过了。'},
+      ]},
+      {ask:'可否再添一杯？',reply:'你吃得倒快。方才那一口，是为解渴，还是当真品过？',follow:[
+        {ask:'方才只顾看茶具了。',reply:'那就把眼睛闭上。省得这一点釉色，又夺去了你的心。'},
+      ]},
+    ],
+  },
   tanchun: {
     name: '贾探春', place: '秋爽斋', chapter: '第三十七回',
     quote: '可巧才是海棠詩開端，就叫個海棠社罷。',
@@ -228,23 +258,37 @@ export const stories = {
 // Daily conversations are new writing. Quotations describe the residence, not a claim
 // that this particular conversation or seat appears in the text.
 export const homeScenes = {
+  miaoyu: {
+    at:[45.5,35.3], angle:-1.57, action:'拂盏候茶', place:'栊翠庵', chapter:'第四十一回',
+    quote:'這是五年前我在玄墓蟠香寺住著，收的梅花上的雪',
+    greeting:'进来罢。方才在檐下听了半日，还当是风过梅枝，原来是你的脚步。',
+    ask:'我替你取些水来？',reply:'缸里的水自有用处。且把那只空盏拿来，朝光照一照。',
+    follow:'是要瞧釉色么？',answer:'瞧瞧还有没有一丝水痕。心里急了，这一点最容易漏过。',
+  },
+  tanchun: {
+    at:[101,-17.55],angle:-1.05,action:'桐阴理帖',place:'秋爽斋',chapter:'第三十七回',
+    quote:'有了，我最喜芭蕉，就稱‘蕉下客’罷。',
+    greeting:'桌上几张帖子，还差一个落款。你替我拿个主意。',
+    ask:'写三姑娘可好？',reply:'家里人原都认得，何必再写？我倒想借院里一件东西用一用。',
+    follow:'就借那一叶芭蕉罢。',answer:'合我的心。等风一来，它自己也知道点头呢。',
+  },
   baoyu_read: {
     at: [94.2, 71.2], angle: 2.75, action: '海棠下看书', place: '怡红院',
-    quote: '一边种着数本芭蕉，那一边乃是一棵西府海棠，其势若伞，丝垂翠缕，葩吐丹砂。',
+    quote: '一邊种著數本芭蕉，那一邊乃是一棵西府海棠，其勢若傘，絲垂翠縷，葩吐丹砂。',
     greeting: '快坐这边来。你看这花影，风一吹，竟在书上走起字来了。',
     ask: '这院里为何红绿相对？', reply: '只说海棠，岂不冷落了芭蕉？我偏要把这两样都写进去。',
     follow: '下雨又是怎样？', answer: '那就不读书了。只听蕉叶上一声紧似一声，倒有趣些。',
   },
   daiyu_read: {
     at: [-56.2, 60.5], angle: 0.1, action: '竹下展卷', place: '潇湘馆',
-    quote: '忽抬头看见前面一带粉垣，里面数楹修舍，有千百竿翠竹遮映。',
+    quote: '忽抬頭看見前面一帶粉垣，里面數楹修舍，有千百竿翠竹遮映。',
     greeting: '来得巧。替我压一压这一页，风从竹子那边来，总不肯叫我读完。',
     ask: '竹子这样密，读书不暗么？', reply: '日头高了，竹影倒替我遮着。到月下，那一窗影儿才真好看。',
     follow: '还听见水声呢。', answer: '你沿阶下找找。它绕过屋子，在竹根底下打了个转儿，又出去了。',
   },
   baochai_fan: {
     at: [-105.8, -103.5], angle: 0.25, action: '庭前辨香', place: '蘅芜苑',
-    quote: '步入门时，忽迎面突出插天的大玲珑山石来，四面群绕各式石块，竟把里面所有房屋悉皆遮住，而且一株花木也无。',
+    quote: '步入門時，忽迎面突出插天的大玲瓏山石來，四面群繞各式石塊，竟把里面所有房屋悉皆遮住，而且一株花木也無。',
     greeting: '方才走过山石，可闻着一阵香？且别忙着寻花，往石缝里瞧瞧。',
     ask: '这香气从哪儿来？', reply: '是草木各自的气息。拿扇子轻轻一送，风里便认得出了。',
     follow: '摘些回去好么？', answer: '且留着罢。下回雨后再来闻闻，比今儿又是一样的。'
@@ -254,6 +298,18 @@ export const homeScenes = {
 // Short original exchanges for nearby observers. The participants address each
 // other until the visitor starts a conversation.
 export const exchanges = {
+  feast: [
+    ['xifeng','姥姥，趁热尝尝这一碗。'],
+    ['liulaolao','好俊的小鸡儿，下这样小巧的蛋！只是我这两根棍子不听使唤。'],
+    ['xifeng','别急，手腕子稳住了，再轻轻一合。'],
+    ['liulaolao','哎哟！手是稳住了，那蛋倒先下地去了。'],
+  ],
+  tea: [
+    ['jiamu','你这里花木倒好。只讨一盏茶，吃了便去。'],
+    ['miaoyu','知道您不吃六安茶。这钟另沏的老君眉。'],
+    ['jiamu','好孩子，倒还记得我的脾气。这是什么水？'],
+    ['miaoyu','旧年收的雨水。您慢些吃。'],
+  ],
   society: [
     ['tanchun','只说作诗，也须各起个别号，才好落款。'],
     ['baoyu_read','你这里梧桐芭蕉尽有，何不就在院子里挑一个？'],
@@ -283,6 +339,22 @@ export const exchanges = {
 
 // Replies belong to one chapter only, even when a seated model appears in another scene.
 export const poemGuests = {
+  feast: {
+    ...stories.liulaolao, place:'秋爽斋 · 晓翠堂前',
+    quote:'這叉爬子比俺那里鐵掀還沉，那里強的過他。',
+    greeting:'你瞧，这筷子沉得很，我倒使惯了铁锨，也拿不住它！',
+    choices:[{ask:'我替你夹一个？',reply:'那可使不得，才夸下海口，怎么好假手于人。',follow:[
+      {ask:'滚到地下去了！',reply:'它比我腿脚快！劳你拦一拦，别让它滚出门去。'},
+    ]}],
+  },
+  tea: {
+    ...stories.jiamu, place:'栊翠庵',chapter:'第四十一回',quote:'我不吃六安茶。',
+    appearance:'银发束髻，手扶拐杖，坐看院里花木。',
+    greeting:'才从外头逛来，这里倒安静。你也来尝尝这盏茶。',
+    choices:[{ask:'茶可合口？',reply:'她倒细心，连我不吃什么茶也记得。',follow:[
+      {ask:'要再坐一会儿么？',reply:'别搅扰她清修了，坐一坐就往稻香村去。'},
+    ]}],
+  },
   society: {
     name: '贾宝玉', place: '秋爽斋', chapter: '第三十七回',
     quote: '這‘盆’‘門’兩個字不大好作呢！',

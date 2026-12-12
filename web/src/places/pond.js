@@ -50,6 +50,7 @@ B.zhuijin = (p, g) => {
   grass.position.y = 0.85; grass.scale.z = 0.8; g.add(grass);
   const lou = A.lou({ w: 10, d: 7, h1: 3.4, h2: 3.2, bays: 3, roofType: 'xieshan', plaque: '綴錦樓' });
   lou.position.y = 0.3; g.add(collide(lou));
+  furnish('zhuijin', lou.children.find(o => o.userData.walkHall), { w: 10, d: 7, h: 3.4, platform: 0.6 });
   A.addPlaque(g, p.plaque, { y: 3.22, z: 3.85, width: 2.4 });
   // Turn towards the north bank after leaving 紫菱洲. The former last span stopped in the pond.
   g.add(footbridge([[0, 7], [-3, 10], [-8, 7], [-11, 8], [-16, 5]], { y: 0.73 }));
@@ -62,6 +63,7 @@ B.ouxiang = (p, g) => {
   const plat = new THREE.Mesh(new THREE.BoxGeometry(14, 0.5, 10), MAT.stone); plat.position.y = 0.7; g.add(plat);
   for (const x of [-6, -2, 2, 6]) for (const z of [-4, 0, 4]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.4, 8), MAT.stone); c.position.set(x, -0.6, z); g.add(c); }
   const h = A.hall({ w: 10, d: 6.5, h: 3.4, bays: 3, roofType: 'xieshan', wallMat: MAT.lattice, platform: 0.3, plaque: p.plaque, couplet: p.couplet, paint: 'su', lattice: 'guibei' });
+  furnish('ouxiang', h, { w: 10, d: 6.5, h: 3.4, platform: 0.3 });
   h.position.y = 0.95; g.add(collide(h));
   tread(g, 0, 4.04, 2.8, 0.38, 0.95, 0.15);
   // Open the waterside rails at both landings, leaving a clear apron in front of the hall.
@@ -91,6 +93,7 @@ B.luxue = (p, g) => {
   // 一带几间，茅檐土壁，槿篱竹牖
   const h = A.hall({ w: 13, d: 5.5, h: 2.7, bays: 4, roofType: 'thatch', roofMat: MAT.thatch, wallMat: MAT.wallMud, colMat: MAT.columnPlain,
     beamMat: MAT.beamPlain, latticeMat: MAT.latticeGreen, platform: 0.4, platMat: MAT.wallMud, roofH: 2.6, rustic: true, steps: false });
+  furnish('luxue', h, { w: 13, d: 5.5, h: 2.7, platform: 0.4 });
   g.add(collide(h));
   A.addPlaque(h, p.plaque, { y: 2.2, z: 3.1, width: 2.4, bg: '#4a3a24', fg: '#e3d3a2' });
   A.addPlaque(h, '荻蘆夜雪', { y: 2.2, z: 3.1, x: 4.4, width: 2.0, bg: '#4a3a24', fg: '#e3d3a2' }); // 第十八回四字匾之一（位置为推测）
@@ -109,6 +112,7 @@ B.dicui = (p, g) => {
   const plat = new THREE.Mesh(new THREE.BoxGeometry(7, 0.5, 7), MAT.stone); plat.position.y = 0.7; g.add(plat);
   for (const x of [-3, 3]) for (const z of [-3, 3]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 2.4, 8), MAT.stone); c.position.set(x, -0.6, z); g.add(c); }
   const h = A.hall({ w: 4.6, d: 4.6, h: 3.0, bays: 1, roofType: 'xieshan', wallMat: MAT.lattice, platform: 0.3, plaque: p.plaque, steps: false, lanterns: 'palace', paint: 'su', lattice: 'binglie' });
+  furnish('dicui', h, { w: 4.6, d: 4.6, h: 3, platform: 0.3 });
   h.position.y = 0.95; g.add(collide(h));
   tread(g, 0, 3.075, 2.85, 0.35, 0.95, 0.15);
   tread(g, 0.15, 3.69, 1.8, 0.38, 0.6, 0.175);

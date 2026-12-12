@@ -153,11 +153,13 @@ B.longcui = (p, g) => {
   collide(g.add(A.enclosure(22, 20, { h: 3.2, gateW: 3 })) && g.children.at(-1));
   const gh = A.gateHouse({ w: 3, d: 2.2, plaque: p.plaque }); gh.position.z = 10; g.add(gh);
   const hall = A.hall({ w: 11, d: 7, h: 3.6, bays: 3, roofType: 'xieshan', plaque: '苦海慈航', lanterns: false, paint: 'xuanzi', lattice: 'wanzi' }); hall.position.z = -4; g.add(collide(hall));
+  furnish('longcui', hall, { w: 11, d: 7, h: 3.6, platform: 0.6 });
   const yard = A.pavement(18, 8, MAT.paving); yard.position.z = 5; g.add(yard);
   // 第四十一、四十九回。东禅堂临院向西，梅花自山门两翼延至院内。
   const tea = A.hall({ w: 5.4, d: 3, h: 2.7, bays: 3, roofType: 'juanpeng', platform: 0.36,
     colMat: MAT.columnPlain, unpainted: true, lattice: 'binglie', paint: 'plain', lanterns: false });
   tea.position.set(8.1, 0, 4.6); tea.rotation.y = -Math.PI / 2; g.add(collide(tea));
+  furnish('chashi', tea, { w: 5.4, d: 3, h: 2.7, platform: 0.36 });
   treeBed(g, -6.5, 4.9, 4.6, 6.3);
   treeBed(g, 3.55, 6.7, 2.1, 2.3);
   for (const [x, z] of [[-7.6,2.6],[-5,3.8],[-7.8,5.6],[-5.7,7.2],[3.6,6.7],

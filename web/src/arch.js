@@ -1,3 +1,4 @@
+import { buildStair } from './towerStairs.js';
 // Procedural kit of Qing-style garden architecture. Every builder returns a THREE.Group
 // whose local origin is the ground centre of the structure and whose front faces +z.
 import * as THREE from 'three';
@@ -1157,7 +1158,8 @@ export function hall({
   }
   if (lanterns && !rustic) for (let i = 0; i < bays; i++) { // one gauze lantern per bay under the eave
     if (bays === 1 && i) break;
-    if (plaque && bays > 1 && i === Math.floor(bays / 2)) continue; // keep the plaque clear
+    // Lower halls can receive their plaque separately (紫菱洲).
+    if ((plaque || roofType === 'none') && bays > 1 && i === Math.floor(bays / 2)) continue;
     const x = -w / 2 + (i + 0.5) * bw;
     const l = lantern(lanterns); l.position.set(x, beamY - bh / 2 - 0.75, D / 2 + 0.6); g.add(l);
     // 挂灯挑杆从额枋挑出，接住灯绳上端。
@@ -1231,7 +1233,7 @@ export function addCouplet(g, [left, right], { y, h, x, z, style }) {
 }
 
 // Two-storey building (楼/阁) with balcony.
-export function lou({ w = 14, d = 8, h1 = 3.8, h2 = 3.4, bays = 5, roofType = 'xieshan', plaque, roofMat = MAT.tile, paint, lattice, tone } = {}) {
+export function lou({ stairSide = 0, w = 14, d = 8, h1 = 3.8, h2 = 3.4, bays = 5, roofType = 'xieshan', plaque, roofMat = MAT.tile, paint, lattice, tone } = {}) {
   const g = new THREE.Group();
   const low = hall({ w, d, h: h1, bays, roofType: 'none', roofMat, paint, lattice, tone });
   // 腰檐取代底层屋面，保留底层隔扇和灯具。
@@ -1246,14 +1248,16 @@ export function lou({ w = 14, d = 8, h1 = 3.8, h2 = 3.4, bays = 5, roofType = 'x
   // 平座出挑，栏杆落在挑出的边枋上。四角共用望柱。
   const ry = 0.6 + h1 + 1.2;
   g.userData.gallery = { w, d, y: ry };
+  if (stairSide) g.userData.gallery.stair=buildStair(g,MAT,stairSide);
   // 平座从上层台明接至栏杆，四边同高。
   g.add(at(box(w+1.8, 0.2, d+1.8, MAT.wood), 0, ry-0.112, 0));
   for (const sign of [-1, 1]) {
     for (const across of [true, false]) {
       const rail = new THREE.Group();
-      const length = (across ? w : d) + 1.8;
+      const gate=!across && sign===stairSide;
+      const length = (across ? w : d) + 1.8 - (gate?1.9:0);
       g.add(at(rail, across ? 0 : sign * (w + 1.8) / 2, ry,
-        across ? sign * (d + 1.8) / 2 : 0, across ? 0 : Math.PI / 2));
+        across ? sign * (d + 1.8) / 2 : gate?-.95:0, across ? 0 : Math.PI / 2));
       rail.add(at(box(length + (across ? 0.32 : -0.32), 0.28, 0.4, MAT.wood), 0, -0.14, 0));
       for (const y of [0.16, 0.77]) rail.add(at(box(length, 0.09, 0.085, MAT.redRail), 0, y, 0));
       const count = Math.round(length / 1.55);

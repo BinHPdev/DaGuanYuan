@@ -18,8 +18,8 @@ let seed = 4242;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 // ---------------------------------------------------------------- materials
-// Interiors get no real lights; a little self-illumination stands in for bounce light.
-const GLOW = 0.22;
+// A low emissive floor preserves dark lacquer details alongside the room probes.
+const GLOW = 0.105;
 function mat({ glow, ...o } = {}) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, ...o });
   if (o.map) { m.emissive.set('#ffffff'); m.emissiveMap = o.map; m.emissiveIntensity = glow ?? GLOW; }
@@ -53,7 +53,7 @@ function floorTex(kind) {
       for (let i = 0; i < 3000; i++) { g.fillStyle = `rgba(${60 + rnd() * 60},${45 + rnd() * 40},${25 + rnd() * 30},0.25)`; g.fillRect(rnd() * 256, rnd() * 256, 2, 2); }
       return tex(c, true);
     }
-    const base = { jinzhuan: [38, 40, 42], grey: [128, 126, 118], bilu: [52, 104, 84] }[kind];
+    const base = { jinzhuan: [38, 40, 42], grey: [104, 101, 92], bilu: [52, 104, 84] }[kind];
     const n = 4, s = 256 / n;
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const v = (rnd() - 0.5) * 14;
@@ -73,7 +73,14 @@ function floorTex(kind) {
         g.restore();
       }
     }
-    g.strokeStyle = kind === 'jinzhuan' ? 'rgba(0,0,0,0.6)' : 'rgba(40,40,36,0.55)'; g.lineWidth = 2;
+    g.strokeStyle = kind === 'jinzhuan' ? 'rgba(0,0,0,0.6)' : 'rgba(40,40,36,0.55)'; g.lineWidth = .88;
+    const grain=g.getImageData(0,0,256,256);
+    for(let i=0;i<grain.data.length;i+=4){
+      const a=i/4%256,b=Math.floor(i/1024);
+      const v=4*Math.sin(a*.29+Math.cos(b*.17))*Math.sin(b*.11)+6*Math.sin(i*5.71+Math.sin(i*2.31));
+      for(let j=0;j<3;j++)grain.data[i+j]+=v;
+    }
+    g.putImageData(grain,0,0);
     for (let i = 0; i <= n; i++) { g.beginPath(); g.moveTo(i * s, 0); g.lineTo(i * s, 256); g.stroke(); g.beginPath(); g.moveTo(0, i * s); g.lineTo(256, i * s); g.stroke(); }
     return tex(c, true);
   });
@@ -328,17 +335,18 @@ function slot(parent, model, x, y, z, ry, size) {
 
 // arch.hall already swings the middle two 隔扇 inward. Only the thatched hut still
 // has a single paper panel to replace. Do not hide or duplicate framed leaves.
-function openHut(g, { d, w, platform }) {
+function openHut(g, { d, w, platform }, bays = 3) {
+  const center = bays % 2 ? 0 : w / bays / 2;
   const panel = g.parent.children.find(o => o.isMesh &&
-    o.geometry.type === 'PlaneGeometry' && Math.abs(o.position.x) < 0.01 &&
-    Math.abs(o.position.z - (d / 2 - 0.05)) < 0.01 && o.geometry.parameters.width > w / 4);
+    o.geometry.type === 'PlaneGeometry' && Math.abs(o.position.x - center) < 0.01 &&
+    Math.abs(o.position.z - (d / 2 - 0.05)) < 0.01 && o.geometry.parameters.width > w / bays - 0.5);
   if (!panel) return;
   panel.visible = false;
   const { width, height } = panel.geometry.parameters;
   for (const side of [-1, 1]) {
     const leaf = plane(width / 2, height, panel.material);
     leaf.geometry.translate(-side * width / 4, 0, 0);
-    put(g, leaf, side * width / 2, platform + height / 2, d / 2 - 0.05, -side * 1.3);
+    put(g, leaf, center + side * width / 2, platform + height / 2, d / 2 - 0.05, -side * 1.3);
   }
 }
 
@@ -348,32 +356,91 @@ function tilePlane(w, d, material, nx, nz) {
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * nx, uv.getY(i) * nz);
   return m;
 }
-const timber = () => once('timber', () => mat({ color: '#542f21', roughness: 0.56 }));
+const timber = () => surface('timber');
 const gilt = () => once('gilt', () => mat({ color: '#be994e', roughness: 0.44, metalness: 0.28 }));
+
+// Limewash and timber vary gradually. Indoor plaster is sheltered from
+// splash and has a warm paper lining above the skirting.
+function surface(kind){
+  return once('surface-'+kind,()=>{
+    const [c,ctx]=canvas(512,512), wood=kind==='timber';
+    ctx.fillStyle=wood?'#623824':'#d8d0ba';ctx.fillRect(0,0,512,512);
+    let state=1627;
+    const rand=()=>((state=state*16807%2147483647)/2147483647);
+    for(let i=0;i<1700;i++){
+      const y=rand()*512;
+      ctx.strokeStyle=rand()>.46?'rgba(53,29,16,.095)':'rgba(239,213,156,.085)';
+      ctx.lineWidth=.2+rand()*.8;
+      ctx.beginPath();
+      const x=rand()*512;
+      ctx.moveTo(wood?0:x,y);
+      if(wood)ctx.bezierCurveTo(160,y+6*Math.sin(y/19),340,y+4*Math.cos(y/36),512,y);
+      else ctx.lineTo(x+rand()*9,y+rand()*3);
+      ctx.stroke();
+    }
+    const im=ctx.getImageData(0,0,512,512);
+    for(let i=0;i<im.data.length;i+=4){
+      const v=(rand()-.5)*(wood?8:13);
+      for(let k=0;k<3;k++)im.data[i+k]+=v;
+    }
+    ctx.putImageData(im,0,0);
+    if(!wood){
+      const wash=ctx.createLinearGradient(0,0,0,512);
+      for(const [a,b] of [[0,.26],[.13,.04],[.62,0],[.9,.1],[1,.34]])wash.addColorStop(a,'rgba(67,52,34,'+b+')');
+      ctx.fillStyle=wash;ctx.fillRect(0,0,512,512);
+    }
+    return mat({map:tex(c,true),roughness:wood?.53:.95,glow:.065});
+  });
+}
+
+function finishRoom(g,{w,d,platform:p},cy,paneled){
+  const room=g.userData.interiorRoom;
+  if(['hengwu','ouxiang','dicui','yihong'].includes(room))return;
+  const bottom=p+(paneled?.94:0),span=cy-bottom;
+  const lime=surface('lime'),wood=timber();
+  function wall(length,x,z,ry){
+    const face=put(g,new THREE.Group(),x,bottom,z,ry);
+    put(face,tilePlane(length,span,lime,length/2.8,1),0,span/2,0);
+    put(face,box(length,.085,.055,wood),0,.042,0);
+    put(face,box(length,.105,.09,wood),0,span-.06,0);
+    const bays=Math.max(1,Math.round(length/3.3));
+    for(let i=0;i<=bays;i++){
+      const at=length*(i/bays-.5);
+      put(face,box(.073,span,.046,wood),at,span/2,0);
+    }
+  }
+  wall(w-.31,0,-d/2+.155,0);
+  for(const side of [-1,1])wall(d-.31,side*(w/2-.155),0,-side*Math.PI/2);
+  if(cy-p>2.32 && room!=='zhengdian'){
+    const count=Math.max(2,Math.round(w/3.3));
+    for(let i=1;i<count;i++){
+      const x=w*(i/count-.5);
+      put(g,box(.13,.15,d-.28,wood),x,cy-.074,0);
+      for(const sign of [-1,1])put(g,box(.18,.225,.24,wood),x,cy-.11,sign*(d/2-.27));
+    }
+  }
+}
 
 // Shell common to all rooms: floor, ceiling, inner side of the front wall.
 function shell(g, dims, { floor = 'grey', ceiling = 'paper', ceilY, wainscot = '#5a2e1e' } = {}) {
   const { w, d, h, platform: p } = dims;
   const fw = w - 0.32, fd = d - 0.34;
   if (wainscot) { // dado on the back and side walls, 0.95 m high
-    const wt = wainscotTex(wainscot);
-    const back = plane(fw, 0.95, mat({ map: wt.clone(), glow: 0.18 })); back.material.map.repeat.set(fw / 1.2, 1); back.material.map.needsUpdate = true;
-    back.material.emissiveMap = back.material.map; put(g, back, 0, p + 0.475, -d / 2 + 0.16);
-    for (const sx of [-1, 1]) {
-      const side = plane(fd, 0.95, mat({ map: wt.clone(), glow: 0.18 })); side.material.map.repeat.set(fd / 1.2, 1); side.material.map.needsUpdate = true;
-      side.material.emissiveMap = side.material.map; put(g, side, sx * (w / 2 - 0.16), p + 0.475, 0, -sx * Math.PI / 2);
-    }
+    const panel = once('dado-' + wainscot, () => mat({ map: wainscotTex(wainscot), glow: 0.18 }));
+    put(g, tilePlane(fw, 0.95, panel, fw / 1.2, 1), 0, p + 0.475, -d / 2 + 0.16);
+    for (const sx of [-1, 1])
+      put(g, tilePlane(fd, 0.95, panel, fd / 1.2, 1), sx * (w / 2 - 0.16), p + 0.475, 0, -sx * Math.PI / 2);
   }
-  const ft = floorTex(floor);
-  const fm = mat({ map: ft, roughness: floor === 'jinzhuan' ? 0.35 : 0.85, glow: 0.12 });
-  const repeat = floor === 'earth' ? 3 : 1.6;
+  const fm = once('paving-' + floor, () => mat({ map: floorTex(floor), roughness: floor === 'jinzhuan' ? 0.35 : 0.85, glow: 0.12 }));
+  const repeat = floor === 'earth' ? 3 : floor === 'grey' ? 2.38 : 1.9;
   const fl = tilePlane(fw, fd, fm, fw / repeat, fd / repeat);
   fl.rotation.x = -Math.PI / 2; put(g, fl, 0, p + 0.012, 0);
   const cy = ceilY ?? p + h - 0.78;
   if (ceiling) {
+    finishRoom(g,dims,cy,!!wainscot);
     const coffers = ceiling === 'jingkou';
     const nx = Math.round(fw / 0.68), nz = Math.round(fd / 0.68);
-    const cl = tilePlane(fw, fd, mat({ map: ceilingTex(ceiling), glow: 0.26 }),
+    const cl = tilePlane(fw, fd, once('canopy-' + ceiling, () => mat({ map: ceilingTex(ceiling), glow: 0.26 })),
       coffers ? nx / 2 : fw / 2, coffers ? nz / 2 : fd / 2);
     cl.rotation.x = Math.PI / 2; put(g, cl, 0, cy, 0);
     if (coffers) {
@@ -411,6 +478,7 @@ function couplet(g, text, x, y, z, ry, h) {
 function partition(g, motif, x, z, ry, w, h, y0, color, gold) {
   const frame = once('frame-' + color, () => mat({ color }));
   const panel = put(g, new THREE.Group(), x, y0 + h / 2, z, ry);
+  panel.userData.tableSize=[w,.09];
   const screen = once('screen-' + motif + color + gold, () => mat({
     map: openworkTex(motif, color, gold), transparent: motif === 'grid',
     alphaTest: 0.25, side: THREE.DoubleSide, glow: 0.2,
@@ -486,7 +554,193 @@ const SZ = {
 };
 const S = (name, extra) => ({ ...SZ[name], ...extra });
 
+// 场景内的案面为局部零点，杯底、册页、灯座都贴案摆放。
+const ware = () => once('moon-ware', () => mat({ color: '#b8d4ca', roughness: 0.25 }));
+const ink = () => once('ink', () => mat({ color: '#2f3639', roughness: 0.5 }));
+const paper = () => once('paper-stock', () => mat({ color: '#d8c49e' }));
+const straw = () => once('weave', () => mat({ color: '#b59a66' }));
+
+function vessel(g, x, z, profile, material) {
+  const mesh = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 16), material);
+  return put(g, mesh, x, 0, z);
+}
+
+function table(g, x, y, z, w = 1.35, d = 0.66, height = 0.77, wood = timber()) {
+  const t = put(g, new THREE.Group(), x, y + height, z);
+  t.userData.tableSize=[w,d];
+  for(const side of [-1,1]){
+    put(t,box(.046,.044,d-.18,wood),side*(w/2-.09),-height*.72,0);
+    put(t,box(w-.18,.04,.04,wood),0,-height*.68,side*(d/2-.09));
+    put(t,box(w-.035,.017,.02,wood),0,-.065,side*(d/2-.018));
+  }
+  put(t, box(w, 0.055, d, wood), 0, -0.0275, 0);
+  for (const side of [-1, 1]) {
+    put(t, box(w - 0.13, 0.082, 0.037, wood), 0, -0.095, side * (d / 2 - 0.09));
+    for (const end of [-1, 1]) put(t, box(0.062, height - 0.055, 0.062, wood),
+      end * (w / 2 - 0.09), -(height + 0.055) / 2, side * (d / 2 - 0.09));
+  }
+  return t;
+}
+
+function teaSet(t) {
+  const tea=once('tea-amber',()=>mat({color:'#a86c25',roughness:.19,glow:.06}));
+  for(const side of [-1,1]){
+    const x=side*.23;
+    put(t,new THREE.Mesh(new THREE.CylinderGeometry(.044,.038,.015,20),tea),x,.052,.08);
+    const rim=put(t,new THREE.Mesh(new THREE.TorusGeometry(.054,.0017,5,20),gilt()),x,.073,.08);
+    rim.rotation.x=Math.PI/2;
+  }
+  vessel(t, 0, -0.055, [[0.055,0],[0.087,0.036],[0.093,0.095],[0.071,0.13],[0.08,0.14],[0.027,0.154],[0.02,0.18],[0,0.18]], ware());
+  put(t, new THREE.Mesh(new THREE.TorusGeometry(0.056,0.009,5,14),ware()), -0.092,0.083,-0.055);
+  const spout = put(t,new THREE.Mesh(new THREE.CylinderGeometry(0.013,0.024,0.106,10),ware()),0.11,0.101,-0.055);
+  spout.rotation.z = -0.95;
+  for (const side of [-1,1]) {
+    vessel(t,side*0.23,0.08,[[0.045,0],[0.084,0.014],[0.084,0.019],[0.035,0.014],[0,0.014]],ware());
+    vessel(t,side*0.23,0.08,[[0.028,0.014],[0.032,0.032],[0.055,0.072],[0.052,0.073],[0.038,0.042],[0,0.035]],ware());
+  }
+}
+
+function albums(t, x, z, n = 3) {
+  for (let i = 0; i < n; i++) {
+    const book = put(t,new THREE.Group(),x,0.036*i,z,0.07*Math.sin(4*i+1));
+    put(book,box(0.235,0.028,0.3,paper()),0,0.018,0);
+    for (const y of [0.002,0.034]) put(book,box(0.241,0.004,0.307,ink()),0,y,0);
+    put(book,box(0.035,0.002,0.14,paper()),0.074,0.037,-0.054);
+  }
+}
+
+function study(t) {
+  albums(t,-0.57,-0.06);
+  const painting = plane(0.54,0.91,once('study-leaf',()=>mat({map:scrollTex('study',{misty:true})})));
+  painting.geometry.rotateZ(Math.PI/2).rotateX(-Math.PI/2);
+  put(t,painting,0,0.003,0);
+  vessel(t,0.59,-0.17,[[0.072,0],[0.068,0.17],[0.056,0.17],[0.056,0.04],[0,0.04]],timber());
+  for(let i=0;i<7;i++){
+    const brush=put(t,new THREE.Mesh(new THREE.CylinderGeometry(0.006,0.008,0.3+0.016*i,6),straw()),0.59+(i-3)*0.013,0.216,-0.17+0.018*Math.cos(i));
+    brush.rotation.z=(3-i)*0.073;
+  }
+  put(t,box(0.14,0.032,0.185,ink()),0.59,0.016,0.12);
+}
+
+function rest(g,x,y,z) {
+  teaSet(table(g,x,y,z,0.94,0.62,0.69));
+  for (const side of [-1,1]) slot(g,'f_quanyi',x+side*0.96,y,z,-side*1.17,S('f_quanyi'));
+}
+
+// 同款拔步床外按人物分别加葱绿双绣纱与大红销金帐，朝西收束。
+function canopy(g,x,y,z,color) {
+  const frame = put(g,new THREE.Group(),x,y,z,-Math.PI/2);
+  const fabric = mat({map:gauzeTex(color),side:THREE.DoubleSide,transparent:true,opacity:0.86,depthWrite:false});
+  put(frame,box(2.38,0.055,0.067,timber()),0,2.30,0.862);
+  put(frame,drape(2.36,0.27,fabric),0,2.175,0.9);
+  for(const side of [-1,1]) {
+    put(frame,drape(0.51,2.15,fabric,side),side*0.917,1.19,0.86);
+    put(frame,box(0.215,0.043,0.092,gilt()),side*1.08,1.18,0.86);
+  }
+}
+
 const ROOMS = {
+  // 第五十回，惜春暖香坞的猩红毡帘与未完画稿。
+  liaofeng(g, dims) {
+    const {y0,cy}=shell(g,dims);
+    const felt=once('felt',()=>mat({color:'#8a2525',side:THREE.DoubleSide,roughness:1}));
+    for(const side of [-1,1]) put(g,drape(0.58,cy-y0-0.1,felt,side),side*1.03,(cy+y0)/2,2.78);
+    scroll(g,'painting-room',-2.4,y0+1.73,-dims.d/2+.19,0,.83,1.41,{misty:true});
+    study(table(g,-2.48,y0,-0.7,1.8,0.84));
+    slot(g,'f_quanyi',-2.48,y0,-1.65,0,S('f_quanyi'));
+    slot(g,'f_shujia',-4,y0,-2.48,0,S('f_shujia'));
+    gauzeBed(g,3.2,-1.82,0,y0,'#b79978');
+    partition(g,'pine',1.56,-1.62,Math.PI/2,2.22,2.18,y0,'#673127',true);
+  },
+  // 紫菱洲楼下轩窗、屏帐。
+  zhuijin(g,dims) {
+    const {y0}=shell(g,dims);
+    gauzeBed(g,-3.2,-2.2,0,y0,'#b2a591');
+    partition(g,'wan',-1.66,-1.9,Math.PI/2,2.62,2.2,y0,'#64322a',true);
+    rest(g,2.76,y0,-1.45);
+    slot(g,'f_qinzhuo',-3.08,y0,2.56,Math.PI,S('f_qinzhuo'));
+  },
+  // 第四十九回，地炕上设矮几，留出东侧开门的一间。
+  luxue(g,dims) {
+    const {y0}=shell(g,dims,{floor:'earth',ceiling:null,wainscot:null});
+    openHut(g,dims,4);
+    const kang=put(g,new THREE.Group(),-3.46,y0,-1.47);
+    put(kang,box(4.6,0.39,1.88,straw()),0,0.195,0);
+    put(kang,box(4.57,0.045,1.85,timber()),0,0.4125,0);
+    teaSet(table(kang,0,0.435,0,1.12,0.63,0.28));
+    for(const side of [-1,1]) put(kang,box(0.87,0.094,0.61,straw()),side*1.22,0.482,0);
+    albums(table(g,4.56,y0,-1.69),0,0);
+  },
+  // 第三十八、四十回，竹案与隔水听琴。
+  ouxiang(g,dims) {
+    const {y0}=shell(g,dims,{wainscot:null});
+    teaSet(table(g,-3.4,y0,1.88,1.32,0.69,0.77,straw()));
+    albums(table(g,3.4,y0,1.88,1.32,0.69,0.77,straw()),0,0);
+    slot(g,'f_qinzhuo',-1.94,y0,-1.34,0,S('f_qinzhuo'));
+    slot(g,'f_quanyi',-1.94,y0,-2.26,0,S('f_quanyi'));
+  },
+  dicui(g,dims) {
+    const {y0}=shell(g,dims,{wainscot:null});
+    for(const side of [-1,1]) table(g,side*1.78,y0,-0.38,0.41,2.41,0.45);
+  },
+  // 第四十一回，佛龛、长明灯与蒲团。龛心用素莲形供器。
+  longcui(g,dims) {
+    const {y0}=shell(g,dims,{wainscot:null});
+    const altar=table(g,0,y0,-2.51,3,0.82,0.94);
+    put(altar,box(2.85,1.73,0.12,timber()),0,0.865,-0.32);
+    put(altar,box(3.16,0.086,0.76,timber()),0,1.76,-0.06);
+    const lamp=once('votive',()=>mat({color:'#ffbf67',glow:1.5}));
+    for(const s of [-1,1]){
+      put(altar,box(0.095,1.73,0.095,timber()),s*1.33,0.865,0.2);
+      vessel(altar,s*0.96,0.075,[[0.13,0],[0.036,0.06],[0.036,0.39],[0.12,0.46],[0,0.46]],gilt());
+      put(altar,new THREE.Mesh(new THREE.SphereGeometry(0.037,8,5),lamp),s*0.96,0.523,0.075).scale.y=1.8;
+      put(g,new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.37,0.105,24),straw()),s*1.18,y0+0.06,-0.52);
+    }
+    for(let j=0;j<12;j++) {
+      const a=j*Math.PI/6;
+      const petal=put(altar,new THREE.Mesh(new THREE.SphereGeometry(1,8,6),gilt()),Math.sin(a)*0.29,0.23,Math.cos(a)*0.29,a);
+      petal.scale.set(0.093,0.24,0.076); petal.rotateX(0.7);
+    }
+    vessel(altar,0,0,[[0.19,0],[0.27,0.17],[0.19,0.31],[0,0.33]],gilt());
+    slot(g,'ding',0,y0,-1.45,0,S('ding'));
+  },
+  chashi(g,dims) {
+    const {y0}=shell(g,dims,{wainscot:null});
+    scroll(g,'tea-room',-1.42,y0+1.51,-dims.d/2+.19,0,.54,1.04,{misty:true});
+    teaSet(table(g,-1.5,y0,-0.48));
+    slot(g,'f_quanyi',-1.51,y0,0.46,Math.PI,S('f_quanyi'));
+    slot(g,'f_muta',1.62,y0,-0.53,0,S('f_muta',{len:1.48}));
+  },
+  aojing(g,dims) {
+    const {y0}=shell(g,dims,{wainscot:null});
+    scroll(g,'aojing',-2.05,y0+1.33,-dims.d/2+.19,0,.78,1.26,{misty:true});
+    rest(g,-2.1,y0,-0.82);
+    albums(table(g,2.38,y0,-1.53),0,0,2);
+  },
+  jiayin(g,dims) {
+    const {y0}=shell(g,dims,{floor:'jinzhuan'});
+    for(const s of [-1,1]) rest(g,s*3.68,y0,-0.89);
+    scroll(g,'jiayin',0,y0+1.67,-3.55,0,1.1,2.05,{misty:true});
+  },
+  tubi(g,dims) {
+    for(const side of [-1,1]) teaSet(table(g,side*4.2,dims.platform,-1.75,1.52));
+  },
+  tuiwu(g,dims) {
+    const {y0}=shell(g,dims,{wainscot:null});
+    slot(g,'f_muta',-1.42,y0,-0.99,0,S('f_muta'));
+    albums(table(g,1.37,y0,-1.24),0,0,2);
+  },
+  liangfang(g,dims) {
+    const {y0}=shell(g,dims,{floor:'earth',ceiling:null,wainscot:null}); openHut(g,dims);
+    for(let i=0;i<4;i++) vessel(put(g,new THREE.Group(),i*1.17-1.755,y0,-1.66),0,0,
+      [[0.3,0],[0.43,0.47],[0.37,0.65],[0.32,0.69],[0.35,0.72],[0,0.72]],straw());
+  },
+  nongju(g,dims) {
+    const {y0}=shell(g,dims,{floor:'earth',ceiling:null,wainscot:null}); openHut(g,dims);
+    slot(g,'f_muta',-1.65,y0,-1.59,0,S('f_muta'));
+    teaSet(table(g,1.8,y0,-1.58,1.2,0.66,0.66,straw()));
+  },
+
   // 潇湘馆: 一明两暗；窗下案上设着笔砚；书架上磊着满满的书；湘帘
   xiaoxiang(g, dims) {
     const { w, d } = dims, bw = w / 3;
@@ -510,6 +764,8 @@ const ROOMS = {
     slot(g, 'f_quanyi', bw, y0, d / 2 - 1.55, 0, S('f_quanyi'));
     slot(g, 'f_shujia', bw - 0.6, y0, -d / 2 + 0.45, 0, S('f_shujia'));
     slot(g, 'f_shujia', bw + 0.6, y0, -d / 2 + 0.45, 0, S('f_shujia'));
+    // 第四十回，窗下坐读、茶盘奉茶。
+    teaSet(table(g,-4.15,y0,1.98,0.89,0.57,0.65));
     // west dark bay: her chair by the window and a bed
     slot(g, 'f_quanyi', -bw + 0.3, y0, d / 2 - 1.0, Math.PI * 0.85, S('f_quanyi'));
     gauzeBed(g, -bw, -d / 2 + 1.0, 0, y0, '#7fa08a', 1.9, 1.2);
@@ -535,6 +791,7 @@ const ROOMS = {
     slot(g, 'f_fopan', -w / 2 + 1.05, y0, -d / 2 + 0.92, 0, S('f_fopan'));
     slot(g, 'f_qing', -w / 2 + 2.3, y0, -d / 2 + 0.6, 0, S('f_qing'));
     // 东边便设着卧榻，拔步床上悬着葱绿双绣花卉草虫的纱帐
+    canopy(g,w/2-1.5,y0,-d/2+1.35,'#83a57c');
     slot(g, 'f_babuchuang', w / 2 - 1.5, y0, -d / 2 + 1.35, -Math.PI / 2, S('f_babuchuang'));
   },
 
@@ -590,8 +847,12 @@ const ROOMS = {
     // 玻璃大镜 in a zitan board wall (west inner bay)
     slot(g, 'f_jingzi', -bw, y0, -d / 2 + 0.64, Math.PI / 2, S('f_jingzi', { len: 1.65 }));
     // 最精致的床帐 (east inner bay) and the incense 鼎 with its cover
+    canopy(g,2*bw-0.2,y0,-d/2+1.4,'#9a3833');
     slot(g, 'f_babuchuang', 2 * bw - 0.2, y0, -d / 2 + 1.4, -Math.PI / 2, S('f_babuchuang'));
     slot(g, 'ding', bw * 0.6, y0, 0.6, 0, S('ding', { h: 0.55 }));
+    // 内间另设一案贮书，旁配宝玉的红帐。
+    albums(table(g,-6.8,y0,-2.86,1.72),0.41,0,5);
+    slot(g,'f_quanyi',-6.8,y0,-1.92,Math.PI,S('f_quanyi'));
     // 葱绿撒花软帘 on the small inner door
     // 挂在西侧隔断和多宝格之间，挽起帘脚让出中央通道。
     const curtain = mat({ map: gauzeTex('#648659'), transparent: true, opacity: 0.78,
@@ -642,7 +903,9 @@ const ROOMS = {
     put(t, box(1.0, 0.06, 1.0, wood), 0, 0.78, 0);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(t, box(0.07, 0.78, 0.07, wood), sx * 0.44, 0.39, sz * 0.44);
     for (const sz of [-1, 1]) { put(t, box(1.1, 0.05, 0.25, wood), 0, 0.45, sz * 0.8); for (const sx of [-1, 1]) put(t, box(0.05, 0.45, 0.2, wood), sx * 0.45, 0.225, sz * 0.8); }
-    put(g, t, 0.6, y0, -0.3);
+    const tray = put(t,new THREE.Group(),0,0.81,0);
+    teaSet(tray);
+    put(g, t, 1.37, y0, -0.3);
     // 蓑衣斗笠, 锄头 on the back wall
     const straw = mat({ color: '#9c8452', roughness: 1 });
     const cape = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 10, 1, true), straw); cape.scale.z = 0.45; put(g, cape, w / 2 - 1.2, y0 + 1.35, -d / 2 + 0.4);
@@ -710,10 +973,48 @@ const ROOMS = {
 
 export const ROOM_IDS = Object.keys(ROOMS);
 
+// Eye and target are relative to the finished floor; positions follow rotated side rooms.
+const VIEWS = {
+  xiaoxiang: ['潇湘馆 · 窗下书案', [2.08,1.47,-0.86], [3.67,1.07,1.96]],
+  qiushuang: ['秋爽斋 · 烟雨图', [1.82,1.54,1.67], [-3.32,1.26,-0.58]],
+  hengwu: ['蘅芜苑 · 雪洞清供', [-1.24,1.42,0.72], [1.29,1.03,-2.66]],
+  yihong: ['怡红院 · 玲珑板壁', [-0.6,1.47,1.57], [1.08,1.27,-3.22]],
+  daoxiang: ['稻香村 · 纸窗木榻', [0.08,1.42,1.73], [-3.72,0.81,-1.48]],
+  zhengdian: ['顾恩思义殿 · 雉尾掌扇', [0.18,1.55,2.85], [0,1.77,-3.75]],
+  liaofeng: ['暖香坞 · 惜春画稿', [-0.48,1.53,1.47], [-2.67,0.91,-0.66]],
+  zhuijin: ['缀锦楼 · 轩窗屏帐', [0,1.49,2.17], [-1.13,1.08,-2.17]],
+  luxue: ['芦雪广 · 地炕联诗', [1.5,1.41,1.33], [-3.32,0.77,-1.46]],
+  ouxiang: ['藕香榭 · 茶案琴席', [0.2,1.52,1.63], [-2.07,1,-1.16]],
+  dicui: ['滴翠亭 · 四面窗纱', [0,1.42,0.92], [0.67,1.05,-1.62]],
+  longcui: ['栊翠庵 · 长明灯', [0.64,1.54,1.68], [0,1.25,-2.36]],
+  chashi: ['东禅堂 · 烹茶', [0.32,1.24,0.52], [-1.58,0.86,-0.45]],
+  aojing: ['凹晶溪馆 · 对坐', [0.25,1.44,1.45], [-2.13,0.91,-0.84]],
+  jiayin: ['嘉荫堂 · 歇茶', [0,1.57,2.35], [-2.27,1.13,-1.37]],
+  tubi: ['凸碧山庄 · 望月', [0,1.54,1.36], [3.37,0.96,6.25]],
+  tuiwu: ['潇湘馆 · 后院退步', [1.1,1.41,0.89], [-1.42,0.78,-0.97]],
+  liangfang: ['稻香村 · 西厢粮瓮', [0,1.51,1.04], [0,0.63,-1.58]],
+  nongju: ['稻香村 · 东厢茶歇', [0.12,1.42,1.53], [-0.2,0.84,-1.65]],
+};
+
+export function interiorViews(root) {
+  root.updateWorldMatrix(true,true);
+  const result = {};
+  root.traverse(o => {
+    const id = o.userData.interiorRoom;
+    if (!VIEWS[id]) return;
+    const [title,eye,target] = VIEWS[id];
+    const world = ([x,y,z]) => new THREE.Vector3(x,y + o.userData.floorY,z).applyMatrix4(o.matrixWorld).toArray();
+    result[id] = { title, eye:world(eye), target:world(target) };
+  });
+  return result;
+}
+
 export function furnish(roomId, hallGroup, dims) {
   const f = ROOMS[roomId];
   if (!f) return null;
   const g = new THREE.Group(); g.name = 'interior-' + roomId;
+  g.userData.interiorRoom = roomId;
+  g.userData.floorY = dims.platform;
   hallGroup.add(g);
   f(g, dims);
   g.traverse((o) => { if (o.isMesh) { o.receiveShadow = true; o.castShadow = false; } });
@@ -759,9 +1060,25 @@ export async function placeInteriorModels(root, scene, camera, onLoaded) {
     obj.position.set(-c.x * k, -res.box.min.y * k, -c.z * k);
     const turn = new THREE.Group(); turn.rotation.y = -Math.PI / 2; turn.add(obj); // Tripo meshes face +x
     const holder = new THREE.Group(); holder.add(turn);
+    // 根据各家具实测包围盒落影。与柜、椅一道按距离隐藏，案上陈设不重复投地影。
+    if (sl.position.y === sl.parent.userData.floorY) {
+      const shadow = once('footprint-shadow', () => {
+        const [c,ctx]=canvas(64,64);
+        const grad=ctx.createRadialGradient(32,32,0,32,32,32);
+        grad.addColorStop(0,'rgba(0,0,0,0.54)');
+        grad.addColorStop(0.56,'rgba(0,0,0,0.33)');
+        grad.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=grad; ctx.fillRect(0,0,64,64);
+        return new THREE.MeshBasicMaterial({map:tex(c),transparent:true,depthWrite:false});
+      });
+      const shade=plane(size.z*k*1.45,size.x*k*1.55,shadow);
+      shade.rotation.x=-Math.PI/2;
+      put(holder,shade,0,0.018,0);
+      turn.position.y=0.012;
+    }
     sl.matrixWorld.decompose(holder.position, holder.quaternion, holder.scale);
     group.add(holder);
-    onLoaded?.();
+    onLoaded?.(holder,sl,size.z*k,size.x*k);
     return holder;
   }
   // Keep the room inspector eager. During walks, preload adjacent courts once

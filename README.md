@@ -6,6 +6,14 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R6 · 入室、登楼、随书游园
+
+[同景对照与游园图录](docs/r6/index.html) · [考据、修复与实测](docs/r6/README.md)
+
+- 「各处近看」和「游园设置」可进入 19 处厅堂与侧室。大观楼、含芳阁、缀锦阁可从梯下起步，沿两跑木梯步行登楼，也可直接抵达二层。
+- 「随书入景」可选七个情景。选「园中人物 → 纯园景」会同时收起人物与回目道具。按 H 收起游园界面。
+- 在本地预览网址后加 `?episode=moon` 进入秋夜联诗，或加 `?room=xiaoxiang` 查看潇湘馆书案。
+
 ## R5 · 四时游园与登楼
 
 [同景对照](docs/r5/index.html) · [实测与修复记录](docs/r5/README.md) · [自动巡检](loop/README.md)

@@ -126,6 +126,7 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
 </head>
 <body>
 <div id="app">
+  <button id="restore-hud" class="btn" hidden>显示界面</button>
   <div id="labels"></div>
   <header id="title" class="panel">
     <div class="seal" aria-hidden="true">紅<br>樓</div>
@@ -185,9 +186,17 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
   <label>渲染<select id="quality"><option value="mid">流畅</option><option value="high">高画质</option><option value="ultra">极致</option></select></label>
   <label>环境音与脚步<input id="volume" type="range" min="0" max="100" value="0"></label>
   <label>步行起伏<input id="stride" type="checkbox"></label>
-  <label>登楼远眺<select id="gallery"><option value="">选择二层回廊</option><option value="daguan">大观楼</option><option value="hanfang">含芳阁</option><option value="zhuijin">缀锦阁</option></select></label>
+  <label>园中人物<select id="scene-layer"></select></label>
+  <label>入室细看<select id="room"><option value="">选择居所或厅堂</option></select></label>
+  <label>登楼远眺<select id="gallery"><option value="">选择二层回廊</option><option value="daguan">大观楼</option><option value="hanfang">含芳阁</option><option value="zhuijin">缀锦阁</option><option value="daguan-foot">大观楼 · 梯下</option><option value="hanfang-foot">含芳阁 · 梯下</option><option value="zhuijin-foot">缀锦阁 · 梯下</option></select></label>
   <label>主题选景<select id="theme"><option value="">选择一处入景</option><option value="xiaoxiang">潇湘听雨</option><option value="yihong">怡红赏春</option><option value="ouxiang">藕香荷风</option><option value="tubi">凸碧秋暮</option><option value="longcui">踏雪寻梅</option><option value="paifang">元宵省亲</option></select></label>
-  <small>雪景采用冬季植被。摄影时可拖动构图，按 P 进入或退出，Esc 返回。</small>
+  <label>随书入景<select id="episode">
+    <option value="">按回目选择情景</option>
+    <option value="reading">宝黛共读</option><option value="flowers">黛玉葬花</option>
+    <option value="society">海棠诗社</option><option value="visit">刘姥姥游园</option>
+    <option value="feast">晓翠堂开宴</option><option value="tea">栊翠奉茶</option><option value="moon">凹晶联诗</option>
+  </select></label>
+  <small>按 H 隐藏游园界面。雪景采用冬季植被。摄影时可拖动构图，按 P 进入或退出，Esc 返回。</small>
   <footer><button class="btn" id="take-photo">进入摄影</button><button class="btn primary" id="return-garden">回到园中</button></footer>
 </dialog>
 </body>

@@ -1,3 +1,5 @@
+import { bakeRoomLight, lightRooms, setRoomDay } from './roomLight.js';
+import { towerStep, registerFurniture, clearOfFurniture } from './indoorWalk.js';
 import {bakeShelter,roofHeight} from './shelter.js';
 import {soundscape} from './soundscape.js';
 import {BokehPass} from 'three/examples/jsm/postprocessing/BokehPass.js';
@@ -25,7 +27,7 @@ import { buildWater } from './water.js';
 import { registerFlats, buildPlaces, flora, props, labels, collectColliders } from './places.js';
 import { buildFlora, setSeason } from './flora.js';
 import { placeProps } from './props.js';
-import { placeInteriorModels, setInteriorLight } from './interiors.js';
+import { interiorViews, placeInteriorModels, setInteriorLight } from './interiors.js';
 import { animatedTextures } from './places.js';
 import { snowUniform, snowifyScene, buildSnowfall } from './snow.js';
 import { initDynamics, updateDynamics } from './dynamics.js';
@@ -135,8 +137,8 @@ const TIMES = [
   // 昼: bright late-spring day with thin haze. Shadows are lit by a strong blue-grey sky fill (≈ 1/4–1/3 of
   // the sunlit level, colour around #8fafda…#97a3ba) with a little warm ground bounce; contrast comes from
   // the direct sun, not from a dark exposure.
-  { name: '昼', hdri: 'day', elev: 42, az: 40, sun: '#fff0dc', int: 9.0, sky: 0.24, exp: 1.12, sat: 0.5, haze: 0.34, ground: '#6d6a55', cloud: 0.5,
-    fogD: 0.0011, fogH: 9, fogS: 120, bd: 0.0012, env: 1.8, fill: ['#93a6c6', 0.7, '#6e6656'], water: ['#2e5a52', '#5f8f78'], grade: { sat: 1.1, vig: 0.12, grain: 0.015 } },
+  { name: '昼', hdri: 'day', elev: 42, az: 40, sun: '#fff0dc', int: 9.0, sky: 0.31, exp: 1.24, sat: 0.62, haze: 0.31, ground: '#6d6a55', cloud: 0.5,
+    fogD: 0.0011, fogH: 9, fogS: 120, bd: 0.0012, env: 1.8, fill: ['#93a6c6', 0.7, '#6e6656'], water: ['#2e5a52', '#5f8f78'], grade: { sat: 1.045, vig: 0.085, grain: 0.015 } },
   { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffa86e', int: 7.5, sky: 0.2, exp: 1.25, sat: 0.62, haze: 0.32, ground: '#5e5548', cloud: 0.6,
     fogD: 0.0013, fogH: 9, fogS: 120, bd: 0.0015, env: 0.6, fill: ['#7f97c4', 0.22], fogCool: 0.45, wk: 0.25,
     water: ['#26363a', '#46585a'], grade: { sat: 0.95, vig: 0.13, grain: 0.02 } },
@@ -147,7 +149,7 @@ const TIMES = [
   // 第四十五回「秋窗风雨夕」: 黄昏后连绵秋雨，满园湿透，各处掌灯 — the overcast HDRI at dusk level
   { name: '雨', hdri: 'overcast', elev: 9, az: 230, sun: '#8d96a2', int: 0.05, sky: 0.075, exp: 2.3, sat: 0.4, haze: 0.85, ground: '#4a4a46', rain: true, cloud: 1.0, tint: '#d4e0f0',
     fogD: 0.011, fogH: 7, fogS: 0, bd: 0.004, fill: ['#5f7aa6', 0.12], water: ['#05090a', '#0c1213'], grade: { sat: 0.9, satLo: 0.5, redKeep: 0.8, cool: 0.75, vig: 0.12, grain: 0.03 } },
-  { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.014, exp: 2.6, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, tint: '#b8c6ff',
+  { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.021, exp: 2.78, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, fill: ['#9eb4d8',.06,'#62554a'], tint: '#b8c6ff',
     fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#03060a', '#080d11'], grade: { sat: 0.9, satLo: 0.65, redKeep: 0.8, cool: 0.35, vig: 0.12, grain: 0.03 } },
 ];
 const query=new URLSearchParams(location.search);
@@ -206,7 +208,7 @@ function applyTime(i) {
     water.material.uniforms.uSkyHor.value.copy(st.horizon).convertLinearToSRGB();
     renderer.shadowMap.needsUpdate = true;
   };
-  skyReady = skySys.set({ id: HDRI[t.hdri], sunDir: dir, skyLevel: t.sky, ground: groundL.clone(), tint: t.tint }, onSky);
+  skyReady = skySys.set({ id: HDRI[t.hdri], sunDir: dir, skyLevel: t.sky, skyGain: i===0 ? 1.65 : 1, ground: groundL.clone(), tint: t.tint }, onSky);
   wetUniform.value = t.rain ? 1 : 0;
   if (rain) { rain.visible = !!t.rain; rain.material.uniforms.uBright.value = 0.11 / t.exp * 1.4; }
   // lamps: building lanterns + doorway spill (rain / nights); 元宵 brightest
@@ -231,6 +233,10 @@ function applyTime(i) {
   MAT.lantern.color.copy(MAT.lantern.userData.dayColor).multiplyScalar(t.night || t.rain ? 0.12 : 1);
   if (fengdeng) fengdeng.setLevel(t.rain ? 1 : t.yuanxiao ? 1 : t.night ? 0.8 : 0);
   setWindowGlow(t.yuanxiao ? 0.8 : t.night ? 0.35 : t.rain ? 0.45 : i === 1 ? 0.06 : 0);
+  people?.stage.reset();
+  setRoomDay(t.night ? .28 : t.rain ? .54 : 1);
+  if(gradePass)gradePass.uniforms.uContrast.value=i===0?.105:.18;
+  if(gradePass)gradePass.uniforms.uToe.value=i===0?.012:.05;
   setInteriorLight(!!(t.night || t.rain), !!t.yuanxiao);
   snowUniform.value = t.snow ? 1 : 0;
   $('light').selectedIndex=i;
@@ -320,6 +326,11 @@ placesRoot.add(buildSigns());
 scene.add(placesRoot);
 const colliders = collectColliders(placesRoot);
 bakeShelter(placesRoot);
+bakeRoomLight(placesRoot);
+const rooms=interiorViews(placesRoot);
+placesRoot.traverse(o=>{
+  if(o.userData.tableSize) registerFurniture(o,null,...o.userData.tableSize);
+});
 const bridges = buildBridges(), bankRocks = buildBankRocks();
 scene.add(bridges, bankRocks);
 let lanternField = null, fieldGlow = null, buildingGlow = null;
@@ -399,12 +410,19 @@ placesRoot.traverse(o => {
   if (spec?.id) galleries.set(spec.id, {...spec, world:o.matrixWorld.clone(), local:o.matrixWorld.clone().invert()});
 });
 const batched = batch(placesRoot);
+// Patch only hall interiors. The roof, garden wall and ornamental trees
+// have no need for the additional irradiance sampler.
+placesRoot.traverse(o=>{if(o.userData.interiorRoom)lightRooms(o)});
 scene.add(batched);
 const grass = buildGrass(renderer, terrain, [batched, bridges, bankRocks]);
 scene.add(grass);
 grassRef = grass;
 let furniture;
-placeInteriorModels(placesRoot, scene, camera, () => {
+placeInteriorModels(placesRoot, scene, camera, (holder,slot,width,depth) => {
+  if(holder) {
+    lightRooms(holder);
+    registerFurniture(holder,slot,width,depth);
+  }
   renderer.shadowMap.needsUpdate = true;
 }).then(group => { furniture = group; });
 lanternField = buildLanternField();
@@ -583,6 +601,7 @@ addEventListener('blur', stopInput);
 addEventListener('keydown', e => {
   if (!lens.hidden && e.code==='Escape') { togglePhoto(); return; }
   if (busy() || e.altKey || e.metaKey || e.ctrlKey || e.target.matches?.('input,textarea,select')) return;
+  if (!e.repeat && e.code==='KeyH' && lens.hidden){toggleHud();return}
   if (!e.repeat && e.code==='KeyP') {togglePhoto();return}
   if (!lens.hidden && !/^(Key[WASD]|Arrow)/.test(e.code)) return;
   if (e.code === 'KeyF' && !e.repeat) { mode === 'walk' ? $('b-orbit').click() : setMode('walk'); return; }
@@ -631,10 +650,17 @@ function leaveGallery(){
   $('descend').hidden=true;
 }
 $('gallery').onchange=e=>{
-  const level=galleries.get(e.target.value);
+  const [id,foot]=e.target.value.split('-');
+  const level=galleries.get(id);
   if(!level) return;
   settings.close();
   e.target.value='';
+  if(foot){
+    const {a,sign,front}=level.stair;
+    const at=new THREE.Vector3(a*sign,0,front+1.25).applyMatrix4(level.world);
+    const aim=new THREE.Vector3(a*sign,3.2,front-3).applyMatrix4(level.world);
+    return setWalkPose(at.x,walkMap.floor(at.x,at.z)+EYE,at.z,aim.x,aim.y,aim.z);
+  }
   // Look down the gaps between the three towers and the rear of the hall.
   const main=level.id==='daguan';
   const x=main?-8.6:0;
@@ -768,8 +794,26 @@ function viewFor(p, dist) {
 
 // ---------------------------------------------------------------- info card
 const PLACE = Object.fromEntries(L.places.map((p) => [p.id, p]));
+function enterRoom(id){
+  const room=rooms[id];
+  if(!room)return;
+  settings.close();
+  const [x,y,z]=room.eye;
+  const floor=walkMap.floor(x,z);
+  const h=floor!==null && Math.abs(floor+EYE-y)<.5 ? floor+EYE : y;
+  setWalkPose(x,h,z,...room.target);
+}
+for(const [id,room] of Object.entries(rooms))$('room').add(new Option(room.title,id));
+$('room').onchange=e=>{enterRoom(e.target.value);e.target.value=''};
+const indoor=document.createElement('optgroup');
+indoor.label='入室细看';
+for(const [id,room] of Object.entries(rooms))indoor.append(new Option(room.title,'room-'+id));
 for (const p of L.places) $('destinations').add(new Option(p.name.split('·')[0], p.id));
+$('destinations').append(indoor);
 $('destinations').onchange = e => {
+  if(e.target.value.startsWith('room-')){
+    enterRoom(e.target.value.slice(5));e.target.value='';e.target.blur();return;
+  }
   const p = PLACE[e.target.value];
   if (!p) return;
   e.target.value = '';
@@ -796,6 +840,20 @@ function showCard(p) {
   detail.textContent = '近看细部';
   detail.onclick = () => enterPlace(p, true);
   c.append(visit, detail);
+  const connected={tuiwu:'xiaoxiang',liangfang:'daoxiang',nongju:'daoxiang',chashi:'longcui'};
+  for(const [id,room] of Object.entries(rooms)){
+    if((connected[id]||id)!==p.id)continue;
+    const inside=document.createElement('button');
+    inside.className='btn visit';
+    inside.textContent='入室 · '+room.title.split(' · ').at(-1);
+    inside.onclick=()=>enterRoom(id);
+    c.append(inside);
+  }
+  const view=document.createElement('button');
+  view.className='btn visit';
+  view.textContent='俯看全景';
+  view.onclick=()=>{setMode('orbit');flyTo(viewFor(p));c.hidden=true};
+  c.append(view);
   c.hidden = false;
   c.querySelector('.close').onclick = () => (c.hidden = true);
 }
@@ -1070,7 +1128,7 @@ function renderReflection() {
   if (!need) { reflLast.time = null; return; }
   const stable = shift < 1e-6 && turn < 1e-5;
   const smallMotion = shift < 0.085**2 && turn < 0.015;
-  const interval = stable ? (wetOn ? 5 : 3) : smallMotion ? 2 : 1;
+  const interval = stable ? (wetOn ? 9 : 7) : smallMotion ? 3 : 1;
   if (!changed && ++reflLast.n < interval) {
     if (wr && wr.tex.value) wr.k.value = wetOn ? 1 : 0;
     return;
@@ -1138,6 +1196,22 @@ $('theme').onchange=e=>{
   const [season,light]=themes[id];
   chosenSeason=season;setTime(light);enterPlace(PLACE[id],true);
 };
+const scenesByTime={
+  reading:['spring',0],flowers:['spring',0],society:['autumn',0],visit:['autumn',0],
+  feast:['autumn',0],tea:['autumn',0],moon:['autumn',5],
+};
+function showEpisode(id){
+  if(!Object.hasOwn(scenesByTime,id)||!people)return;
+  settings.close();
+  chosenSeason=scenesByTime[id][0];
+  setTime(scenesByTime[id][1]);
+  people.perform(id);
+}
+$('episode').onchange=e=>{showEpisode(e.target.value);e.target.value=''};
+function toggleHud(){
+  $('restore-hud').hidden=!document.body.classList.toggle('immersive');
+}
+$('restore-hud').onclick=toggleHud;
 let oldFov=50,wasPlaying=false;
 function focusPhoto(){
   const focal=$('focal').valueAsNumber,focus=$('focus').valueAsNumber;
@@ -1198,19 +1272,20 @@ function walkFrame(dt) {
     const { x, z } = camera.position;
     const dx = (c * side - s * forward) * speed, dz = (-s * side - c * forward) * speed;
     const move = (u, v) => {
-      if(gallery){
-        // Separate upper-floor collision ring. Keep the ground route and
-        // its height samples independent of the overlapping gallery.
-        const q=new THREE.Vector3(x+u,walk.eyeY,z+v).applyMatrix4(gallery.local);
-        const edge=Math.max(Math.abs(q.x)-gallery.w/2,Math.abs(q.z)-gallery.d/2);
-        if(edge<-.02 || edge>.54) return false;
+      const next=towerStep(galleries,gallery,x+u,z+v,walk.eyeY-EYE);
+      if(next===false)return false;
+      if(next){
+        gallery=next.level;
+        $('descend').hidden=false;
         camera.position.x=x+u; camera.position.z=z+v;
+        walk.eyeY=next.foot+EYE;
         return true;
       }
+      if(gallery)leaveGallery();
       const [xx, zz] = collide(x + u, z + v, 0.33);
       if (Math.abs(xx) > 178 || zz < -148 || zz > 160) return false;
       const floor = walkMap.floor(xx, zz);
-      if (floor === null || floor + EYE - walk.eyeY > 0.52) return false;
+      if (floor === null || Math.abs(floor + EYE - walk.eyeY) > 0.52 || !clearOfFurniture(xx,floor,zz)) return false;
       camera.position.x = xx;
       camera.position.z = zz;
       walk.eyeY = floor + EYE;
@@ -1240,6 +1315,7 @@ function tick() {
   if (snowfall.visible) snowfall.userData.update(dt, now / 1000, camera);
   if (rain.visible) rain.userData.update(dt, camera);
   lanternLights.update(dt, camera);
+  people?.stage.light(lanternLights.pool);
   gradePass.uniforms.uT.value = now / 1000;
   if (busy()) stopInput();
   else if (flight) {
@@ -1267,6 +1343,7 @@ function tick() {
     bob=Math.sin(gait*8.26)*.009; pos.y+=bob;
   }
   ambience.update(pos,camera.rotation.y,moved,adaptation,weather,$('season').value);
+  bankRocks.userData.update(pos);
   furniture?.userData.update();
   people?.update(dt);
   updateLabels();
@@ -1286,6 +1363,8 @@ propsReady.then(group => {
   renderer.shadowMap.needsUpdate = true;
   snowifyScene(scene);
   const initialMode = new URLSearchParams(location.search).get('mode');
+  if(query.has('episode'))showEpisode(query.get('episode'));
+  if(query.has('room'))enterRoom(query.get('room'));
   if(initialMode==='photo')togglePhoto();
   if (initialMode === 'walk') setMode('walk');
   if (initialMode === 'guide') $('b-guide').click();
@@ -1314,4 +1393,4 @@ function frameStats() {
   return { calls: frameInfo.calls, triangles: frameInfo.triangles, p5: pct(0.05), p50: pct(0.5), p95: pct(0.95), sat: +(satSum / n).toFixed(3) };
 }
 // _dbg: perf probes for the loop harness (toggle AO / bloom / MSAA from page.evaluate)
-window.__dgy = { roofHeight, get quality(){return quality}, get season(){return $('season').value}, guide, walkMap, collide, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };
+window.__dgy = { rooms, galleries, enterRoom, clearOfFurniture, get gallery(){return gallery?.id}, roofHeight, get quality(){return quality}, get season(){return $('season').value}, guide, walkMap, collide, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };

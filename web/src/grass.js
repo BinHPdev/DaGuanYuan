@@ -38,7 +38,7 @@ function gridTextures(terrain) {
 // Top-down orthographic pass: r = world-space height of the highest surface, g = 1 where anything was drawn.
 function occlusionTexture(renderer, occluders, W, D) {
   const res = 4; // texels per metre
-  const rt = new THREE.WebGLRenderTarget(W * res, D * res, { type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
+  const rt = new THREE.WebGLRenderTarget(W * res, D * res, { type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
   const cam = new THREE.OrthographicCamera(-W / 2, W / 2, D / 2, -D / 2, 1, 400);
   cam.position.set(0, 200, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
   const s = new THREE.Scene();
@@ -111,7 +111,7 @@ function instanced({ pos, idx }, n, seed) {
 
 const COMMON = /* glsl */`
   uniform sampler2D uGround, uMask, uOcc, uCanopy;
-  uniform float uGSnow, uGWet;
+  uniform float uGSnow, uGWet, uGrassSeason;
   uniform vec4 uGrid;   // W, D, nx, nz
   uniform float uTile, uFade0, uFade1, uTime, uWind;
   uniform vec4 uBounds; // xmin, xmax, zmin, zmax (garden wall)
@@ -156,7 +156,10 @@ function grassMaterial(u, mode) {
         float bankK = smoothstep(0.3, 0.75, m0.y);            // wet bank toward water: sedge-like, taller and darker
         keep *= 1.0 - smoothstep(0.92, 1.0, m0.y) * 0.8;
         keep *= step(0.55, gy);                               // under water
-        keep *= 1.0 - step(0.5, o0.g) * step(gy + 0.04, o0.r); // buildings, paving, bridges, rocks
+        // Filtered occupancy is fractional on the outer 25 cm of a stone or slab.
+        // Restore unpremultiplied height, then taper both the blade and its lateral reach.
+        float obstacle = smoothstep(0.025, 0.48, o0.g) * smoothstep(0.01, 0.065, o0.r / max(0.001, o0.g) - gy);
+        keep *= 1.0 - obstacle;
         // ground cover, not a carpet: grass grows in tussocks and drifts, thins out under tree canopies
         float can = texture2D(uCanopy, (gP + 0.5 * uGrid.xy) / uGrid.xy).r;
         keep *= 1.0 - smoothstep(0.2, 0.7, can) * 0.85;
@@ -164,9 +167,9 @@ function grassMaterial(u, mode) {
         float clump = gNoise(gP * 0.55 + 11.0) * 0.55 + gNoise(gP * 2.3) * 0.45;
         ${flower ? `
         float fl = 0.08 + smoothstep(0.55, 0.75, gNoise(gP * 0.21 + 7.0));   // flowers come in drifts
-        keep *= step(aRnd.x, fl * 0.45) * (1.0 - step(0.02, uGSnow));
+        keep *= step(aRnd.x, fl * (uGrassSeason < 1.5 ? 0.45 : 0.06)) * (1.0 - step(0.02, uGSnow)) * (1.0 - step(2.5, uGrassSeason));
         float gh = (0.14 + 0.14 * aRnd.y) * keep;
-        float gw = 0.045 + 0.025 * aRnd.w;` : `
+        float gw = (0.045 + 0.025 * aRnd.w) * keep;` : `
         // ---- one clump of 3–5 blades: which blade this vertex belongs to, and that blade's own randoms
         float bi = position.z;
         float bh1 = gHash(aRnd.xy * 91.7 + bi * 1.37), bh2 = gHash(aRnd.zw * 53.1 + bi * 2.91), bh3 = gHash(aRnd.yz * 17.3 + bi * 4.13);
@@ -181,7 +184,7 @@ function grassMaterial(u, mode) {
         float clearing = min(distance(gP, vec2(147.1, -109.25)), distance(gP, vec2(166.3, -96.0)));
         gh *= mix(0.12, 0.78, smoothstep(0.8, 3.9, clearing + patchN * 0.55));
         gh *= 1.0 + bankK * (0.84 + 0.64 * aRnd.z);
-        gh *= 1.0 - 0.75 * uGSnow;   // buried in snow
+        gh *= (1.0 - 0.75 * uGSnow) * (uGrassSeason > 2.5 ? 0.52 : 1.0);   // buried in snow
         gh *= keep;
         float gw = ${far ? '(0.09 + 0.05 * bh2) * (0.7 + 0.3 * keep)' : '(0.024 + 0.018 * bh2) * (0.6 + 0.4 * keep)'};
         `}
@@ -220,9 +223,9 @@ function grassMaterial(u, mode) {
         float rise = gh * (1.0 - cos(a)) / max(flop * 1.45, 1e-3);
         float up = gh * sin(a) / max(flop * 1.45, 1e-3);
         gWorld = vec3(gP.x, gy, gP.y)
-          + out3 * (0.07 * bh2 + rise)
+          + out3 * (0.07 * bh2 * keep + rise)
           + vec3(0.0, up, 0.0)
-          + side * position.x * gw * (1.0 + 0.3 * t * flop)         // the blade twists flatter as it falls
+          + side * position.x * gw * min(1.0, 3.0 * keep) * (1.0 + 0.3 * t * flop)         // the blade twists flatter as it falls
           + vec3(0.6, 0.0, 0.35) * sway * t * t * gh * 2.0;
         // normals mostly to the sky (a meadow shades as a soft surface), a little along the blade's facing
         gN = normalize(mix(side * 0.25 + out3 * 0.2, vec3(0.0, 1.0, 0.0), 0.8));
@@ -234,7 +237,8 @@ function grassMaterial(u, mode) {
         vec3 straw = base * vec3(1.5, 1.28, 0.88);                  // withered blades and ends
         float dryTip = smoothstep(0.55, 1.0, t) * step(0.75, bh2) * (0.5 + 0.5 * aRnd.w);
         vGCol = mix(root, tip, smoothstep(0.0, 0.9, t));
-        vGCol = mix(vGCol, straw, max(dryTip * 0.5, dead * 0.85)) * (0.92 + 0.16 * bh1);
+        float dry = uGrassSeason > 2.5 ? 0.9 : (uGrassSeason > 1.5 ? 0.28 + patchN * 0.52 : 0.0);
+        vGCol = mix(vGCol, straw * vec3(1.12, 0.94, 0.89), max(dry, max(dryTip * 0.5, dead * 0.85))) * (0.92 + 0.16 * bh1);
         vGCol = mix(vGCol, vGCol * vec3(0.72, 0.8, 0.72), bankK * 0.7);
         ${far ? 'vGCol = mix(vGCol, base * vec3(0.95, 0.97, 0.92), smoothstep(uFade0 * 0.85, uFade1, dist) * 0.8);   // far blades melt into the ground colour' : ''}
         vGCol *= 1.0 - 0.22 * uGWet;   // rain: darker, no sheen

@@ -1,3 +1,4 @@
+import { plumTree, plumBlossoms } from './plum.js';
 import { paths } from './paths.js';
 import { bindPhenology } from './seasonalFlora.js';
 import { clearLanding, clearHall, herbBed, reedBed, crownLevel, bambooHeight } from './planting.js';
@@ -13,13 +14,14 @@ let seed = 12345;
 
 // ---------------------------------------------------------------- wind
 // Shared uniforms (uTime advanced by dynamics.js) and per-material sway parameters.
-export const floraUniforms = { uTime: { value: 0 }, uWind: { value: 1 } };
+export const floraUniforms = { uGrassSeason: { value: 0 }, uTime: { value: 0 }, uWind: { value: 1 } };
 // Positions of flowering trees / flower beds, consumed by dynamics.js (petals, butterflies).
 export const floraInfo = { blossoms: [], flowerSpots: [] };
 let season = 'spring', applySeason;
 export function setSeason(value) {
   if (!['spring', 'summer', 'autumn', 'winter'].includes(value) || value === season) return;
   season = value;
+  floraUniforms.uGrassSeason.value = ['spring', 'summer', 'autumn', 'winter'].indexOf(value);
   applySeason?.(season);
 }
 
@@ -298,7 +300,7 @@ function broadleafTexture(kind = 'leaf') {
 }
 
 // Blossom cluster: small five-petal flowers in loose bunches on bare twigs.
-// plum: grey values (tinted red by the vertex colour). The others carry their own colour:
+// Plum has its own flower texture in plum.js.
 //   apricot 杏 — white petals flushed pink at the base, red calyx, deep pink-red buds (粉白带红晕)
 //   peach 桃 — pink petals, darker centre;  haitang 西府海棠 — rose-pink outside, paler inside, many red buds;
 //   pear 梨 — white with dark anthers.
@@ -315,20 +317,21 @@ const BLOSSOM_PAL = {
 // darker petal undersides first, so each bunch has depth.
 const BLOSSOM_LEAF = { haitang: [[112, 132, 78], 2], pear: [[124, 146, 84], 2], peach: [[110, 136, 80], 1] };
 function blossomTexture(kind) {
+  if (kind === 'plum') return (LEAF_TEX['b-plum'] ||= bledTexture(plumBlossoms()));
   if (LEAF_TEX['b-' + kind]) return LEAF_TEX['b-' + kind];
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
-  const plum = kind === 'plum', pal = BLOSSOM_PAL[kind], lf = BLOSSOM_LEAF[kind];
+  const pal = BLOSSOM_PAL[kind], lf = BLOSSOM_LEAF[kind];
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
   const rgb = ([r, gg, b], f = 1) => `rgb(${Math.min(255, r * f) | 0},${Math.min(255, gg * f) | 0},${Math.min(255, b * f) | 0})`;
-  const nB = plum ? 7 : 5 + Math.floor(Math.random() * 2);
+  const nB = 5 + Math.floor(Math.random() * 2);
   const bunches = [];
   for (let i = 0; i < nB; i++) {
     const a = (i / nB) * Math.PI * 2 + R(-0.4, 0.4), d = i === 0 ? R(0, 16) : R(44, 72);
-    bunches.push([128 + Math.cos(a) * d, 128 + Math.sin(a) * d, plum ? R(16, 24) : R(30, 42)]);
+    bunches.push([128 + Math.cos(a) * d, 128 + Math.sin(a) * d, R(30, 42)]);
   }
   // twig stubs: from each bunch toward the card edge (pale, thin)
-  g.strokeStyle = plum ? 'rgb(92,70,60)' : 'rgb(150,132,112)'; g.lineWidth = plum ? 1.8 : 1.1;
+  g.strokeStyle = 'rgb(150,132,112)'; g.lineWidth = 1.1;
   for (const [bx, by] of bunches) {
     const a = Math.atan2(by - 128, bx - 128) + R(-0.5, 0.5), l = R(18, 40);
     g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(bx + Math.cos(a + 0.3) * l * 0.5, by + Math.sin(a + 0.3) * l * 0.5, bx + Math.cos(a) * l, by + Math.sin(a) * l); g.stroke();
@@ -342,24 +345,15 @@ function blossomTexture(kind) {
       g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(L0 * 0.32, L0 * 0.3, L0 * 0.22, L0 * 0.8, 0, L0); g.bezierCurveTo(-L0 * 0.22, L0 * 0.8, -L0 * 0.32, L0 * 0.3, 0, 0); g.fill();
       g.restore();
     }
-    const nf = plum ? 7 + Math.floor(Math.random() * 4) : 22 + Math.floor(Math.random() * 12);
+    const nf = 22 + Math.floor(Math.random() * 12);
     const fl = [];
     for (let k = 0; k < nf; k++) { const a = R(0, 6.28), d = Math.sqrt(Math.random()) * br * 0.8; fl.push([bx + Math.cos(a) * d, by + Math.sin(a) * d, d / br]); }
     fl.sort((p, q) => q[2] - p[2]); // outer (further back) first, centre on top
     for (const [px, py, dd] of fl) {
-      const fr = (plum ? R(4.5, 6.0) : R(7.0, 10.0)) * (1 - 0.2 * dd);
-      const bud = Math.random() < (pal ? pal.budP * 0.7 : 0.2) * (0.4 + dd);
+      const fr = R(7.0, 10.0) * (1 - 0.2 * dd);
+      const bud = Math.random() < pal.budP * 0.7 * (0.4 + dd);
       g.save(); g.translate(px, py); g.rotate(R(0, 6.28));
-      if (!pal) {
-        const v = Math.floor(R(205, 250));
-        if (bud) { g.fillStyle = `rgb(${v - 30},${v - 30},${v - 30})`; g.beginPath(); g.arc(0, 0, fr * 0.45, 0, 7); g.fill(); }
-        else {
-          g.fillStyle = `rgb(${v - 40},${v - 40},${v - 40})`; g.beginPath(); g.arc(0, 0, fr * 1.0, 0, 7); g.fill();
-          g.fillStyle = `rgb(${v},${v},${v})`;
-          for (let q = 0; q < 5; q++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, fr * 0.52, fr * 0.44, fr * 0.52, 0, 0, 7); g.fill(); }
-          g.fillStyle = 'rgba(255,214,130,0.95)'; g.beginPath(); g.arc(0, 0, fr * 0.24, 0, 7); g.fill();
-        }
-      } else if (bud) {
+      if (bud) {
         g.fillStyle = rgb(pick(pal.bud), R(0.9, 1.05)); g.beginPath(); g.ellipse(0, 0, fr * 0.38, fr * 0.52, 0, 0, 7); g.fill();
       } else {
         const col = pick(pal.petal);
@@ -572,7 +566,7 @@ function cards(r, color, x, y, z, sy = 1, n = 34, size = 1.0, hang = false, shel
 }
 
 // Species: trunk [h, r, bark tint, lean], canopy lobes [r, leaf colour, x, y, z, sy], card texture.
-// fl = blossom cards {c: colour, k: share of the card count, s: size}; noLeaf: blossoms on bare wood (红梅).
+// fl = blossom cards {c: colour, k: share of the card count, s: size}.
 const SPEC = {
   // flowering shrubs as leaf + blossom clusters (蔷薇/宝相, 牡丹, 芍药, 荼蘼, 木香)
   rose: { t: [0.3, 0.03, '#4a3a26'], lobes: [[0.55, '#4b7a30', 0, 0.55, 0, 0.8], [0.3, '#b8384a', 0.22, 0.85, 0.12, 0.7], [0.28, '#e08a9c', -0.22, 0.8, -0.15, 0.7]], tex: 'blossom', n: 16, size: 0.9, shrub: true },
@@ -596,7 +590,7 @@ const SPEC = {
   },
   peach: { t: [2.0, 0.2], lobes: [[1.6, '#66804a', 0, 2.8, 0], [1.2, '#6c864d', 0.9, 2.5, 0.4], [1.1, '#5f7a45', -0.8, 2.6, -0.3]], tex: 'small', n: 30, leafK: 0.6, fl: { c: '#ffffff', k: 1.4, s: 0.95, kind: 'peach' } },
   apricot: { t: [2.2, 0.2], lobes: [[1.8, '#6c8450', 0, 3.0, 0], [1.4, '#728a54', 1, 2.7, 0.5], [1.3, '#66804a', -0.9, 2.8, -0.5]], tex: 'small', n: 30, leafK: 0.25, fl: { c: '#fff4f4', k: 2.2, s: 1.05, kind: 'apricot' } },
-  plum: { t: [1.8, 0.18, '#a08e84', 0.2], lobes: [[1.3, '#c4243b', 0.3, 2.6, 0, 0.8], [1.0, '#d73a50', -0.6, 2.3, 0.4, 0.8], [0.9, '#b51d33', 0.8, 2.1, -0.4, 0.8]], tex: 'small', n: 34, noLeaf: true, twigs: 9, fl: { c: '#cf3048', k: 1.0, s: 0.9 } },
+  plum: { fl: { kind: 'plum' } },
   // 成荫: broad, full crowns; a dark core inside each lobe keeps them from looking see-through
   pine: { t: [4.5, 0.32, '#c4ae9c', 0.05], lobes: [[2.9, '#2f4c32', 0.4, 5.6, 0, 0.5], [2.5, '#36553a', -1.5, 4.6, 0.6, 0.5], [2.2, '#2a4630', 1.5, 6.6, -0.5, 0.5], [1.8, '#31503a', -0.2, 7.5, 0.2, 0.5], [2.2, '#2d4a33', 0.9, 4.2, 1.2, 0.45]], tex: 'needle', n: 40, core: 0.5 },
   wutong: { t: [4.5, 0.32, '#d2d8c0'], lobes: [[3.6, '#5f8a3c', 0, 6.3, 0, 0.85], [2.8, '#6c9646', 2.2, 5.5, 0.9, 0.85], [2.8, '#557e36', -2.1, 5.7, -0.8, 0.85], [2.4, '#5a8439', 0.4, 5.2, -2.0, 0.8]], tex: 'leaf', n: 54, core: 0.55 },
@@ -673,6 +667,7 @@ function haitangFringe(anchor, bark, wood, leaf, flower) {
   }
 }
 function treeTemplate(sp) {
+  if (sp === SPEC.plum) return plumTree(tubeAlong);
   const [h, r, bark = '#cfc6b8', lean = 0] = sp.t;
   const wood = [], core = [], leaf = [], flower = [];
   if (sp.shrub) {
@@ -686,27 +681,18 @@ function treeTemplate(sp) {
   }
   wood.push(trunk(h, r, bark, lean));
   for (const [lr, col, x, y, z, sy = 1] of sp.lobes) {
-    const forkY = h * 0.75, forkX = lean * forkY * forkY / h;
-    if (sp === SPEC.haitang) {
+    // Vary the crotch height along the trunk. The first leader covers the cut end.
+    const forkY = h * (x === sp.lobes[0][2] && z === sp.lobes[0][4] ? 0.93 : 0.73 + 0.11 * Math.sin(x * 3.1 + z));
+    const forkX = lean * forkY * forkY / h;
+    if (sp === SPEC.haitang || sp.fl || sp === SPEC.generic || sp === SPEC.wutong || sp === SPEC.mulberry) {
       const root = new THREE.Vector3(forkX, forkY, 0), tip = new THREE.Vector3(x * 0.8, y - lr * sy * 0.3, z * 0.8);
       const elbow = root.clone().lerp(tip, 0.6).add(new THREE.Vector3(-z * 0.1, 0.28, x * 0.1));
-      wood.push(tubeAlong([root, elbow, tip], r * 0.54, r * 0.26, 7, bark));
-      if (Math.hypot(x, z) > 1) haitangFringe(tip, bark, wood, leaf, flower);
+      wood.push(tubeAlong([root, elbow, tip], r * 0.54, r * 0.26, sp === SPEC.haitang ? 7 : 5, bark));
+      if (sp === SPEC.haitang && Math.hypot(x, z) > 1) haitangFringe(tip, bark, wood, leaf, flower);
     } else wood.push(limb(forkX, forkY, 0, x * 0.8, y - lr * sy * 0.3, z * 0.8, r * 0.5, bark));
-    if (sp.noLeaf) {
-      // 红梅: bare, angular branches carry the flowers — show the wood
-      for (let k = 0; k < (sp.twigs || 6); k++) {
-        const a = rnd() * Math.PI * 2, l = lr * (0.6 + rnd() * 0.5);
-        const x0 = x * 0.8, y0 = y - lr * sy * 0.3, z0 = z * 0.8;
-        const x1 = x0 + Math.cos(a) * l, y1 = y0 + (0.2 + rnd() * 0.7) * l, z1 = z0 + Math.sin(a) * l;
-        wood.push(limb(x0, y0, z0, x1, y1, z1, r * 0.22, bark));
-        if (rnd() < 0.7) wood.push(limb(x1, y1, z1, x1 + Math.cos(a + 0.8) * l * 0.5, y1 + l * 0.35, z1 + Math.sin(a + 0.8) * l * 0.5, r * 0.1, bark));
-      }
-    } else {
-      // dark inner mass: the crown reads as solid shade, light only through its outer gaps
-      if (!sp.fl || sp.core) core.push(blob(lr * (sp.core || 0.3), desat(col, 0.35).multiplyScalar(0.34).getStyle(), x, y, z, sy * 0.9));
-      leaf.push(cards(lr * 1.05, col, x, y, z, sy, Math.round((sp.n || 44) * (sp.fl ? 1.1 : 1) * (sp.leafK ?? 1)), sp.size || 1.15, false, 0));
-    }
+    // dark inner mass: the crown reads as solid shade, light only through its outer gaps
+    if (!sp.fl || sp.core) core.push(blob(lr * (sp.core || 0.3), desat(col, 0.35).multiplyScalar(0.34).getStyle(), x, y, z, sy * 0.9));
+    leaf.push(cards(lr * 1.05, col, x, y, z, sy, Math.round((sp.n || 44) * (sp.fl ? 1.1 : 1) * (sp.leafK ?? 1)), sp.size || 1.15, false, 0));
     if (sp.fl) flower.push(blossomClusters([lr, col, x, y, z, sy], sp.fl.c, Math.round((sp.n || 44) * sp.fl.k * 1.5), lr * 0.62 * sp.fl.s, wood, r, bark));
   }
   return {
@@ -1047,6 +1033,20 @@ function buildCanopyMap(buckets) {
   groundUniforms.uCanopy.value = t;
 }
 
+// 潇湘馆，竹丛遮映院墙，两侧夹路，避开曲廊、阶前、泉沟和石桥。
+const bambooCourt = L.places.find(p => p.id === 'xiaoxiang');
+const bambooGallery = [[-1.5, 15], [-6, 9], [-6, 3], [-4, 1.2]];
+const bambooBrook = [[5.8, -2.5], [5.6, 1.2], [3.5, 3], [5, 6], [8.5, 7.5], [9.5, 11], [7, 14], [10.5, 16.2]];
+function clearBamboo(x, z) {
+  const a = x - bambooCourt.x, b = z - bambooCourt.z;
+  const wall = Math.max(Math.abs(a) - bambooCourt.w / 2, Math.abs(b) - bambooCourt.d / 2);
+  if (Math.abs(wall) < 0.75) return false;
+  if (wall > 0) return b < 17 || Math.abs(a) > 3.35;
+  return !(Math.abs(a) < 7.3 && b < 2.55) && polyDist(a, b, bambooGallery) > 1.95 &&
+    polyDist(a, b, bambooBrook) > 0.78 && Math.hypot(a - 5, b - 9) > 1.45 &&
+    Math.hypot(a - 4.8, b - 5.77) > 1.4 && Math.hypot(a, b - 17) > 4.1;
+}
+
 export function buildFlora(requests, exclusions) {
   floraInfo.blossoms.length = floraInfo.flowerSpots.length = LODS.length = 0;
   lodCam = null;
@@ -1065,9 +1065,14 @@ export function buildFlora(requests, exclusions) {
   const trees = new Map();
   function emit(type, x, z, { y, scale = 1, onTop = 0 } = {}) {
     const tree = LAND_TREE.has(type);
-    if (y == null && !onTop && type !== 'haitang' && pathNear(x,z) < (tree ? 1.68 : type === 'reed' ? 1.9 : 1.16)) return;
+    const clearance = y == null && !onTop ? pathNear(x, z) : Infinity;
+    if (type !== 'haitang' && clearance < (tree ? 1.68 : type === 'reed' ? 1.9 : 1.16)) return;
     let yaw = rnd() * Math.PI * 2;
     if (y == null && !clearLanding(x, z)) return;
+    // Avoid disrupting the seeded scatter elsewhere: filter after consuming yaw.
+    if (type === 'bamboo' && !clearBamboo(x, z)) return;
+    if (tree && scale > 0.56 && type !== 'haitang' && type !== 'plum' &&
+        clearance < Math.min(3.8, 1.3 + 0.54 * CROWN[type] * scale)) return;
     if (tree) {
       if (!clearHall(x, z) || Math.abs(z) > L.bounds.z[1] - 1) return;
       // Reserve trunk space, allowing the upper crowns to interlock. Designed
@@ -1546,7 +1551,7 @@ function bambooMeshes(mats) {
     m.decompose(p, q, s);
     // each culm leans its own way (a few degrees), heights/diameters vary per culm
     const a = rnd() * Math.PI * 2; ax.set(Math.cos(a), 0, Math.sin(a));
-    tilt.setFromAxisAngle(ax, rnd() * 0.12);
+    tilt.setFromAxisAngle(ax, rnd() * (Math.abs(p.x - bambooCourt.x) < 15 ? 0.075 : 0.12));
     // Stagger the shorter courtyard shoots under the mature outer bamboo.
     const sc = bambooHeight(p.x, p.z) * (0.8 + rnd() * 0.2 + 0.35 * (s.x - 0.8));
     p.y -= 0.05;
@@ -1764,14 +1769,23 @@ function bareWood(sp, trunkGeo) {
   const parts = [trunkGeo], bark = sp.t[2] || '#cfc6b8';
   for (const [r, , x, y, z, sy = 1] of sp.lobes) {
     const base = new THREE.Vector3(x * 0.8, y - r * sy * 0.3, z * 0.8);
-    const n = sp === SPEC.outer ? 3 : 5;
-    for (let k = 0; k < n; k++) {
-      const a = k * 2.4 + x + z, h = 0.68 + 0.34 * Math.sin(k * 4.2 + z);
-      const tip = base.clone().add(new THREE.Vector3(Math.cos(a) * r * 0.88, h * r * sy, Math.sin(a) * r * 0.88));
-      const fork = base.clone().lerp(tip, 0.56).add(new THREE.Vector3(0.12 * Math.sin(a), 0.12 * r, 0.12 * Math.cos(a)));
-      const twig = fork.clone().add(new THREE.Vector3(Math.cos(a + 0.8) * r * 0.42, r * sy * 0.46, Math.sin(a + 0.8) * r * 0.42));
-      parts.push(tubeAlong([base, fork, tip], r * 0.023, 0.006, 3, bark));
-      if (sp !== SPEC.outer) parts.push(tubeAlong([fork, twig], r * 0.01, 0.004, 3, bark));
+    const distant = sp === SPEC.outer;
+    const angle = Math.atan2(z, x) + 0.65 * Math.sin(x + y);
+    const offset = (point, a, length, height) => point.clone().add(
+      new THREE.Vector3(Math.cos(a) * length * r, height * r * sy, Math.sin(a) * length * r));
+    // Two bends before the first division, then alternate rising lateral shoots.
+    // The distant boundary trees have no tertiary wood.
+    for (let k = 0; k < (distant ? 2 : 3); k++) {
+      const a = angle + k * 2.39, bend = 0.48 * Math.sin(3.51 * a + y);
+      const turn = offset(base, a, 0.23, 0.16 + 0.12 * Math.sin(a));
+      const fork = offset(turn, a + bend, 0.21, 0.22);
+      const elbow = offset(fork, a - 0.35, 0.27, 0.17 + 0.12 * Math.cos(a));
+      const tip = offset(elbow, a + 0.51, 0.13, 0.26);
+      parts.push(tubeAlong(distant ? [base, fork, tip] : [base, turn, fork, elbow, tip], r * 0.023, 0.004, 3, bark));
+      if (distant) continue;
+      const joint = offset(fork, a + 1.24, 0.29, 0.16);
+      parts.push(tubeAlong([fork, joint, offset(joint, a + 0.97, 0.19, 0.29)], r * 0.012, 0.003, 3, bark));
+      parts.push(tubeAlong([elbow, offset(elbow, a - 0.84, 0.2, 0.21)], r * 0.006, 0.002, 3, bark));
     }
   }
   return mergeGeometries(parts);

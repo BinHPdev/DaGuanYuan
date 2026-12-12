@@ -1,3 +1,4 @@
+import {stageChapters} from './storyProps.js';
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
 import { stories, homeScenes, exchanges, poemGuests } from './stories.js';
@@ -13,6 +14,8 @@ function pool(x,z) {
   return [-36+x*Math.cos(.3)+z*Math.sin(.3), heightAt(-36,-62)+.55, -62-x*Math.sin(.3)+z*Math.cos(.3)];
 }
 const cast = {
+  miaoyu: {action:'奉老君眉',angle:-2.15},
+  xifeng: {action:'晓翠堂理席',angle:-1.02},
   tanchun: { action:'蕉下结社', angle:-1.05 },
   xiangyun: { action:'临水联诗', angle:-.73 },
   daiyu_read:   { action: '同读西厢', at: [148.6, 0, -109.1], angle: -0.58 },
@@ -31,21 +34,31 @@ function button(label, fn, style = 'btn') {
 
 export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }) {
   const actors = [];
-  const reader = group.children.find(o => o.userData.model === 'daiyu_read');
-  // Clone before binding. The three readers must never share a skeleton or material tint.
-  if (reader) for (const id of ['tanchun','xiangyun']) {
-    const guest = reader.clone(true);
-    guest.userData.model = id;
+  // Each costume has its own proportions and rig. Clone the unbound base first.
+  for (const [id,base,height] of [['tanchun','daiyu_read',1.34],['xiangyun','daiyu_read',1.25],
+    ['miaoyu','yahuan_tray',1.62],['xifeng','yahuan_tray',1.69]]) {
+    const template = group.children.find(o => o.userData.model === base);
+    if (!template) continue;
+    const guest = template.clone(true);
+    const ratio = height / template.userData.height;
+    // Scale the model, not the holder, so bone offsets remain in metres.
+    for (const child of guest.children) {
+      child.scale.multiplyScalar(ratio);
+      child.position.multiplyScalar(ratio);
+    }
+    Object.assign(guest.userData,{model:id,height});
     group.add(guest);
   }
   for (const [id, role] of Object.entries(cast)) {
     const root = group.children.find(o => o.userData.model === id);
     if (!root) continue;
+    if (id === 'miaoyu') root.position.set(45.5,heightAt(45.5,35.3)+.08,35.3);
+    if (id === 'xifeng') root.position.set(101,heightAt(101,-11)+.08,-11);
     if (id === 'tanchun') root.position.set(101, heightAt(101,-17.55)+.08, -17.55);
     if (id === 'xiangyun') root.position.set(...pool(3.2,3.72));
     if (role.at) root.position.set(...role.at);
     if (id === 'daiyu_read') root.position.y = heightAt(root.position.x, root.position.z);
-    if (id === 'yahuan_tray') root.position.y = heightAt(97.1, 66) + 0.05;
+    if (id === 'yahuan_tray') root.position.y = heightAt(97.1, 66) + 0.08;
     root.rotation.y = role.angle - Math.PI / 2;
     const pose = rigPerson(root, id, root.userData.height);
     root.traverse(o => { if (o.isMesh) o.userData.noSnow = true; });
@@ -59,14 +72,17 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
     actors.push({ id, role, root, pose, story, time: 0, turn: 0,
       original: { role, story, position: root.position.clone() } });
   }
+  const stage=stageChapters(group,actors);
   const layers = {
-    scenes: ['原著片段', ['baoyu_read','daiyu_burial','baochai_fan','jiamu','liulaolao','yahuan_tray','tanchun','xiangyun']],
-    home: ['日常起居', ['baoyu_read','daiyu_read','baochai_fan','yahuan_tray']],
+    scenes: ['原著片段', ['baoyu_read','daiyu_burial','baochai_fan','jiamu','liulaolao','yahuan_tray','tanchun','xiangyun','miaoyu','xifeng']],
+    home: ['日常起居', ['baoyu_read','daiyu_read','baochai_fan','yahuan_tray','tanchun','miaoyu']],
     reading: ['第二十三回 · 宝黛共读', ['baoyu_read','daiyu_read']],
     flowers: ['第二十七回 · 葬花与扑蝶', ['daiyu_burial','baochai_fan']],
     visit: ['第四十回 · 刘姥姥游园', ['jiamu','liulaolao']],
     society: ['第三十七回 · 海棠诗社', ['tanchun','baoyu_read']],
     moon: ['第七十六回 · 凹晶联诗', ['xiangyun','daiyu_read']],
+    feast: ['第四十回 · 晓翠堂开宴', ['xifeng','liulaolao']],
+    tea: ['第四十一回 · 栊翠奉茶', ['miaoyu','jiamu']],
     off: ['纯园景', []],
   };
   let layer = 'scenes', visible = true;
@@ -87,6 +103,7 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
   let active = null, near = null;
   function display(value) {
     layer = value;
+    selection.value=value;
     lastShadow = 0;
     line.hidden = true;
     elapsed = 0;
@@ -103,10 +120,20 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
       if (h) {
         a.role = h;
         const [x,z] = h.at;
-        root.position.set(x,heightAt(x,z)+0.045,z);
-        a.story = { ...original.story, place:h.place, chapter:'第十七回 · 园景', quote:h.quote, greeting:h.greeting,
+        root.position.set(x,heightAt(x,z)+(['miaoyu','tanchun','baoyu_read'].includes(id) ? .08 : .045),z);
+        a.story = { ...original.story, place:h.place, chapter:h.chapter || '第十七回 · 园景', quote:h.quote, greeting:h.greeting,
           appearance:id === 'daiyu_read' ? '在潇湘馆竹影下坐读。' : original.story.appearance,
           choices: [{ask:h.ask,reply:h.reply,follow:[{ask:h.follow,reply:h.answer}]}] };
+      }
+      if (layer === 'feast' && id === 'liulaolao') {
+        a.role = {action:'举箸取笑',angle:-2.12};
+        a.story = poemGuests.feast;
+        root.position.set(101,heightAt(101,-9.25)+.08,-9.25);
+      }
+      if (layer === 'tea' && id === 'jiamu') {
+        a.role = {action:'入庵品茶',angle:-1.05};
+        a.story = poemGuests.tea;
+        root.position.set(45.5,heightAt(45.5,33.65)+.08,33.65);
       }
       if (layer === 'society' && id === 'baoyu_read') {
         a.role = { action:'限韵咏海棠', angle:-2.09 };
@@ -118,11 +145,20 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
         a.story = poemGuests.moon;
         root.position.set(...pool(3.2,5.15));
       }
-      root.rotation.y = a.role.angle - Math.PI / 2;
+      // Keep the two hostesses turned three-quarters towards the visitor lane.
+      a.hostess = id==='miaoyu' || id==='xifeng';
+      root.rotation.y = a.role.angle - Math.PI / 2 + (a.hostess?Math.PI:0);
     }
+    stage.change(layer);
     renderer.shadowMap.needsUpdate = true;
     near = null; talk.hidden = true;
   }
+  const selection=$('scene-layer');
+  for(const [id,[title]] of Object.entries(layers))selection.add(new Option(title,id));
+  selection.onchange=()=>{
+    display(selection.value);
+    try{ localStorage.setItem(settingsKey,layer) }catch{}
+  };
   display(layer);
   panel.onclose = () => { active = null; keys.clear(); };
   panel.onclick = e => {
@@ -158,9 +194,10 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
       if (!a.root.visible) continue;
       const b = button('', () => visit(a), 'option');
       b.dataset.person = a.id;
-      b.innerHTML = '<strong>' + a.story.name + '</strong>　' + a.role.action + '<br><small>' + a.story.place + '</small>';
+      b.innerHTML = '<strong>' + a.story.name + '</strong>' + a.role.action + '<br><small>' + a.story.place + '</small>';
       list.append(b);
     }
+    list.className = 'cast-grid';
     panel.append(list);
   }
   function visit(a) {
@@ -180,8 +217,14 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
     if (a.id === 'tanchun' || layer === 'society') {
       px = 98.65; pz = z; floor = heightAt(px,pz)+.08;
     }
+    if (a.id === 'daiyu_burial') {
+      px=x-2.1; pz=z+1.27; floor=heightAt(px,pz);
+    }
     if (a.id === 'baochai_fan' && layer !== 'home') floor = 0.6;
     if (a.id === 'jiamu' || a.id === 'liulaolao') { px = 0; pz = 77.45; floor = 2; }
+    if (a.id === 'xifeng' || layer === 'feast' || a.id === 'miaoyu' || layer === 'tea') {
+      px = x - 2.35; pz = z; floor = heightAt(px,pz) + .08;
+    }
     if (a.id === 'yahuan_tray') { px = 99.6; pz = z - 0.45; floor = heightAt(px, pz); }
     setWalkPose(px, floor + 1.6, pz, x, y + a.root.userData.height * 0.67, z);
   }
@@ -198,6 +241,15 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
     }
     if (!node && a.resume) panel.append(button('接着上回说 · ' + a.resume.ask, () => converse(a, a.resume), 'option'));
     if (node) panel.append(button('另问一事', () => converse(a), 'option'));
+    const cue = exchanges[layer];
+    if (cue) {
+      const partner = actors.find(b => b !== a && b.root.visible);
+      if (partner) {
+        const swap = button('问问' + partner.story.name, () => converse(partner), 'option');
+        swap.dataset.partner = partner.id;
+        panel.append(swap);
+      }
+    }
     panel.insertAdjacentHTML('beforeend', '<details><summary>对白为拟写 · 展开原文与形象考据</summary><blockquote>' + s.quote + '</blockquote><small>' + s.appearance + '</small></details>');
     panel.querySelector('.option')?.focus({preventScroll:true});
   }
@@ -243,6 +295,7 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
         const t = a.time % 24, forward = t < 12, leg = t % 12;
         const progress = Math.min(leg / 8, 1);
         p.z = 66 + 6 * (forward ? progress : 1 - progress);
+        p.y = heightAt(p.x, p.z) + 0.08;
         if (leg < 8 && !pause) phase = leg * 2 * Math.PI * 0.85;
         if (d < 15 && !pause && leg < 8 && a.time - lastShadow > 0.25) {
           renderer.shadowMap.needsUpdate = true;
@@ -253,9 +306,10 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
         root.rotation.y += turn(goal - root.rotation.y) * (1 - Math.exp(-6 * dt));
       }
       if (d > 55) continue;
-      const yaw = Math.atan2(v.x, v.z) - root.rotation.y - Math.PI / 2;
+      const forward = root.rotation.y + Math.PI / 2 - (a.hostess?Math.PI:0);
+      const yaw = Math.atan2(v.x, v.z) - forward;
       const other = speaker && (pair[0] === a ? pair[1] : pair[0]).root.position;
-      const partner = other && turn(Math.atan2(other.x-p.x,other.z-p.z)-root.rotation.y-Math.PI/2);
+      const partner = other && turn(Math.atan2(other.x-p.x,other.z-p.z)-forward);
       const target = speaker ? clamp(partner,-.48,.48) : pause ? clamp(turn(yaw), -0.53, 0.53) : 0.12 * Math.sin(a.time * 0.65 + role.angle);
       a.turn = THREE.MathUtils.damp(a.turn, target, 5, dt);
       a.voice = Math.max(0, a.voice-dt);
@@ -273,5 +327,11 @@ export function setupPeople({ group, camera, mode, keys, setWalkPose, renderer }
       if (talk.textContent !== text) talk.textContent = text;
     }
   }
-  return { update, get layer() { return layer; }, get busy() { return panel.open; } };
+  const episodes={reading:'baoyu_read',flowers:'daiyu_burial',visit:'liulaolao',society:'tanchun',feast:'xifeng',tea:'miaoyu',moon:'xiangyun'};
+  function perform(id){
+    if(!Object.hasOwn(episodes,id))return;
+    const actor=actors.find(a=>a.id===episodes[id]);
+    if(actor){display(id);visit(actor);}
+  }
+  return { update, perform, stage, get layer() { return layer; }, get busy() { return panel.open; } };
 }

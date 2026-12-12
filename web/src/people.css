@@ -29,3 +29,8 @@ body:has(#encounter[open]) :is(#tools,#title,#minimap,#walkpad,#hint,#labels,#ca
 #scene-line{position:absolute;bottom:26%;left:50%;transform:translateX(-50%);width:max-content;max-width:min(520px,84vw);box-sizing:border-box;padding:9px 18px;border-radius:4px;background:#10201cdf;color:#fff8e9;font:16px/1.65 var(--f-body);pointer-events:none}
 #scene-line small{color:#e0bf8d;font:12px/1.5 var(--f-ui)}
 @media(max-width:720px){#scene-line{bottom:calc(200px + env(safe-area-inset-bottom));font-size:14px}}
+#encounter .cast-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#encounter .cast-grid .option{margin:0;font-size:14px;padding:8px}
+#encounter .cast-grid strong{display:block;font:19px var(--f-display);letter-spacing:.06em}
+#encounter .cast-grid small{font-size:12px}
+@media(max-width:380px){#encounter .cast-grid{grid-template-columns:1fr}}

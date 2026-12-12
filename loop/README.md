@@ -71,3 +71,10 @@ dev server 热更新导致页面重载时，run.mjs 会自动等待场景重新�
 单跑可用 `node loop/experience.mjs http://localhost:5293/`，网址换成本地预览地址。脚本以无人物的秋日自动漫步开场，检查四处屋面高度、六个主题、三处登楼横移及下楼、摄影 PNG 下载和清屏，再切到 390 × 844 视口走一段导览。数据及照片保存在 `runs/experience-*/`。视口测试不代表真机性能。移动帧间隔包含换景后的资源加载，和固定机位的帧率分开解读。
 
 `npm run loop:craft -- --once` 会把本轮各项结果写入 `runs/latest-check.json`。若 changedDuringRun 为 true，请等待新构建复查完成。自动测试不替代对原著、构图和材质的人工复核。
+
+## R6 原文、室内与登楼检查
+
+- 根目录运行 `node loop/evidence.mjs`，按人物配置声明的回目，逐字搜索标为原文的引用，打印章节及行号。此项独立于浏览器。
+- 运行 `node loop/inside.mjs http://localhost:5293/` 可单独检查室内、实体木梯和按回目选景。网址换成当前预览地址。脚本对 19 个落点检查走面、墙体、落地家具和亮度，再模拟键盘实际经过三座楼的梯段、平台、回廊并返回。另检查七次选景是否进入正确人物层并出现交谈入口。截图及 report.json 在 runs/inside-*。
+- web 目录的 `npm run loop:craft` 在摄影检查后、固定机位测试前串行运行 inside.mjs。检查状态按 guide、people、experience、inside、images 分开记录。images 表示完成拍摄并通过程序错误检查，性能未达标的项目另见对应 audit.json。运行监听只在构建结果变化后触发，不自动改代码、提交或发布。
+- 在根目录运行 `node loop/stairs.mjs` 无需打开浏览器。它对三座楼各沿左、中、右三条路线往返，每 3.5 厘米以内采样，检查步高、两处转弯、回廊与下楼，同时验证旋转家具的碰撞方向。使用 web 的 three 依赖。

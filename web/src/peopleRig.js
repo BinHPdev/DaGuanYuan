@@ -1,3 +1,4 @@
+import { wardrobe } from './peopleWardrobe.js';
 import * as THREE from 'three';
 
 // Measurements on the eight Tripo meshes, in fractions of the original bounding height.
@@ -19,11 +20,12 @@ const smooth = THREE.MathUtils.smoothstep;
 // glTF quantisation transform and placement scale into metres in the holder's frame.
 export function rigPerson(root, model, height) {
   const poet = model === 'tanchun' || model === 'xiangyun';
+  const hostess = model === 'xifeng' || model === 'miaoyu';
   const source = root.getObjectByProperty('isMesh', true);
-  if (!source || (!poet && !fit[model])) return () => {};
-  const [neck, cx, headScale, waist, reach] = fit[poet ? 'daiyu_read' : model];
+  if (!source || (!poet && !hostess && !fit[model])) return () => {};
+  const [neck, cx, headScale, waist, reach] = fit[poet ? 'daiyu_read' : hostess ? 'yahuan_tray' : model];
   const fan = model === 'baochai_fan', hoe = model === 'daiyu_burial';
-  const tray = model === 'yahuan_tray', broom = model === 'yahuan_sweep';
+  const tray = hostess || model === 'yahuan_tray', broom = model === 'yahuan_sweep';
   const reader = poet || model.endsWith('_read');
   const standing = tray || hoe || fan || broom;
   const stretch = (1 - (1 - neck) * headScale) / neck;
@@ -58,6 +60,7 @@ export function rigPerson(root, model, height) {
   const ids = new THREE.Uint16BufferAttribute(new Uint16Array(position.count * 4), 4);
   const weights = new THREE.Float32BufferAttribute(new Float32Array(position.count * 4), 4);
   const v = new THREE.Vector3();
+  let lowest = Infinity;
   for (let i = 0; i < position.count; i++) {
     const { x, y, z } = v.fromBufferAttribute(position, i).applyMatrix4(local).divideScalar(height);
     // Exclude the fan and flower hoe from neck motion even where they cross the face in profile.
@@ -83,7 +86,29 @@ export function rigPerson(root, model, height) {
       px = pivot + dx * Math.cos(roll) - py * Math.sin(roll) + side * 0.047 * sole;
       py = dx * Math.sin(roll) + py * Math.cos(roll) + (side < 0 ? 0.004 : 0.018) * sole;
     }
-    pos.setXYZ(i, px * height, py * height, (neckZ + (z - neckZ) * width) * height);
+    let pz = neckZ + (z - neckZ) * width;
+    if (poet || hostess) {
+      const above = smooth(y,neck-.03,neck+.08);
+      const widthRatio = { tanchun:.89, xiangyun:1.08, miaoyu:.93, xifeng:.95 }[model];
+      const coat = smooth(y,.2,.43)*(1-smooth(y,.52,.64));
+      pz *= 1 + above*(widthRatio-1) + coat*(model==='xiangyun'?.12:-.04);
+      // Flatten the old side buns for the close-fitting head cloth.
+      if (hostess && Math.abs(pz)>.072) {
+        const k = smooth(y,.79,.87)*(model==='miaoyu'?.9:.5);
+        pz -= Math.sign(pz)*(Math.abs(pz)-.072)*k;
+      }
+      if (hostess && py<.47) {
+        // Keep the underlying short skirt within the pleated over-robe.
+        const limit=.187-.066*smooth(py,.05,.43);
+        const ratio=Math.min(1,limit/Math.max(.001,Math.hypot(px+.09,pz)));
+        px=-.09+(px+.09)*ratio;
+        pz*=ratio;
+      }
+      if (model==='xiangyun') px += .024*smooth(y,.4,.8);
+      if (model==='tanchun') px -= .013*smooth(y,.4,.8);
+    }
+    lowest = Math.min(lowest,py);
+    pos.setXYZ(i,px*height,py*height,pz*height);
     v.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
     v.y *= width / (y > neck ? rise : stretch);
     if (roll) v.set(v.x * Math.cos(roll) - v.y * Math.sin(roll), v.y * Math.cos(roll) + v.x * Math.sin(roll), v.z);
@@ -108,12 +133,26 @@ export function rigPerson(root, model, height) {
       weights.setXYZW(i, 1 - body, body * (1 - skull - grip), body * skull, body * grip);
     }
   }
+  // Pitch correction on the tea bearer's shoes can move the sole by about 1 cm.
+  if (tray) for (let i=0;i<pos.count;i++) pos.setY(i,pos.getY(i)-lowest*height);
   geo.setAttribute('position', pos);
   geo.setAttribute('normal', nor);
   geo.setAttribute('skinIndex', ids);
   geo.setAttribute('skinWeight', weights);
   geo.computeBoundingSphere();
-  const material = poet ? source.material.clone() : source.material;
+  if (poet || hostess) wardrobe(model,head,base,height);
+  const material = poet || hostess ? source.material.clone() : source.material;
+  if (hostess) {
+    const dyes = new THREE.Float32BufferAttribute(new Float32Array(position.count*3),3);
+    const dye = new THREE.Color(model==='miaoyu'?'#879895':'#ec5361');
+    for (let i=0;i<position.count;i++) {
+      const y = pos.getY(i)/height, x = pos.getX(i)/height;
+      const k = smooth(y,.19,.39)*(1-smooth(y,.72,.81))*(1-smooth(x,.02,.105));
+      dyes.setXYZ(i,1+k*(dye.r-1),1+k*(dye.g-1),1+k*(dye.b-1));
+    }
+    geo.setAttribute('color',dyes);
+    material.vertexColors = true;
+  }
   if (poet) {
     // Colour only the bodice and lower skirt. Leave faces, manuscripts and stools intact.
     const colors = new THREE.Float32BufferAttribute(new Float32Array(position.count * 3), 3);
@@ -191,6 +230,26 @@ export function rigPerson(root, model, height) {
     if (model === 'jiamu') {
       head.rotation.z -= .052 * emphasis;
       head.rotation.x += .03*Math.sin(t*.6);
+    }
+    if (model==='xiangyun') {
+      spine.rotation.z += .08 * emphasis;
+      head.rotation.x += .055*Math.sin(t*1.7);
+      hands.rotation.z += .09*emphasis;
+    }
+    if (model==='tanchun') {
+      spine.rotation.z += .025;
+      hands.position.y += height * .021*smooth(Math.sin(t*.72),.42,.97);
+    }
+    if (model==='miaoyu') {
+      const offer = smooth(Math.sin(t*.69),.24,.9) * (1-speaking);
+      spine.rotation.z -= .078*offer;
+      head.rotation.z -= .06*offer;
+      hands.position.y += height*.022*offer;
+    }
+    if (model==='xifeng') {
+      spine.rotation.y += .14*Math.sin(t*.94)*(1-speaking);
+      head.rotation.x -= .08*emphasis;
+      head.rotation.z += .05 * emphasis;
     }
     if (tray) {
       // Keep the tray level as weight shifts from one foot to the other.

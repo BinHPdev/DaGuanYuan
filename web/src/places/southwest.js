@@ -38,6 +38,7 @@ B.xiaoxiang = (p, g, lv) => {
   slab.position.set(4.8, 0.205, 5.77); slab.rotation.y = 0.49;
   slab.userData.walkSlab = { w: 1.68, d: 1.04, h: 0.13 }; g.add(slab);
   back.position.set(6, 0, -d / 2 + 4); g.add(collide(back));
+  furnish('tuiwu', back, { w: 6, d: 4, h: 2.8, platform: 0.4 });
   addFlora(p, 'pear', -7, -d / 2 + 5, 2, 2);
   addFlora(p, 'banana', -0.6, -d / 2 + 4, 3, 1.25);
   // 后院墙下忽开一隙，得泉一派，开沟仅尺许，灌入墙内，绕阶缘屋至前院，盘旋竹下而出
@@ -112,8 +113,9 @@ B.daoxiang = (p, g) => {
   const main = hut(0, -8, 11);
   furnish('daoxiang', main, { w: 11, d: 5.5, h: 2.7, platform: 0.3 });
   A.addPlaque(main, '稻香村', { y: 2.3, z: 3.3, width: 2.6, bg: '#4a3a24', fg: '#e3d3a2' });
-  hut(-12, -2, 7, Math.PI / 2);
-  hut(12, 0, 7, -Math.PI / 2);
+  const wing = { w: 7, d: 5.5, h: 2.7, platform: 0.3 };
+  furnish('liangfang', hut(-12, -2, 7, Math.PI / 2), wing);
+  furnish('nongju', hut(12, 0, 7, -Math.PI / 2), wing);
   // 两溜青篱
   g.add(A.fence([[-w / 2 - 3, d / 2 + 2], [-4, d / 2 + 3], [-2, d / 2 + 8]], { mat: BAMBOO.fence }));
   g.add(A.fence([[w / 2 + 3, d / 2 + 2], [4, d / 2 + 3], [2, d / 2 + 8]], { mat: BAMBOO.fence }));

@@ -13,6 +13,7 @@ const fall = {
 const spring = [1, 1, 1];
 function palette(type, season) {
   if (season === 'spring') return spring;
+  if (type === 'vines' && (season === 'winter' || season === 'autumn')) return [0.8, 1.08, 0.9]; // 愈冷逾苍翠
   if (evergreen.has(type)) {
     if (season === 'winter') return [0.75, 0.84, 1.01];
     if (season === 'autumn') return [1.08, 0.95, 0.86];

@@ -140,6 +140,7 @@ B.liaofeng = (p, g) => {
   collide(g.add(A.enclosure(w, d, { h: 3.2, gateW: 3 })) && g.children.at(-1));
   const gh = A.gateHouse({ w: 3, d: 2.2, plaque: '蓼風軒' }); gh.position.z = d / 2; g.add(gh);
   const main = A.hall({ w: 10, d: 6, h: 3.3, bays: 3, roofType: 'juanpeng', plaque: '暖香塢', paint: 'su', lattice: 'bubujin' }); main.position.z = -4; g.add(collide(main));
+  furnish('liaofeng', main, { w: 10, d: 6, h: 3.3, platform: 0.6 });
   addFlora(p, 'plum', 5.4, 3, 1, 0.2);
   addFlora(p, 'plum', 8.2, 5.5, 1, 0.2);
   label(p, 10);
@@ -151,6 +152,7 @@ B.aojing = (p, g) => {
   // piles and turn its entry steps towards the higher western bank.
   const apron = 0.55;
   h.position.y = apron; g.add(collide(h));
+  furnish('aojing', h, { w: 8, d: 5, h: 2.9, platform: 0.5 });
   function slab(x, y, z, w, d, thickness) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, thickness, d), MAT.stone);
     m.position.set(x, y - thickness / 2, z);
@@ -186,6 +188,7 @@ B.tubi = (p, g) => {
     g.add(step);
   }
   moonFeast(h);
+  furnish('tubi', h, { w: 12, d: 7, h: 3.6, platform: 0.6 });
   // Keep the ridge pines clear of the open hall and its moon-viewing terrace.
   for (const [x, z] of [[-11,-3],[-8,-9],[-3,-12],[3,-10],[9,-8],[12,-2]])
     addFlora(p, 'pine', x, z, 1, 0.45);
@@ -198,6 +201,7 @@ B.jiayin = (p, g) => {
   // pond, with a stone 月台 before it; the hill path to 凸碧山庄 starts at its west end.
   const h = A.hall({ w: 15, d: 7.5, h: 3.7, bays: 5, roofType: 'xieshan', plaque: p.plaque, paint: 'su', lattice: 'bubujin', lanterns: 'palace', platform: 0.75, platMat: MAT.stone });
   h.position.z = -2.4; g.add(collide(h));
+  furnish('jiayin', h, { w: 15, d: 7.5, h: 3.7, platform: 0.75 });
   // 月台: dressed-stone terrace one step below the hall platform, coursed blocks round its edge
   const K = masonry();
   const tw = 11, td = 4.2, ty = 0.55, tz = 3.6;
