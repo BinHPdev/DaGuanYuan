@@ -214,6 +214,7 @@ export function buildBankRocks() {
     E.set((rnd() - 0.5) * 0.35, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.35); Q.setFromEuler(E);
     S.set(s * (0.85 + rnd() * 0.4), s * flat * (0.75 + rnd() * 0.5), s * (0.85 + rnd() * 0.4));
     P.set(x, y, z);
+    if (paths.some(path => polyDist(x,z,path) < 1.2 + s * 1.12)) return;
     buckets[v].push(M.compose(P, Q, S).clone());
   };
   const FOOT = { zhengdian: 36, zhengmen: 12, paifang: 8, longcui: 14, tubi: 10 }; // building footprints without w/d in layout

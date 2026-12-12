@@ -14,12 +14,14 @@ export function buildWalkMap(places, roots, colliders) {
   for (const root of roots) {
     root.updateMatrixWorld(true);
     root.traverse(o => {
-      const { walkHall: hall, walkBridge: bridge, walkArch: arch, deck } = o.userData;
-      if (!hall && !bridge && !arch && !['dicui', 'ouxiang', 'fengyao', 'zhuijin'].includes(o.name)) return;
+      const { walkHall: hall, walkBridge: bridge, walkArch: arch, walkSlab: slab, deck } = o.userData;
+      if (!hall && !bridge && !arch && !slab && !['xingye', 'dicui', 'ouxiang', 'fengyao', 'zhuijin'].includes(o.name)) return;
       const base = o.matrixWorld.elements[13];
       const inverse = o.matrixWorld.clone().invert();
       function register(fn) { surfaces.push({ inverse, base, fn }); }
-      if (hall) {
+      if (slab) {
+        register((x, z) => Math.abs(x) <= slab.w / 2 + 1e-5 && Math.abs(z) <= slab.d / 2 + 1e-5 ? slab.h / 2 : null);
+      } else if (hall) {
         // The upper storey has no public stairs. Its floor must not lift visitors off the lower one.
         if (o.position.y > 3) return;
         const { halfW, halfD, platform, steps, stairWidth, w, d, bays, frontOpen } = hall;
@@ -38,18 +40,23 @@ export function buildWalkMap(places, roots, colliders) {
           if (b < w / 2) colliders.push([...world(o, b, d / 2), ...world(o, w / 2, d / 2)]);
         }
       } else if (bridge) {
-        const { points, w, y } = bridge;
+        const { points, w, y, grade = 0 } = bridge;
         for (let i = 1; i < points.length; i++) {
           const [ax, az] = points[i - 1], [bx, bz] = points[i];
           const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
           register((x, z) => {
             const t = ((x - ax) * dx + (z - az) * dz) / len;
             const across = ((x - ax) * dz - (z - az) * dx) / len;
-            return t >= -0.55 && t <= len + 0.55 && Math.abs(across) < w / 2 - 0.19 ? y : null;
+            return t >= -0.55 && t <= len + 0.55 && Math.abs(across) < w / 2 - 0.19 ? y + grade * x : null;
           });
         }
       } else if (arch) {
         register((x, z) => Math.abs(x) <= arch.halfLength && Math.abs(z) <= arch.w / 2 - 0.2 ? deck(x) : null);
+      } else if (o.name === 'xingye') {
+        register((x, z) => {
+          if (Math.max(Math.abs(x), Math.abs(z + 4)) <= 2.6 / Math.SQRT2) return GROUND + 0.3;
+          return Math.abs(x) <= 1.8 && z >= -2 && z <= 12 ? 0.75 : null;
+        });
       } else if (o.name === 'fengyao') {
         register((x, z) => Math.abs(x) <= 8 && Math.abs(z) <= 0.32 + 0.12 * Math.abs(x) ? 0.855 : null);
       } else if (o.name === 'zhuijin') {

@@ -2,14 +2,21 @@
 // the curb, G = lateral offset, BA = 8.8 fixed point arc length along the route.
 // Interpolation of the two bytes is linear even over an integer metre boundary.
 import * as THREE from 'three';
-import L from './layout.json';
+import { lanes } from './gardenRoute.js';
 
-export const paths = L.paths.map((path, i) => {
-  // Meet the north landing of 沁芳桥 on dry land rather than under the bridge.
-  if (i === 1 || i === 8) return [[i === 1 ? -8 : 8, 59.7], ...path.slice(1)];
-  if (i === 0) return [[0, 157], ...path];
-  return path;
-});
+// Keep the carriageway, both bridge approaches and the side connections.
+// The remaining footpaths use exactly the same bends as the walking tour.
+export const paths = [
+  [[0,157],[0,132],[-8,118],[-4,104],[0,90]],
+  [[-8,59.7],[-20,64]], [[8,59.7],[20,56],[34,46]],
+  [[-33,63],[-24,50],[-12,26]], [[-35,9],[-48,20]],
+  [[19,19],[14,22]], [[89,16],[75,23],[62,44]],
+  [[-104,-8],[-87,-14],[-80,-18]],
+  [[-99,-86],[-90,-110],[-82,-121],[-62,-125],[-45,-119],[-29,-112],[-12,-106],[-8,-89]],
+  [[0,140],[30,142],[60,140],[84,118],[92,111.6],[94.4,95.5],[83,95],[75,87],[75,58],[75,41]],
+  [[126,-130],[129,-126],[133.6,-118],[139,-104]],
+  ...lanes,
+];
 
 export const pathField = { value: null };
 export function bakePaths(w, d) {

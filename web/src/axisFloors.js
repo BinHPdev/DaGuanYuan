@@ -5,7 +5,7 @@ export const bridge = { top: 1.7, end: 13, tread: 0.37, rise: 0.16, count: 5 };
 export const foot = bridge.end + bridge.count * bridge.tread;
 export const landing = { center: foot + 1.45, depth: 2.9, halfWidth: 8, top: bridge.top - bridge.count * bridge.rise };
 export const porch = { half: (2.9 + 0.6) / Math.SQRT2, rise: 0.3, tread: 0.38, width: 3.45 };
-export const court = { top: 1.4, end: 20, tread: 0.36, rise: 0.17, count: 8 };
+export const court = { top: 1.4, end: 20, tread: 0.36, rise: 0.175, count: 8 };
 export const stairs = [-11, 0, 11];
 
 export function stepHeight(spec, z) {

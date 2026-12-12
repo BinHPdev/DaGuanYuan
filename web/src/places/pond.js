@@ -16,6 +16,33 @@ import {
 } from './_kit.js';
 
 
+// Rails that extend past a sharp bend cut through the walking line. End the handrails
+// at the end posts, keeping the overlapping boards that close the outside corners.
+function footbridge(points, options) {
+  const g = A.zigzagBridge(points, options);
+  const { w, y } = g.userData.walkBridge;
+  for (const segment of g.children) {
+    for (const part of segment.children) {
+      const dim = part.geometry.parameters;
+      if (dim.height === 0.08 && dim.width > w) part.scale.x = (dim.width - w) / dim.width;
+      if (part.geometry.type === 'CylinderGeometry' && dim.height === 2.2) {
+        const length = y + 1.68;
+        part.scale.y = length / dim.height;
+        part.position.y = y - length / 2;
+      }
+    }
+  }
+  return g;
+}
+
+// One intermediate stone tread at each high sill. Geometry and walking surface share bounds.
+function tread(g, x, z, w, d, y, h) {
+  const stone = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), MAT.stone);
+  stone.position.set(x, y + h / 2, z);
+  stone.userData.walkSlab = { w, d, h };
+  g.add(stone);
+}
+
 B.zhuijin = (p, g) => {
   const isle = new THREE.Mesh(new THREE.CylinderGeometry(9, 10.5, 2.4, 20), MAT.stone);
   isle.position.y = -0.4; isle.scale.z = 0.8; g.add(isle);
@@ -23,8 +50,9 @@ B.zhuijin = (p, g) => {
   grass.position.y = 0.85; grass.scale.z = 0.8; g.add(grass);
   const lou = A.lou({ w: 10, d: 7, h1: 3.4, h2: 3.2, bays: 3, roofType: 'xieshan', plaque: '綴錦樓' });
   lou.position.y = 0.3; g.add(collide(lou));
-  const pl = A.addPlaque(g, p.plaque, { y: 2.3, z: 7.2, width: 2.4 });
-  g.add(A.zigzagBridge([[0, 7], [3, 11], [-1, 15], [2, 19]]));
+  A.addPlaque(g, p.plaque, { y: 3.22, z: 3.85, width: 2.4 });
+  // Turn towards the north bank after leaving 紫菱洲. The former last span stopped in the pond.
+  g.add(footbridge([[0, 7], [-3, 10], [-8, 7], [-11, 8], [-16, 5]], { y: 0.73 }));
   flora.push({ type: 'lotus', x: p.x - 8, z: p.z + 10, n: 80, r: 12 });
   label(p, 14);
 };
@@ -35,10 +63,25 @@ B.ouxiang = (p, g) => {
   for (const x of [-6, -2, 2, 6]) for (const z of [-4, 0, 4]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.4, 8), MAT.stone); c.position.set(x, -0.6, z); g.add(c); }
   const h = A.hall({ w: 10, d: 6.5, h: 3.4, bays: 3, roofType: 'xieshan', wallMat: MAT.lattice, platform: 0.3, plaque: p.plaque, couplet: p.couplet, paint: 'su', lattice: 'guibei' });
   h.position.y = 0.95; g.add(collide(h));
-  const bal = A.balustrade([[-7, 5], [-7, -5], [7, -5], [7, 5], [-7, 5]], { mat: MAT.redRail, h: 0.8 }); bal.position.y = 0.95; g.add(bal);
-  // 曲廊 to the east and west shores; 竹桥 behind towards 芦雪广
-  const cl = A.corridor([[-7, 0], [-14, 0], [-17, 6], [-24, 7]]); cl.position.y = 0.6; g.add(cl);
-  g.add(A.zigzagBridge([[3, 5], [5, 12], [-2, 18], [-8, 26], [-12, 33]], { deck: BAMBOO.dry, rail: BAMBOO.dry, y: 0.55 }));
+  tread(g, 0, 4.04, 2.8, 0.38, 0.95, 0.15);
+  // Open the waterside rails at both landings, leaving a clear apron in front of the hall.
+  for (const line of [
+    [[-7, -1.25], [-7, -5], [7, -5], [7, 5], [4.15, 5]],
+    [[1.85, 5], [-7, 5], [-7, 1.25]],
+  ]) {
+    const bal = A.balustrade(line, { mat: MAT.redRail, h: 0.8 });
+    bal.position.y = 0.95; g.add(bal);
+  }
+  const path = [[-7, 0], [-14, 0], [-17, 6], [-25, 8], [-27, 8.5]];
+  const cl = A.corridor(path);
+  cl.position.y = 0.6;
+  cl.userData.walkBridge = { points: path, w: 2.4, y: 0.3 };
+  g.add(cl);
+  for (const [x, z] of path.slice(1, -1)) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.4, 1.3), MAT.stone);
+    pier.position.set(x, -0.6, z); g.add(pier);
+  }
+  g.add(footbridge([[3, 5], [5, 12], [-2, 18], [-8, 26], [-9, 28]], { deck: BAMBOO.dry, rail: BAMBOO.dry, y: 0.69 }));
   flora.push({ type: 'lotus', x: p.x + 14, z: p.z - 4, n: 220, r: 18 });
   flora.push({ type: 'osmanthus', x: p.x - 30, z: p.z + 10, n: 2, r: 2 }); // 那山坡下两棵桂花
   label(p, 10);
@@ -53,7 +96,9 @@ B.luxue = (p, g) => {
   A.addPlaque(h, '荻蘆夜雪', { y: 2.2, z: 3.1, x: 4.4, width: 2.0, bg: '#4a3a24', fg: '#e3d3a2' }); // 第十八回四字匾之一（位置为推测）
   // 第四十九回：丫鬟婆子正在那里扫雪开径
   addProp(p, 'yahuan_sweep', -5, 8.5, 1.55, 0.6);
-  g.add(A.fence([[-9, 6], [9, 6], [9, -5]], { mat: MAT.wood }));
+  // 两个篱门分别迎向来径和藕香榭竹桥。
+  g.add(A.fence([[-9,6],[-1.45,6]], {mat:MAT.wood}));
+  g.add(A.fence([[1.45,6],[9,6],[9,-5]], {mat:MAT.wood}));
   // 四面都是芦苇掩覆，一条去径逶迤穿芦度苇过去，便是藕香榭的竹桥了
   for (const [dx, dz, n, r] of [[0, -8, 220, 12], [10, -15, 140, 9], [-13, 0, 140, 7], [13, 2, 130, 7], [-8, 9, 100, 6], [9, 10, 100, 6]]) flora.push({ type: 'reed', x: p.x + dx, z: p.z + dz, n, r });
   label(p, 8);
@@ -65,8 +110,11 @@ B.dicui = (p, g) => {
   for (const x of [-3, 3]) for (const z of [-3, 3]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 2.4, 8), MAT.stone); c.position.set(x, -0.6, z); g.add(c); }
   const h = A.hall({ w: 4.6, d: 4.6, h: 3.0, bays: 1, roofType: 'xieshan', wallMat: MAT.lattice, platform: 0.3, plaque: p.plaque, steps: false, lanterns: 'palace', paint: 'su', lattice: 'binglie' });
   h.position.y = 0.95; g.add(collide(h));
-  g.add(A.zigzagBridge([[0, 3.5], [3, 7], [-1, 10], [2, 13.5]]));
-  g.add(A.zigzagBridge([[-3.5, 0], [-8, 2], [-12, -1], [-17, 1]]));
+  tread(g, 0, 3.075, 2.85, 0.35, 0.95, 0.15);
+  tread(g, 0.15, 3.69, 1.8, 0.38, 0.6, 0.175);
+  g.add(footbridge([[0, 3.5], [3, 7], [-1, 10], [2, 13.5]]));
+  // West approach bends south to meet the west bank of the feeder stream.
+  g.add(footbridge([[-3.5, 0], [-8, 2], [-12, -1], [-17, 1], [-20, 5], [-18, 10], [-20, 13]], { y: 0.67 }));
   addProp(p, 'baochai_fan', 2.2, 14.5, 1.6, 0.8);
   flora.push({ type: 'shaoyao', x: p.x + 4, z: p.z + 19, n: 40, r: 4 });
   label(p, 8);

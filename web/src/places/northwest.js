@@ -146,18 +146,44 @@ B.liaofeng = (p, g) => {
 
 B.aojing = (p, g) => {
   const h = A.hall({ w: 8, d: 5, h: 2.9, bays: 3, roofType: 'juanpeng', plaque: p.plaque, platform: 0.5, paint: 'plain', lattice: 'binglie' });
-  g.add(collide(h));
-  const bal = A.fence([[-12, 4.5], [-5, 4.5]], { mat: BAMBOO.dry }); g.add(bal);
-  g.add(A.fence([[5, 4.5], [14, 4.5]], { mat: BAMBOO.dry }));
+  // The ground falls away sharply towards the pond. Carry the front apron on stone
+  // piles and turn its entry steps towards the higher western bank.
+  const apron = 0.55;
+  h.position.y = apron; g.add(collide(h));
+  function slab(x, y, z, w, d, thickness) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, thickness, d), MAT.stone);
+    m.position.set(x, y - thickness / 2, z);
+    m.userData.walkSlab = { w, d, h: thickness };
+    g.add(m);
+  }
+  slab(-1, apron, 4.5, 13, 2.8, 0.32);
+  slab(0, apron - 0.01, 0, 9.2, 6.2, 1.45);
+  for (const x of [-6.8, -4, -1.2, 1.6, 4.6]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.64, 3.9, 0.64), MAT.stone);
+    pier.position.set(x, apron - 2.27, 5.35); g.add(pier);
+  }
+  for (let i = 0; i < 4; i++) slab(-7.5 - (i + 0.5) * 0.4, apron - (i + 1) * 0.17, 4.3, 0.4, 2.4, 2);
+  const bal = A.fence([[-7.5, 5.8], [5.4, 5.8], [5.4, 3.1]], { mat: BAMBOO.dry });
+  bal.position.y = apron; g.add(bal);
   label(p, 8);
 };
 
 B.tubi = (p, g) => {
   // 山之高脊 … 敞厅；厅前平台
-  const terr = new THREE.Mesh(new THREE.BoxGeometry(16, 0.6, 7), MAT.stone); terr.position.set(0, 0.3, 6); g.add(terr);
+  const terr = new THREE.Mesh(new THREE.BoxGeometry(16, 0.6, 7), MAT.stone); terr.position.set(0, 0.3, 6); terr.userData.walkSlab = { w: 16, d: 7, h: 0.6 }; g.add(terr);
   const h = A.hall({ w: 12, d: 7, h: 3.6, bays: 3, roofType: 'xieshan', frontOpen: true, sideWalls: false, plaque: '凸碧山莊', paint: 'xuanzi' });
   g.add(collide(h));
-  const bal = A.balustrade([[-8, 2.5], [-8, 9.5], [8, 9.5], [8, 2.5]]); bal.position.y = 0.6; g.add(bal);
+  for (const side of [-1, 1]) {
+    const bal = A.balustrade([[side*8, 2.5], [side*8, 9.5], [side*1.6, 9.5]]);
+    bal.position.y = 0.6; g.add(bal);
+  }
+  for (let i=0; i<3; i++) {
+    const h = 0.15 * (3-i);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(3, h, 0.4), MAT.stone);
+    step.position.set(0,h/2,9.7+i*0.4);
+    step.userData.walkSlab = {w:3, d:0.4, h};
+    g.add(step);
+  }
   addFlora(p, 'pine', 0, -8, 6, 8);
   label(p, 10);
 };
@@ -176,9 +202,9 @@ B.jiayin = (p, g) => {
   side.wall(-td / 2 + 0.4, td / 2 - 0.4, -0.4, ty - 0.2, 0, 0.4, { course: 0.32 });
   for (const sx of [-1, 1]) { const m = side.build(); m.rotation.y = Math.PI / 2; m.position.set(sx * (tw / 2 - 0.2), 0, tz); g.add(m); }
   g.add(K.build());
-  const top = A.pavement(tw - 0.6, td - 0.6, MAT.paving); top.position.set(0, ty - 0.12, tz); g.add(top);
+  const top = A.pavement(tw - 0.6, td - 0.6, MAT.paving); top.position.set(0, ty - 0.12, tz); top.userData.walkSlab = { w: tw, d: td, h: 0.24 }; g.add(top);
   const fill = new THREE.Mesh(new THREE.BoxGeometry(tw - 0.7, ty + 0.4, td - 0.7), MAT.stone); fill.position.set(0, (ty - 0.4) / 2 - 0.04, tz); g.add(fill);
-  for (let k = 0; k < 3; k++) { const st = new THREE.Mesh(new THREE.BoxGeometry(3.2, ty - k * 0.18, 0.34), MAT.stone); st.position.set(0, (ty - k * 0.18) / 2, tz + td / 2 + 0.17 + k * 0.34); g.add(st); }
+  for (let k = 0; k < 3; k++) { const st = new THREE.Mesh(new THREE.BoxGeometry(3.2, ty - k * 0.18, 0.34), MAT.stone); st.position.set(0, (ty - k * 0.18) / 2, tz + td / 2 + 0.17 + k * 0.34); st.userData.walkSlab = {w:3.2,d:0.35,h:ty-k*0.18}; g.add(st); }
   // 斗香 incense stand on the terrace (中秋)
   const ding = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.26, 0.5, 12), new THREE.MeshStandardMaterial({ color: '#4a4136', metalness: 0.5, roughness: 0.55 }));
   ding.position.set(0, ty + 0.25, tz + 0.4); g.add(ding);
@@ -204,7 +230,9 @@ B.zhedai = (p, g) => {
   const [ax, az] = st[best], [bx, bz] = st[best + 1];
   const flow = Math.atan2(bz - az, bx - ax);
   const yaw = -(flow + Math.PI / 2) - (p.rot || 0);       // local +x runs across the stream
-  const W = 1.8, DECK = 0.45, RAIL = 0.9;
+  // The north end stands 1.25 m above the south bank. Grade the three spans together
+  // so the original red rails and the boards clear both banks.
+  const W = 1.8, DECK = 1.94, RAIL = 0.9, grade = 0.085;
   const pts = [[-7.4, 0.3], [-2.6, 1.8], [2.5, -1.7], [7.4, -0.2]]; // 三折
   const parts = { red: [], wood: [], stone: [] };
   const Mx = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), Yax = new THREE.Vector3(0, 1, 0);
@@ -243,30 +271,41 @@ B.zhedai = (p, g) => {
   for (let i = 0; i < pts.length; i++) {
     const [x, z] = pts[i];
     if (i === 0 || i === pts.length - 1) continue;
-    put(parts.stone, bx_(0.7, 1.9, W + 0.4), x, DECK - 0.25 - 0.95, z, 0);
+    put(parts.stone, bx_(0.7, 4.4, W + 0.4), x, DECK - 0.25 - 2.2, z, 0);
     put(parts.stone, bx_(0.85, 0.12, W + 0.55), x, DECK - 0.26, z, 0);
   }
   for (let i = 0; i < pts.length - 1; i++) {
     const [x0, z0] = pts[i], [x1, z1] = pts[i + 1], x = (x0 + x1) / 2, z = (z0 + z1) / 2, a = -Math.atan2(z1 - z0, x1 - x0);
-    put(parts.stone, bx_(0.45, 1.7, W - 0.2), x, DECK - 0.25 - 0.85, z, a);
+    put(parts.stone, bx_(0.45, 4.4, W - 0.2), x, DECK - 0.25 - 2.2, z, a);
   }
   // bank ends: an abutment block and stone treads stepping to the ground on each side
   const grp = new THREE.Group(); grp.rotation.y = yaw; g.add(grp);
-  grp.userData.walkBridge = { points: pts, w: W, y: DECK };
+  grp.userData.walkBridge = { points: pts, w: W, y: DECK, grade };
+  for (const list of Object.values(parts)) for (const geo of list) {
+    const pos = geo.attributes.position;
+    for (let k = 0; k < pos.count; k++) pos.setY(k, pos.getY(k) + grade * pos.getX(k));
+    geo.computeVertexNormals();
+  }
   grp.updateMatrixWorld(true);
   const cY = Math.cos(yaw + (p.rot || 0)), sY = Math.sin(yaw + (p.rot || 0));
   const world = (x, z) => [p.x + x * cY + z * sY, p.z - x * sY + z * cY];
   for (const end of [0, pts.length - 1]) {
     const [x, z] = pts[end], dir = end === 0 ? -1 : 1;
-    put(parts.stone, bx_(1.3, DECK + 1.4, W + 0.7), x + dir * 0.35, (DECK + 1.4) / 2 - 1.4 - 0.02, z, 0);
-    // treads: walk outward until the ground reaches deck height (or 4 treads)
-    let top = DECK - 0.02;
+    function tread(tx, y, w, d, h) {
+      put(parts.stone, bx_(w, h, d), tx, y - h / 2, z, 0);
+      const surface = new THREE.Group();
+      surface.position.set(tx, y - h / 2, z);
+      surface.userData.walkSlab = { w, d, h };
+      grp.add(surface);
+    }
+    let top = DECK + grade * x - 0.02;
+    tread(x + dir * 0.35, top, 1.3, W + 0.7, top + 1.7);
     for (let k = 0; k < 5; k++) {
       const tx = x + dir * (1.15 + k * 0.42), [wx, wz] = world(tx, z), gy = heightAt(wx, wz);
       if (Math.abs(gy - top) < 0.1 && k > 0) break;
       const next = gy > top ? Math.min(gy, top + 0.17) : Math.max(gy, top - 0.17);
       const h = Math.max(0.18, next - Math.min(gy, next) + 0.3);
-      put(parts.stone, bx_(0.46, h, W + 0.5 - k * 0.06), tx, next - h / 2, z, (k % 2 ? 0.03 : -0.02));
+      tread(tx, next, 0.46, W + 0.5 - k * 0.06, h);
       top = next;
       if (Math.abs(gy - next) < 0.04) break;
     }

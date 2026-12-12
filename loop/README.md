@@ -43,3 +43,8 @@ dev server 热更新导致页面重载时，run.mjs 会自动等待场景重新�
 - 每次巡检启动仅本机可访问的临时 Vite 预览，依次执行 guide.mjs、encounters.mjs。两项也可单独运行，首个参数为站点 URL。encounters.mjs 的第二个参数是轮数。
 - guide 检查推荐路线是否实际前进，按 10 厘米间距检查断路和高差，输出 route.json、沿路及景点截图。encounters 检查步行、对话、分层、隐藏与手机布局，输出报告和截图。
 - 输出在 runs/guide-*、runs/people-* 和 runs/latest-check.json。changedDuringRun 表示中途构建有变化，需看下一轮结果。循环只做检测和记录，不修改代码。图像问题按 PROMPT.md 人工复核，修复后再次构建。
+
+### 全园路线专项检查
+
+- 在 web 目录运行 `npx vite --port 5291`，从仓库根目录运行 `node loop/survey.mjs http://localhost:5291/`。此项需要开发服务器和本地 Chrome，独立于构建监听。模拟走完全程并检查高度、碰撞及未合批场景中不同身高处的遮挡，输出异常所在的线段。射线检查不包括实例化物件。
+- 修改路线后在根目录运行 `node loop/route-map.mjs`，从游园坐标重新生成 docs/r3/route.svg。

@@ -1261,7 +1261,7 @@ export function moonGate({ w = 6, h = 3, r = 1.3, t = 0.5, mat = MAT.wall } = {}
 }
 
 // 游廊: covered corridor along a polyline.
-export function corridor(points, { w = 2.4, h = 2.8, colMat = MAT.columnGreen, roofMat = MAT.tile } = {}) {  // 绿柱灰顶的回廊 (86 版北京大观园)
+export function corridor(points, { crossing, w = 2.4, h = 2.8, colMat = MAT.columnGreen, roofMat = MAT.tile } = {}) {  // 绿柱灰顶的回廊 (86 版北京大观园)
   const g = new THREE.Group();
   for (let i = 0; i < points.length - 1; i++) {
     const [x0, z0] = points[i], [x1, z1] = points[i + 1];
@@ -1269,11 +1269,26 @@ export function corridor(points, { w = 2.4, h = 2.8, colMat = MAT.columnGreen, r
     const seg = new THREE.Group();
     const n = Math.max(1, Math.round(len / 3));
     for (let k = 0; k <= n; k++) for (const s of [-1, 1]) seg.add(at(cyl(0.12, h, colMat, 8), -len / 2 + (k / n) * len, h / 2 + 0.3, s * w / 2));
-    seg.add(at(box(len + 0.3, 0.3, w + 0.4, MAT.stone), 0, 0.15, 0));
+    const floor = at(box(len + 0.3, 0.3, w + 0.4, MAT.stone), 0, 0.15, 0);
+    const bay = crossing?.[i];
+    if (bay !== undefined) floor.userData.walkSlab = {w:len+0.3,d:w+0.4,h:0.3};
+    seg.add(floor);
     for (const s of [-1, 1]) {
       seg.add(at(box(len, 0.3, 0.2, MAT.beam), 0, h + 0.15, s * w / 2));
-      seg.add(at(box(len, 0.08, 0.35, MAT.redRail), 0, 0.85, s * w / 2)); // 坐凳栏杆
-      seg.add(at(box(len, 0.25, 0.06, MAT.redRail), 0, 0.6, s * w / 2));
+      // Leave a complete bay between posts for the crossing; retain both side benches.
+      const bench = (start,end) => {
+        if (end <= start) return;
+        const width = (end-start)*len/n, x = (start+end)*len/(2*n)-len/2;
+        seg.add(at(box(width,0.08,0.35,MAT.redRail),x,0.85,s*w/2));
+        seg.add(at(box(width,0.25,0.06,MAT.redRail),x,0.6,s*w/2));
+      };
+      if (bay === undefined) bench(0,n);
+      else {
+        bench(0,bay); bench(bay+1,n);
+        const step = at(box(len/n,0.15,0.4,MAT.stone),(bay+0.5)*len/n-len/2,0.075,s*(w/2+0.4));
+        step.userData.walkSlab = {w:len/n,d:0.4,h:0.15};
+        seg.add(step);
+      }
       for (let k = 0; k < n; k++) {
         const hl = new THREE.Mesh(new THREE.PlaneGeometry(len / n - 0.24, 0.3), MAT.hangLattice);
         hl.position.set(-len / 2 + (k + 0.5) * (len / n), h - 0.15, s * w / 2); seg.add(hl);

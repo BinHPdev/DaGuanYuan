@@ -114,13 +114,14 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { #loading { transition: none; } }
 #tools #b-guide {background:#264b43;color:#fff5d9;border-color:#bd9c65}
 #destinations {width:7em;padding:5px;border:1px solid var(--line);background:var(--paper);font:14px var(--f-body);color:var(--ink);border-radius:3px}
-#guide {position:absolute;bottom:calc(18px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 14px;width:min(400px,94vw);box-sizing:border-box}
-#guide strong {flex:1;font:16px var(--f-body);white-space:nowrap}
+#guide {position:absolute;bottom:calc(18px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 14px;width:min(510px,94vw);box-sizing:border-box}
+#guide select{min-width:0;flex:1;font:15px var(--f-body);color:var(--ink);border:none;background:var(--paper);padding:6px 0}
+#guide strong {font:16px var(--f-body);white-space:nowrap}
 #guide input {width:100%;accent-color:var(--cinnabar)}
 #guide .btn {padding:6px 9px}
-#guide:not([hidden]) ~ :is(#hint,#walkpad),body:has(#guide:not([hidden])) :is(#labels,#minimap),body:has(#encounter[open]) #guide {visibility:hidden}
+#guide:not([hidden]) ~ :is(#hint,#walkpad),body:has(#guide:not([hidden])) #labels,body:has(#encounter[open]) #guide {visibility:hidden}
 #card .visit {margin-right:6px}
-@media(max-width:720px){#destinations{font-size:13px}#guide{gap:4px;padding:8px}#guide strong{font-size:14px}#guide .btn{padding:5px}}
+@media(max-width:720px){#destinations{font-size:13px}#guide{gap:4px;padding:8px}#guide strong{font-size:12px}#guide select{font-size:13px}#guide .btn{padding:5px}}
 </style>
 </head>
 <body>
@@ -131,7 +132,7 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
     <div><h1>大觀園</h1><p>依《红楼梦》第十七回游园路线复原 · 二十七处景致</p></div>
   </header>
   <nav id="tools" aria-label="视图">
-    <button id="b-guide" title="推荐路线 · 从正门步行至沁芳亭">推荐 · 自动漫步</button>
+    <button id="b-guide" title="推荐路线 · 步行串联全园二十七景，回到正门">全园 · 自动漫步</button>
     <button id="b-orbit" aria-pressed="true">鸟瞰</button>
     <button id="b-walk" aria-pressed="false" aria-keyshortcuts="F" title="第一人称漫步（F）">第一人称</button>
     <select id="destinations" aria-label="选择景点近看"><option value="">各处近看</option></select>
@@ -149,7 +150,7 @@ button:focus-visible { outline: 2px solid var(--azurite); outline-offset: 2px; }
   </section>
   <div id="minimap" class="panel"><canvas id="mm" width="432" height="360" aria-label="大观园平面小地图"></canvas></div>
   <section id="guide" class="panel" hidden aria-label="第一人称自动漫步">
-    <strong></strong><button class="btn play">暂停</button><button class="btn speed">1×</button><button class="btn exit">自由走</button>
+    <select aria-label="全园路线站点"></select><strong></strong><button class="btn play">暂停</button><button class="btn speed">1×</button><button class="btn exit">自由走</button>
     <input type="range" aria-label="沿路移动" min="0" step="0.1" value="0">
   </section>
   <div id="hint">拖动旋转 · 滚轮缩放 · 点击景点看原文 · F 第一人称</div>

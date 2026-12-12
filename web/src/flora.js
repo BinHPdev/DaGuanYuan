@@ -1042,7 +1042,9 @@ export function buildFlora(requests, exclusions) {
   const blocked = (x, z, pad = 0) => exclusions.some((e) => Math.abs(x - e.x) < e.hw + pad && Math.abs(z - e.z) < e.hd + pad);
   const onLand = (x, z) => waterDepthMetric(x, z) < -1.5;
 
+  const pathNear = (x, z) => { let d = Infinity; for (const p of paths) d = Math.min(d, polyDist(x, z, p)); return d; };
   function emit(type, x, z, { y, scale = 1, onTop = 0, rot = 0 } = {}) {
+    if (y == null && type !== 'haitang' && pathNear(x,z) < (LAND_TREE.has(type) ? 1.68 : 1.16)) return;
     const yy = y ?? heightAt(x, z) + onTop;
     Q.setFromAxisAngle(up, rnd() * Math.PI * 2);
     // The single specimen in 怡红院 has a designed height, independent of scatter jitter.
@@ -1112,7 +1114,7 @@ export function buildFlora(requests, exclusions) {
   }
   // Groves instead of an even sprinkle: real gardens mass trees in clumps with an understorey,
   // leaving open lawns only in front of halls and by the water.
-  const pathNear = (x, z) => { let d = Infinity; for (const p of paths) d = Math.min(d, polyDist(x, z, p)); return d; };
+
   const okTree = (x, z) => onLand(x, z) && !blocked(x, z, 4) && pathNear(x, z) > 3.5 && Math.abs(x) < 172 && Math.abs(z) < 142;
   for (let g = 0; g < 110; g++) {
     const cx = (rnd() * 2 - 1) * 168, cz = (rnd() * 2 - 1) * 138;

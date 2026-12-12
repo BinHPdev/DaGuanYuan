@@ -1,4 +1,5 @@
 import { makeGuide } from './guide.js';
+import { buildSigns } from './wayfinding.js';
 import { route } from './gardenRoute.js';
 import { buildWalkMap } from './walk.js';
 import { setupPeople } from './people.js';
@@ -303,6 +304,7 @@ registerFlats();
 const terrain = buildTerrain();
 scene.add(terrain, water);
 const placesRoot = buildPlaces();
+placesRoot.add(buildSigns());
 scene.add(placesRoot);
 const colliders = collectColliders(placesRoot);
 const bridges = buildBridges(), bankRocks = buildBankRocks();
@@ -500,9 +502,10 @@ const EYE = 1.6;
 const walk = { yaw: 0, pitch: 0, eyeY: 0 };
 const guide = makeGuide(route, walkMap.floor, EYE, camera, walk, $('guide'));
 $('b-guide').onclick = () => {
+  const rejoin = mode === 'walk';
   setMode('walk', false);
   $('card').hidden = true;
-  guide.start();
+  guide.start(rejoin);
 };
 const busy = () => people?.busy || !$('about').hidden;
 let drag = null;
@@ -764,6 +767,10 @@ const mmBase = document.createElement('canvas'); mmBase.width = MMW; mmBase.heig
   const pd = L.water.pond; g.fillStyle = '#5f8b93';
   g.beginPath(); g.ellipse(sx(pd.cx), sz(pd.cz), pd.rx * (MMW - pad * 2) / 360, pd.rz * (MMH - pad * 2) / 300, 0, 0, 7); g.fill();
   g.strokeStyle = '#3a3a34'; g.lineWidth = 2; g.strokeRect(sx(-180), sz(-150), sx(180) - sx(-180), sz(150) - sz(-150));
+  g.beginPath();
+  route.forEach(([x,z],i) => i ? g.lineTo(sx(x),sz(z)) : g.moveTo(sx(x),sz(z)));
+  g.strokeStyle = '#faf0c9'; g.lineWidth = 4; g.stroke();
+  g.strokeStyle = '#946636'; g.lineWidth = 1.4; g.stroke();
   for (const p of L.places) {
     g.fillStyle = p.resident ? '#9b3a2a' : '#2c3a3a';
     g.beginPath(); g.arc(sx(p.x), sz(p.z), p.resident ? 4.5 : 3, 0, 7); g.fill();
@@ -773,6 +780,14 @@ const mmBase = document.createElement('canvas'); mmBase.width = MMW; mmBase.heig
 })();
 function drawMinimap() {
   mx.drawImage(mmBase, 0, 0);
+  if (guide.active) {
+    mx.beginPath(); mx.moveTo(sx(camera.position.x), sz(camera.position.z));
+    for (let n=1; n<=30; n++) {
+      const [x,z] = guide.sample(Math.min(guide.length,guide.distance+n));
+      mx.lineTo(sx(x),sz(z));
+    }
+    mx.strokeStyle = '#a22f26'; mx.lineWidth = 4; mx.stroke();
+  }
   const x = sx(camera.position.x), z = sz(camera.position.z);
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
   const a = Math.atan2(dir.z, dir.x);
@@ -1075,4 +1090,4 @@ function frameStats() {
   return { calls: frameInfo.calls, triangles: frameInfo.triangles, p5: pct(0.05), p50: pct(0.5), p95: pct(0.95), sat: +(satSum / n).toFixed(3) };
 }
 // _dbg: perf probes for the loop harness (toggle AO / bloom / MSAA from page.evaluate)
-window.__dgy = { guide, walkMap, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };
+window.__dgy = { guide, walkMap, collide, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };

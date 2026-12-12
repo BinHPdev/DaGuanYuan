@@ -16,13 +16,15 @@ try {
   await p.click('#b-guide');
   await p.waitForTimeout(1000);
   const metrics = await p.evaluate(()=>{
-    const {guide,walkMap,camera}=window.__dgy;
+    const {guide,walkMap,camera,collide,PLACE}=window.__dgy;
     guide.pause();
-    const result = {length:guide.length, moved:camera.position.z<160, missing:[],step:0};
+    const result = {length:guide.length, moved:camera.position.z<160, missing:[],blocked:[],step:0,stops:guide.stations.filter(s=>!s.secondary).map(s=>s.id),expected:Object.keys(PLACE)};
     let last;
     for (let d=0;d<=guide.length;d+=0.1) {
       const [x,z] = guide.sample(d);
-      const y = walkMap.floor(x,z);
+      const [xx,zz] = collide(x,z,0.33);
+      if(Math.hypot(x-xx,z-zz)>0.001) result.blocked.push([x,z]);
+      const y = walkMap.floor(xx,zz);
       if(y===null) result.missing.push([x,z]);
       if(last!==undefined) result.step=Math.max(result.step,Math.abs(y-last));
       last=y;
@@ -39,11 +41,27 @@ try {
     await p.evaluate(d=>window.__dgy.guide.seek(d),d);
     await capture('m'+d);
   }
+  for (const id of metrics.stops) {
+    await p.evaluate(id=>{
+      const g=window.__dgy.guide;
+      g.seek(g.stations.find(s=>s.id===id && !s.secondary).at-1.8);
+    },id);
+    await capture('stop-'+id);
+  }
+  const extra = await p.evaluate(()=>window.__dgy.guide.stations.filter(s=>s.secondary).map(s=>s.at));
+  for (const [i,at] of extra.entries()) {
+    await p.evaluate(d=>window.__dgy.guide.seek(d),at);
+    await capture('palace-'+i);
+  }
+  await p.click('#guide .exit');
+  await p.click('#b-guide');
+  assert(await p.evaluate(()=>window.__dgy.guide.distance>120));
   await p.click('#guide .exit');
   for(const id of ['xiaoxiang','dicui','yihong','zhengdian']){
     await p.selectOption('#destinations',id);
     await capture(id);
   }
-  assert(metrics.moved && metrics.missing.length===0 && metrics.step<0.53);
+  assert.deepEqual(metrics.stops.sort(),metrics.expected.sort());
+  assert(metrics.moved && !metrics.blocked.length && !metrics.missing.length && metrics.step<=0.205);
   assert.equal(errors.length,0);
 } finally {await b.close()}

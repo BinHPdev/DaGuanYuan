@@ -291,12 +291,12 @@ B.zhengdian = (p, g) => {
   const west = A.lou({ w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '含芳閣', paint: 'hexi' });
   west.position.set(-25, 0, -16); west.rotation.y = Math.PI / 2; g.add(collide(west));
   // 复道萦纡: corridors tie hall, tower and side pavilions together
-  g.add(A.corridor([[-13.5, -2], [-21, -2], [-21, -11]]));
-  g.add(A.corridor([[13.5, -2], [21, -2], [21, -11]]));
+  g.add(A.corridor([[-13.5, -2], [-21, -2], [-21, -11]], {crossing:{0:0}}));
+  g.add(A.corridor([[13.5, -2], [21, -2], [21, -11]], {crossing:{0:0}}));
   g.add(A.corridor([[-25, -21], [-25, -26], [-11, -26]]));
   g.add(A.corridor([[25, -21], [25, -26], [11, -26]]));
-  g.add(A.corridor([[-17, 8], [-26, 8], [-26, 22], [-12, 24]]));
-  g.add(A.corridor([[17, 8], [26, 8], [26, 22], [12, 24]]));
+  g.add(A.corridor([[-17, 8], [-26, 8], [-26, 22], [-12, 24]], {crossing:{0:0,1:2,2:2}}));
+  g.add(A.corridor([[17, 8], [26, 8], [26, 22], [12, 24]], {crossing:{0:0,1:2,2:2}}));
   // 东西配殿
   for (const sx of [-1, 1]) {
     const side = A.hall({ w: 12, d: 6, h: 3.8, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, lanterns: 'palace', paint: 'xuanzi' });
