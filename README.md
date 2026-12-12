@@ -6,6 +6,15 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R2 · 沁芳桥与省亲别墅
+
+[打开七组同机位对照](docs/r2/index.html)（下载后用浏览器打开）。拖动分界线可查看桥下三港、雨中亭灯、怡红院海棠、正殿踏跺、斗拱、水面倒影和芦雪广茅檐。
+
+| R1 | R2 |
+|---|---|
+| ![原沁芳桥](docs/r2/bridge-r1.jpg) | ![三港通水后的沁芳桥](docs/r2/bridge-r2.jpg) |
+| ![原正殿月台](docs/r2/steps-r1.jpg) | ![正殿月台与踏跺](docs/r2/steps-r2.jpg) |
+
 ## 经典景致
 
 | | |

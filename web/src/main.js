@@ -1,3 +1,4 @@
+import { axisFloor } from "./axisFloors.js";
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -22,7 +23,6 @@ import { initDynamics, updateDynamics } from './dynamics.js';
 import { waterDepthMetric } from './terrain.js';
 import { buildBridges, buildBankRocks, buildLanternField, buildGlow } from './details.js';
 import { MAT, setWindowGlow, lantern as archLantern } from './arch.js';
-import * as ARCH from './arch.js'; // optional exports (lanternGlowUniform) are read with ?. / guards
 import { buildGrass } from './grass.js';
 import { makeFog, setFog, buildRain, buildLanternLights } from './atmosphere.js';
 import { wetUniform } from './pbr.js';
@@ -217,7 +217,6 @@ function applyTime(i) {
   // blow the red gauze out to pink-white, so the body's diffuse colour drops out when it is lit
   if (!MAT.lantern.userData.dayColor) MAT.lantern.userData.dayColor = MAT.lantern.color.clone();
   MAT.lantern.color.copy(MAT.lantern.userData.dayColor).multiplyScalar(t.night || t.rain ? 0.12 : 1);
-  if (ARCH.lanternGlowUniform) ARCH.lanternGlowUniform.value = MAT.lantern.emissiveIntensity; // if arch.js drives lamp glow by a shared uniform
   if (fengdeng) fengdeng.setLevel(t.rain ? 1 : t.yuanxiao ? 1 : t.night ? 0.8 : 0);
   setWindowGlow(t.yuanxiao ? 0.8 : t.night ? 0.35 : t.rain ? 0.45 : i === 1 ? 0.06 : 0);
   setInteriorLight(!!(t.night || t.rain), !!t.yuanxiao);
@@ -506,7 +505,7 @@ addEventListener('pointermove', (e) => {
 });
 addEventListener('pointerup', (e) => { if (drag && drag.moved < 6) pick(e); drag = null; });
 
-function groundY(x, z) { return Math.max(heightAt(x, z), GROUND - 0.2); }
+function groundY(x, z) { return Math.max(heightAt(x, z), GROUND - 0.2, axisFloor(x, z, PLACE0, GROUND + 0.6)); }
 function collide(x, z, r = 0.45) {
   for (const [ax, az, bx, bz] of colliders) {
     const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;

@@ -24,12 +24,19 @@ function noise(x, z) {
     + Math.sin((x + z) * 0.31) * 0.15;
 }
 
+const bridgeSite = L.places.find(p => p.id === 'qinfangting');
 // Signed "how far into water" measure: > 0 inside water, metres from the bank.
 export function waterDepthMetric(x, z) {
   const p = L.water.pond;
   const e = Math.hypot((x - p.cx) / p.rx, (z - p.cz) / p.rz);
   let m = (1 - e) * Math.min(p.rx, p.rz) + noise(x, z) * 1.5;
   for (const s of L.water.streams) m = Math.max(m, s.width / 2 - polyDist(x, z, s.pts) + noise(x * 2, z * 2) * 0.5);
+  // 三港: widen only the bridge pool, leaving both abutments on dry land.
+  const dx = x - bridgeSite.x, dz = z - bridgeSite.z;
+  if (Math.abs(dx) < 20 && Math.abs(dz) < 16) {
+    const pool = 10.3 - Math.hypot(dx * 0.76, dz) + 0.23 * noise(x, z);
+    m = Math.max(m, pool);
+  }
   return m;
 }
 

@@ -329,7 +329,7 @@ export const MAT = {
   tile: tileWeather(std({ map: tileF.map, normalMap: tileF.normalMap, color: '#5f646a', side: THREE.DoubleSide, roughness: 0.85 })),
   tileGreen: tileWeather(std({ map: tileF.map, normalMap: tileF.normalMap, color: '#6d7f6c', side: THREE.DoubleSide, roughness: 0.6 }), 1),
   tileGold: tileWeather(std({ map: tileF.map, normalMap: tileF.normalMap, color: '#9c8656', side: THREE.DoubleSide, roughness: 0.55, metalness: 0.05 }), 1),
-  thatch: std({ map: T.thatchTexture(), side: THREE.DoubleSide }),
+  thatch: std({ color: '#c1b59d', roughness: 1, map: T.thatchTexture(), side: THREE.DoubleSide }),
   ridge: ridgeWeather(std({ color: '#74777a', roughness: 0.9 })),            // 灰塑 ridge body
   eaveTile: ridgeWeather(std({ color: '#4e5256', roughness: 0.88 }), 2),     // 檐口 筒瓦/勾头/滴水 (fired clay)
   eaveTileGreen: std({ color: '#4d6552', roughness: 0.55 }),
@@ -466,7 +466,8 @@ export function roofGeometry(w, d, H, type = 'xieshan', opts = {}) {
       if (type === 'cuanjian') {
         const ang = Math.atan2(z, x), sector = (Math.PI * 2) / sides;
         const local = ((ang + Math.PI * 2) % sector) / sector;
-        corner = Math.pow(Math.abs(Math.cos(local * Math.PI)), 10);
+        // 角梁在半个扇区处。以边心为最低点，让雨水沿瓦沟向下排。
+        corner = Math.pow(Math.sin(local * Math.PI), 6);
       } else if (type === 'yingshan' || type === 'juanpeng' || type === 'thatch') corner = 0;
       else corner = Math.pow(Math.abs(x) / a, 10) * Math.pow(Math.abs(z) / b, 6);
       y += lift * corner * Math.pow(1 - s, 3);
@@ -489,7 +490,7 @@ export function roofGeometry(w, d, H, type = 'xieshan', opts = {}) {
     }
     for (let i = 0; i < nr; i++) for (let j = 0; j < na; j++) {
       const k = i * (na + 1) + j;
-      idx.push(k, k + 1, k + na + 1, k + 1, k + na + 2, k + na + 1);
+      idx.push(k, k + na + 1, k + 1, k + 1, k + na + 1, k + na + 2);
     }
   } else {
     for (let i = 0; i <= nz; i++) {
@@ -524,6 +525,34 @@ export function roof(w, d, H, type, mat = MAT.tile, opts = {}) {
   grp.add(m);
   const yAt = geo.userData.yAt;
   const a = w / 2, b = d / 2;
+  if (type === 'thatch') {
+    // Overlapping reed courses. Close the cut edges against a darker underside.
+    const under = geo.clone().translate(0, -0.22, 0);
+    grp.add(new THREE.Mesh(under, MAT.soffit));
+    for (const side of [-1, 1]) {
+      const rows = Math.ceil(b / 0.58);
+      for (let i = 0; i < rows; i++) {
+        const z0 = b * i / rows, z1 = b * (i + 1) / rows;
+        const y0 = yAt(0, z0), y1 = yAt(0, z1);
+        const layer = box(w, 0.23, Math.hypot(z1 - z0, y1 - y0) + 0.12, mat);
+        layer.rotation.x = side * Math.atan2(y0 - y1, z1 - z0);
+        layer.position.set(0, (y0 + y1) / 2 - 0.09, side * (z0 + z1) / 2);
+        grp.add(layer);
+      }
+      const count = Math.ceil(w / 0.13);
+      for (let i = 0; i < count; i++) {
+        const x = (i + 0.5) * w / count - a;
+        const bundle = box(w / count, 0.25, 0.38 + 0.09 * Math.sin(i * 38.7), mat);
+        bundle.rotation.x = side * Math.atan2(yAt(x, b - 0.4), 0.4);
+        bundle.position.set(x, -0.055 + 0.025 * Math.cos(i * 13), side * (b - 0.09));
+        grp.add(bundle);
+      }
+    }
+    const ridge = cyl(0.19, w + 0.18, mat, 10);
+    ridge.rotation.z = Math.PI / 2;
+    ridge.position.y = H;
+    grp.add(ridge);
+  }
   const detail = opts.detail ?? (w > 3 && type !== 'thatch');
   if (detail) {
     // rafters seen from below
@@ -586,7 +615,7 @@ export function roof(w, d, H, type, mat = MAT.tile, opts = {}) {
     shape.lineTo(b, 0);
     const sg = new THREE.ShapeGeometry(shape);
     for (const sx of [-1, 1]) {
-      const gw = new THREE.Mesh(sg, opts.gableMat || MAT.wall);
+      const gw = new THREE.Mesh(sg, opts.gableMat || (type === 'thatch' ? MAT.wallMud : MAT.wall));
       gw.rotation.y = Math.PI / 2;
       gw.position.x = sx * (w / 2 - (opts.overhang ?? 0.9) + 0.05);
       gw.material.side = THREE.DoubleSide;
@@ -612,6 +641,7 @@ function fasciaGeometry(w, d, type, yAt, sides) {
     const edge = (x0, z0, x1, z1) => { for (let i = 0; i < n; i++) pts.push([x0 + (x1 - x0) * (i / n), z0 + (z1 - z0) * (i / n)]); };
     edge(-a, b, a, b); edge(a, b, a, -b); edge(a, -b, -a, -b); edge(-a, -b, -a, b); pts.push([-a, b]);
   }
+  if (type === 'cuanjian') pts.reverse(); // match the outward winding of the rectangular fascia
   const pos = [], uv = [], idx = [];
   let u = 0;
   pts.forEach(([x, z], i) => {
@@ -925,13 +955,26 @@ export function hall({
   let dgH = 0;
   if (dougong) {
     dgH = 0.5;
-    const ring = [];
-    for (let x = -W / 2; x <= W / 2 + 0.01; x += 0.85) ring.push([x, D / 2], [x, -D / 2]);
-    for (let z = -D / 2 + 0.85; z < D / 2; z += 0.85) ring.push([W / 2, z], [-W / 2, z]);
-    for (const [x, z] of ring) {
-      g.add(at(box(0.26, 0.22, 0.26, MAT.dougong), x, top + 0.11, z));
-      g.add(at(box(0.62, 0.12, 0.62, MAT.dougongTop), x, top + 0.28, z));
-      g.add(at(box(0.3, 0.12, 0.3, MAT.dougong), x, top + 0.42, z));
+    // 柱头科落在柱心，平身科逐间等分。斗口承十字拱，向外挑出承檐枋。
+    const bracket = (x, z, ry) => {
+      const unit = new THREE.Group();
+      unit.add(at(box(0.28, 0.17, 0.28, MAT.dougong), 0, 0.085, 0));
+      unit.add(at(box(0.68, 0.11, 0.15, MAT.dougongTop), 0, 0.225, 0));
+      unit.add(at(box(0.15, 0.14, 0.95, MAT.dougong), 0, 0.27, 0.16));
+      for (const dx of [-0.24, 0.24]) unit.add(at(box(0.15, 0.12, 0.17, MAT.dougong), dx, 0.34, 0));
+      unit.add(at(box(0.55, 0.11, 0.17, MAT.dougongTop), 0, 0.395, 0.52));
+      g.add(at(unit, x, top, z, ry));
+    };
+    for (const sign of [-1, 1]) {
+      for (let i = 1; i < xs.length; i++) {
+        const span = xs[i] - xs[i - 1], count = Math.max(1, Math.round(span / 0.95));
+        for (let k = 0; k < count; k++) bracket(xs[i - 1] + span * k / count, sign * D / 2, sign > 0 ? 0 : Math.PI);
+      }
+      bracket(W / 2, sign * D / 2, sign > 0 ? 0 : Math.PI);
+      const count = Math.max(1, Math.round(D / 0.95));
+      for (let k = 1; k < count; k++) bracket(sign * W / 2, -D / 2 + D * k / count, sign * Math.PI / 2);
+      g.add(at(box(W + 1.24, 0.16, 0.21, MAT.dougongTop), 0, top + 0.52, sign * (D / 2 + 0.52)));
+      g.add(at(box(0.21, 0.16, D + 0.82, MAT.dougongTop), sign * (W / 2 + 0.52), top + 0.52, 0));
     }
   }
   // 雀替 at front column heads
@@ -980,7 +1023,10 @@ export function hall({
   if (lanterns && !rustic) for (let i = 0; i < bays; i++) { // one gauze lantern per bay under the eave
     if (bays === 1 && i) break;
     if (plaque && bays > 1 && i === Math.floor(bays / 2)) continue; // keep the plaque clear
-    const l = lantern(lanterns); l.position.set(-w / 2 + (i + 0.5) * bw, beamY - bh / 2 - 0.75, D / 2 + 0.6); g.add(l);
+    const x = -w / 2 + (i + 0.5) * bw;
+    const l = lantern(lanterns); l.position.set(x, beamY - bh / 2 - 0.75, D / 2 + 0.6); g.add(l);
+    // 挂灯挑杆从额枋挑出，接住灯绳上端。
+    g.add(at(box(0.055, 0.065, 0.62, frameMat), x, beamY - bh / 2 + 0.06, D / 2 + 0.4));
   }
   if (plaque) { // on the 额枋, as tall as the beam stack, overlapping the 楣子 a little
     const stack = top - (beamY - bh / 2), ph = Math.min(1.05, Math.max(0.6, stack + 0.1));
@@ -1066,33 +1112,42 @@ export function lou({ w = 14, d = 8, h1 = 3.8, h2 = 3.4, bays = 5, roofType = 'x
   return g;
 }
 
-// Pavilion (亭): n-sided cuanjian, or 4-sided xieshan when n === 'x'.
+// Pavilion (亭). r is the radius through the columns, while roof() takes the distance across flats.
 export function pavilion({ n = 4, r = 2.6, h = 3.2, platform = 0.5, roofMat = MAT.tile, colMat = MAT.column, plaque, plaqueOpts, seat = true } = {}) {
   const g = new THREE.Group();
-  const sides = n;
-  const plat = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.6, r + 0.7, platform, sides, 1), MAT.stone);
-  plat.rotation.y = Math.PI / sides; plat.position.y = platform / 2;
-  g.add(plat);
-  for (let i = 0; i < sides; i++) {
-    const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
-    g.add(at(cyl(0.15, h, colMat), Math.cos(a) * r, platform + h / 2, Math.sin(a) * r));
-    if (seat) {
-      const a2 = a + Math.PI / sides, mid = r * Math.cos(Math.PI / sides);
-      const len = 2 * r * Math.sin(Math.PI / sides);
-      const s = box(len, 0.1, 0.4, MAT.redRail);
-      s.position.set(Math.cos(a2) * mid, platform + 0.5, Math.sin(a2) * mid);
-      s.rotation.y = -a2 + Math.PI / 2;
-      if (i !== sides - 1 || sides < 4) g.add(s);
+  const sector = Math.PI * 2 / n, mid = r * Math.cos(sector / 2), len = 2 * r * Math.sin(sector / 2);
+  const top = platform + h;
+  const plat = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.6, r + 0.7, platform, n, 1), MAT.stone);
+  // CylinderGeometry starts at +z, the column layout at +x.
+  g.add(at(plat, 0, platform / 2, 0, Math.PI / 2 - sector / 2));
+  const width = 2 * (mid + 1.15);
+  const rr = roof(width, width, r * 0.62 + 0.7, 'cuanjian', roofMat, { sides: n, lift: 0.72, p: 1.8 });
+  g.add(at(rr, 0, top, 0));
+  const yAt = rr.children[0].geometry.userData.yAt;
+  for (let i = 0; i < n; i++) {
+    const a = (i + 0.5) * sector, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    g.add(at(cyl(0.15, h, colMat, 16), x, platform + h / 2, z));
+    g.add(at(cyl(0.235, 0.14, MAT.stone, 12), x, platform + 0.07, z));
+    // 角梁在柱头落座，斗与挑出的拱承接翼角下皮。
+    const dh = yAt(x, z) - 0.14;
+    g.add(at(box(0.32, dh, 0.32, MAT.dougong), x, top + dh / 2, z, -a));
+    g.add(at(box(0.85, 0.13, 0.22, MAT.dougongTop), x, top + dh * 0.55, z, -a));
+    const angle = i * sector, bay = new THREE.Group();
+    g.add(at(bay, Math.cos(angle) * mid, 0, Math.sin(angle) * mid, Math.PI / 2 - angle));
+    bay.add(at(box(len, 0.35, 0.22, MAT.beam), 0, top - 0.175, 0));
+    bay.add(at(box(len, 0.15, 0.31, MAT.dougongTop), 0, top + 0.075, 0));
+    for (const sign of [-1, 1]) {
+      const q = new THREE.Mesh(queTiGeo, MAT.gold);
+      q.scale.set(-sign * 0.72, 0.72, 1);
+      bay.add(at(q, sign * (len / 2 - 0.1), top - 0.35, 0));
+    }
+    // 沁芳桥南北贯通，只在东西两侧设坐凳。
+    if (seat && (n === 4 ? i % 2 === 0 : i !== 0)) {
+      bay.add(at(box(len, 0.1, 0.4, MAT.redRail), 0, platform + 0.45, 0));
+      for (const sign of [-1, 1]) bay.add(at(box(0.13, 0.4, 0.32, MAT.redRail), sign * len * 0.28, platform + 0.2, 0));
     }
   }
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.1, r + 0.1, 0.35, sides, 1, true), MAT.beam);
-  ring.rotation.y = Math.PI / sides; ring.position.y = platform + h - 0.2;
-  g.add(ring);
-  const rr = roof((r + 1.2) * 2, (r + 1.2) * 2, r * 0.62 + 0.7, 'cuanjian', roofMat, { sides, lift: 1.25, p: 1.8 });
-  rr.rotation.y = 0;
-  rr.position.y = platform + h;
-  g.add(rr);
-  if (plaque) addPlaque(g, plaque, { y: platform + h - 0.62, z: r * Math.cos(Math.PI / sides) + 0.12, height: 0.6, width: r * 1.2, style: 'cartouche', ...plaqueOpts });
+  if (plaque) addPlaque(g, plaque, { y: top - 0.45, z: mid + 0.16, height: 0.6, width: r * 1.2, style: 'cartouche', ...plaqueOpts });
   g.userData.top = platform + h + r * 0.62 + 0.7;
   return g;
 }
@@ -1227,6 +1282,11 @@ export function corridor(points, { w = 2.4, h = 2.8, colMat = MAT.columnGreen, r
   return g;
 }
 
+// 望柱柱头，束颈上收成莲苞。共用低面数旋转体，转折处只用一根望柱。
+const LOTUS_FINIAL = new THREE.LatheGeometry(
+  [[0.09, 0], [0.075, 0.045], [0.115, 0.085], [0.107, 0.145], [0.065, 0.19], [0, 0.235]]
+    .map(([x, y]) => new THREE.Vector2(x, y)), 10);
+
 // White stone balustrade along a polyline.
 export function balustrade(points, { h = 0.9, mat = MAT.marble } = {}) {
   const g = new THREE.Group();
@@ -1234,10 +1294,30 @@ export function balustrade(points, { h = 0.9, mat = MAT.marble } = {}) {
     const [x0, z0] = points[i], [x1, z1] = points[i + 1];
     const len = Math.hypot(x1 - x0, z1 - z0), ang = Math.atan2(z1 - z0, x1 - x0);
     const seg = new THREE.Group();
-    seg.add(at(box(len, 0.12, 0.18, mat), 0, h - 0.1, 0));
+    const stone = mat === MAT.marble;
+    seg.add(at(rbox(len, 0.12, 0.18, mat, 0.025), 0, h - 0.1, 0));
     seg.add(at(box(len, 0.35, 0.12, mat), 0, 0.25, 0));
+    if (stone) {
+      seg.add(at(box(len, 0.09, 0.19, mat), 0, 0.045, 0));
+      seg.add(at(box(len, 0.065, 0.17, mat), 0, 0.45, 0));
+    }
     const n = Math.max(1, Math.round(len / 1.6));
-    for (let k = 0; k <= n; k++) seg.add(at(box(0.2, h + 0.15, 0.2, mat), -len / 2 + (k / n) * len, (h + 0.15) / 2, 0));
+    for (let k = 0; k <= n; k++) {
+      const x = -len / 2 + (k / n) * len;
+      if (stone && k < n && h > 0.65) {
+        const stemH = h - 0.64;
+        seg.add(at(cyl(0.055, stemH, mat, 8), x + len / (2 * n), 0.48 + stemH / 2, 0));
+      }
+      if (k === 0 && i > 0) continue;
+      if (k === n && i === points.length - 2 && x1 === points[0][0] && z1 === points[0][1]) continue;
+      const postH = h + (stone ? 0.035 : 0.15);
+      seg.add(at(box(0.2, postH, 0.2, mat), x, postH / 2, 0));
+      if (stone) {
+        seg.add(at(box(0.255, 0.14, 0.255, mat), x, 0.07, 0));
+        seg.add(at(box(0.235, 0.06, 0.235, mat), x, postH, 0));
+        seg.add(at(new THREE.Mesh(LOTUS_FINIAL, mat), x, postH + 0.03, 0));
+      }
+    }
     seg.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
     seg.rotation.y = -ang;
     g.add(seg);

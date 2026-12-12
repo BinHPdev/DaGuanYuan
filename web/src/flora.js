@@ -16,7 +16,7 @@ export const floraInfo = { blossoms: [], flowerSpots: [] };
 
 const WIND = {
   outer: { amp: 0.1, h: 6, freq: 0.9 }, outerPine: { amp: 0.06, h: 8, freq: 0.75 },
-  willow: { amp: 0.22, h: 6, freq: 1.25, droop: 0.38 },
+  willow: { amp: 0.05, h: 6, freq: 1.25, droop: 0.38 },
   pine: { amp: 0.07, h: 8, freq: 0.75 },
   generic: { amp: 0.13, h: 6, freq: 1.0 }, wutong: { amp: 0.13, h: 7, freq: 0.9 }, mulberry: { amp: 0.12, h: 4.5, freq: 1.1 },
   osmanthus: { amp: 0.08, h: 4, freq: 1.1 },
@@ -57,12 +57,11 @@ export function windify(mat, params) {
         float wHk = clamp(transformed.y / uH, 0.0, 1.4); wHk *= wHk;
         float wGust = 0.55 + 0.45 * sin(uTime * 0.31 + wIp.x * 0.015 + wIp.z * 0.01);
         float wSw = sin(uTime * uFreq + wPh) * 0.7 + sin(uTime * uFreq * 2.3 + wPh * 1.7) * 0.3;
-        transformed.x += wSw * uAmp * wHk * wGust * uWind;
-        transformed.z += cos(uTime * uFreq * 0.83 + wPh) * uAmp * 0.45 * wHk * wGust * uWind;
-        // hanging strands (willow) swing more and with a lag along their length
-        float wHang = smoothstep(uH * 0.85, uH * 0.25, transformed.y) * step(0.001, uDroop);
-        transformed.x += uDroop * wHang * sin(uTime * uFreq * 1.4 + wPh + transformed.y * 0.9) * wGust * uWind;
-        transformed.z += uDroop * 0.6 * wHang * cos(uTime * uFreq * 1.1 + wPh + transformed.y * 0.7) * wGust * uWind;
+        // Wind in garden coordinates. Cancel the random yaw of each plant, retaining its scale.
+        vec2 wOffset = vec2(wSw, 0.45 * cos(uTime * uFreq * 0.83 + wPh)) * uAmp * wHk;
+        ${hang ? '' : `float wHang = 1.0 - smoothstep(uH * 0.25, uH * 0.85, transformed.y);
+        wOffset += uDroop * wHang * vec2(sin(uTime * uFreq * 1.4 + wPh + transformed.y * 0.9),
+                                        0.6 * cos(uTime * uFreq * 1.1 + wPh + transformed.y * 0.7));`}
         transformed.y += uBob * sin(uTime * 1.1 + wPh * 3.0);` + (flut ? `
         // leaf flutter: fast, small, per-vertex phase so neighbouring leaves move independently
         { float fp = dot(position, vec3(7.1, 3.3, 5.7)) + wPh * 2.0;
@@ -71,9 +70,13 @@ export function windify(mat, params) {
         vHang = aHang;
         float hk = aHang * aHang;
         float hw = sin(uTime * uFreq * 1.3 + wPh + aHang * 1.8 + aPh) * 0.75 + sin(uTime * uFreq * 2.7 + wPh * 1.3 + aHang * 3.1) * 0.25;
-        transformed.x += uDroop * 1.6 * hk * hw * wGust * uWind;
-        transformed.z += uDroop * 1.1 * hk * cos(uTime * uFreq * 1.05 + wPh + aHang * 2.2 + aPh * 1.3) * wGust * uWind;
-        transformed.y += uDroop * 0.25 * hk * abs(hw) * wGust;` : ''));
+        wOffset += uDroop * hk * vec2(1.6 * hw, 1.1 * cos(uTime * uFreq * 1.05 + wPh + aHang * 2.2 + aPh * 1.3));
+        transformed.y += uDroop * 0.25 * hk * hw * hw * wGust * uWind;` : '') + `
+        #ifdef USE_INSTANCING
+          vec2 wAxis = normalize(instanceMatrix[0].xz);
+          wOffset = vec2(dot(wOffset, wAxis), dot(wOffset, vec2(-wAxis.y, wAxis.x)));
+        #endif
+        transformed.xz += wOffset * wGust * uWind;`);
     if (hang) {
       // strands thin out toward their tips: leaves drop out in rows as aHang → 1
       sh.fragmentShader = sh.fragmentShader
@@ -568,7 +571,14 @@ const SPEC = {
   // 花期: the blossom cards carry their own colour (white/pink petals, red calyx and buds); fl.c only tints.
   // leafK scales the leaf cards — 杏 flowers before it leafs out ("幾百株杏花，如噴火蒸霞一般", 第十七回).
   pear: { t: [2.6, 0.22], lobes: [[1.8, '#7c8f5a', 0, 3.6, 0], [1.4, '#83955e', 1, 3.1, 0.6], [1.3, '#778a55', -0.9, 3.3, -0.5]], tex: 'small', n: 30, fl: { c: '#f6f4ee', k: 1.2, s: 0.9, kind: 'pear' } },
-  haitang: { t: [2.4, 0.25], lobes: [[2.0, '#5f7d41', 0, 3.6, 0, 0.8], [1.6, '#66844a', 1.4, 3.3, 0.4, 0.8], [1.6, '#5a773d', -1.3, 3.2, -0.6, 0.8], [1.1, '#617f43', 0, 2.6, 1.2]], tex: 'leaf', n: 30, leafK: 0.55, fl: { c: '#ffffff', k: 1.3, s: 0.9, kind: 'haitang' } },
+  haitang: {
+    t: [2.65, 0.27, '#bba89b', 0.11], lobes: [
+      [2.25, '#5f7d41', 0.08, 4.94, -0.15, 0.52],
+      [1.82, '#66844a', 1.68, 4.18, -0.87, 0.52],
+      [1.71, '#5a773d', -1.64, 4.12, -0.98, 0.48],
+      [1.93, '#617f43', -0.24, 4.25, 1.61, 0.5],
+    ], tex: 'leaf', n: 30, size: 0.86, leafK: 0.55, fl: { c: '#ffffff', k: 1.3, s: 0.72, kind: 'haitang' },
+  },
   peach: { t: [2.0, 0.2], lobes: [[1.6, '#66804a', 0, 2.8, 0], [1.2, '#6c864d', 0.9, 2.5, 0.4], [1.1, '#5f7a45', -0.8, 2.6, -0.3]], tex: 'small', n: 30, leafK: 0.6, fl: { c: '#ffffff', k: 1.4, s: 0.95, kind: 'peach' } },
   apricot: { t: [2.2, 0.2], lobes: [[1.8, '#6c8450', 0, 3.0, 0], [1.4, '#728a54', 1, 2.7, 0.5], [1.3, '#66804a', -0.9, 2.8, -0.5]], tex: 'small', n: 30, leafK: 0.25, fl: { c: '#fff4f4', k: 2.2, s: 1.05, kind: 'apricot' } },
   plum: { t: [1.8, 0.18, '#a08e84', 0.2], lobes: [[1.3, '#c4243b', 0.3, 2.6, 0, 0.8], [1.0, '#d73a50', -0.6, 2.3, 0.4, 0.8], [0.9, '#b51d33', 0.8, 2.1, -0.4, 0.8]], tex: 'small', n: 34, noLeaf: true, twigs: 9, fl: { c: '#cf3048', k: 1.0, s: 0.9 } },
@@ -596,7 +606,13 @@ function blossomClusters(lobe, color, nCards, cardS, wood, r, bark) {
   for (let i = 0; i < m; i++) {
     const az = rnd() * Math.PI * 2, u = -0.3 + rnd() * 1.25, cu = Math.sqrt(Math.max(0, 1 - Math.min(1, u * u))), rf = 0.72 + rnd() * 0.34;
     const C = [x + Math.cos(az) * cu * rf * lr, y + Math.min(1, u) * rf * lr * sy, z + Math.sin(az) * cu * rf * lr];
-    wood.push(limb(base[0], base[1], base[2], base[0] + (C[0] - base[0]) * 0.9, base[1] + (C[1] - base[1]) * 0.9, base[2] + (C[2] - base[2]) * 0.9, r * 0.13, bark));
+    // A crooked shoot, tapered right into its flowers. Two open spans cost fewer faces than a capped cylinder.
+    const root = new THREE.Vector3(...base), tip = new THREE.Vector3(...C);
+    const elbow = root.clone().lerp(tip, 0.53);
+    elbow.x -= 0.12 * Math.sin(az * 3) * (tip.z - root.z);
+    elbow.z += 0.12 * Math.sin(az * 3) * (tip.x - root.x);
+    elbow.y -= 0.1 * root.distanceTo(tip);
+    wood.push(tubeAlong([root, elbow, tip], r * 0.14, r * 0.027, 4, bark));
     acc += nCards / m; const k = Math.floor(acc); acc -= k;
     for (let q = 0; q < k; q++) {
       const s = cardS * (0.8 + rnd() * 0.4);
@@ -618,6 +634,29 @@ function blossomClusters(lobe, color, nCards, cardS, wood, r, bark) {
   }
   return mergeGeometries(out);
 }
+// 怡红院「其势若伞，丝垂翠缕，葩吐丹砂」. Each side limb fans into long,
+// arched sprays with alternating leaves and deep crimson terminal flower clusters.
+function haitangFringe(anchor, bark, wood, leaf, flower) {
+  const az = Math.atan2(anchor.z, anchor.x);
+  for (let j = 0; j < 13; j++) {
+    const a = az + (j - 6) * 0.215 + 0.08 * Math.sin(j * 4 + az);
+    const span = 1.62 + 0.47 * Math.cos(2.37 * j + az);
+    const drop = 0.72 + 0.42 * Math.sin(1.87 * j + az);
+    const path = [anchor];
+    for (let k = 1; k <= 6; k++) {
+      const t = k / 6, d = span * (1 - (1 - t) ** 2);
+      const p = anchor.clone().add(new THREE.Vector3(Math.cos(a) * d, 1.5 * t * (1 - t) - drop * t ** 3, Math.sin(a) * d));
+      path.push(p);
+      if (k < 2) continue;
+      const angle = a + (k % 2 ? 1 : -1) * 0.86;
+      leaf.push(colored(new THREE.PlaneGeometry(0.44, 0.48).translate(0, -0.1, 0)
+        .rotateX(0.68).rotateY(angle).translate(p.x, p.y, p.z), k < 5 ? '#658249' : '#829750', true));
+      if (k >= 4) flower.push(colored(new THREE.PlaneGeometry(0.42, 0.42)
+        .rotateX(0.4).rotateY(angle).translate(p.x, p.y, p.z), k === 6 ? '#e86b78' : '#ffbeca', true));
+    }
+    wood.push(tubeAlong(path, 0.033, 0.004, 4, bark));
+  }
+}
 function treeTemplate(sp) {
   const [h, r, bark = '#cfc6b8', lean = 0] = sp.t;
   const wood = [], core = [], leaf = [], flower = [];
@@ -632,7 +671,13 @@ function treeTemplate(sp) {
   }
   wood.push(trunk(h, r, bark, lean));
   for (const [lr, col, x, y, z, sy = 1] of sp.lobes) {
-    wood.push(limb(lean * h, h * 0.75, 0, x * 0.8, y - lr * sy * 0.3, z * 0.8, r * 0.5, bark));
+    const forkY = h * 0.75, forkX = lean * forkY * forkY / h;
+    if (sp === SPEC.haitang) {
+      const root = new THREE.Vector3(forkX, forkY, 0), tip = new THREE.Vector3(x * 0.8, y - lr * sy * 0.3, z * 0.8);
+      const elbow = root.clone().lerp(tip, 0.6).add(new THREE.Vector3(-z * 0.1, 0.28, x * 0.1));
+      wood.push(tubeAlong([root, elbow, tip], r * 0.54, r * 0.26, 7, bark));
+      if (Math.hypot(x, z) > 1) haitangFringe(tip, bark, wood, leaf, flower);
+    } else wood.push(limb(forkX, forkY, 0, x * 0.8, y - lr * sy * 0.3, z * 0.8, r * 0.5, bark));
     if (sp.noLeaf) {
       // 红梅: bare, angular branches carry the flowers — show the wood
       for (let k = 0; k < (sp.twigs || 6); k++) {
@@ -767,14 +812,17 @@ function tubeAlong(pts, r0, r1, sides, bark, gain) {
   for (let i = 0; i < pts.length; i++) {
     const p0 = pts[Math.max(0, i - 1)], p1 = pts[Math.min(pts.length - 1, i + 1)];
     t.subVectors(p1, p0).normalize();
-    a.crossVectors(t, Math.abs(t.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up).normalize(); b.crossVectors(t, a);
+    // Transport the previous ring across a bend, avoiding a sudden twist at near-vertical tangents.
+    if (i) a.addScaledVector(t, -a.dot(t));
+    if (a.lengthSq() < 1e-6) a.crossVectors(t, Math.abs(t.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up);
+    a.normalize(); b.crossVectors(t, a);
     const r = r0 + (r1 - r0) * i / (pts.length - 1);
     for (let j = 0; j <= sides; j++) {
       const q = (j / sides) * Math.PI * 2, cq = Math.cos(q), sq = Math.sin(q);
       pos.push(pts[i].x + (a.x * cq + b.x * sq) * r, pts[i].y + (a.y * cq + b.y * sq) * r, pts[i].z + (a.z * cq + b.z * sq) * r);
       uv.push(j / sides, i);
     }
-    if (i) for (let j = 0; j < sides; j++) { const o = (i - 1) * (sides + 1) + j, n = o + sides + 1; idx.push(o, n, o + 1, o + 1, n, n + 1); }
+    if (i) for (let j = 0; j < sides; j++) { const o = (i - 1) * (sides + 1) + j, n = o + sides + 1; idx.push(o, o + 1, n, o + 1, n + 1, n); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -860,7 +908,8 @@ function willowTemplate() {
     // main limbs: 50–72° up from the fork in the trunk, each forking again about halfway
     const az = a0 + (k / nL) * Math.PI * 2 + (rnd() - 0.5) * 0.7;
     const el0 = (52 + rnd() * 20) * Math.PI / 180, len = 2.9 + rnd() * 1.0;
-    const lower = bend(top.clone().add(new V3(-Math.cos(az) * 0.05, -0.35, -Math.sin(az) * 0.05)), az, el0, len * 0.45, 2, 0.05);
+    const forkY = H - 0.35;
+    const lower = bend(new V3(lean * forkY * forkY / H, forkY, 0), az, el0, len * 0.45, 2, 0.05);
     solid.push(tubeAlong(lower, rT * 0.55, rT * 0.36, 6, bark, 1.3));
     solidFar.push(tubeAlong([lower[0], lower[lower.length - 1]], rT * 0.55, rT * 0.36, 3, bark, 1.3));
     const fork = lower[lower.length - 1];
@@ -995,7 +1044,8 @@ export function buildFlora(requests, exclusions) {
   function emit(type, x, z, { y, scale = 1, onTop = 0, rot = 0 } = {}) {
     const yy = y ?? heightAt(x, z) + onTop;
     Q.setFromAxisAngle(up, rnd() * Math.PI * 2);
-    S.setScalar(scale);
+    // The single specimen in 怡红院 has a designed height, independent of scatter jitter.
+    S.setScalar(type === 'haitang' ? 1 : scale);
     Pv.set(x, yy - (LAND_TREE.has(type) ? 0.15 : 0), z);
     push(type, M.compose(Pv, Q, S).clone());
   }

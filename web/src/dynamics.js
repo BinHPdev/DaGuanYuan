@@ -70,7 +70,7 @@ function buildCascade(L) {
   ug.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); ug.setIndex(idx);
   const upper = new THREE.Mesh(ug, C.water.material);
   upper.renderOrder = 1;
-  C.scene.add(upper);
+  C.water.add(upper); // Hide both surfaces during the reflection pass.
 
   // stone weir sill
   // dressed-stone weir: coursed 条石 with a coping course at the lip

@@ -1,3 +1,4 @@
+import { bridge, court, stairs, stepHeight } from '../axisFloors.js';
 // Builders for the axis district (moved verbatim from places.js).
 /* eslint-disable no-unused-vars */
 import * as THREE from 'three';
@@ -16,6 +17,16 @@ import {
   B, BAMBOO, P, addFlora, addProp, animatedTextures, bambooTexture, carvedText, collide, colliderOwners, crawlVines, flora, inscription, label, labels, lateFlora, levels, place, props, rockery, sdfGrad, sdfTop, toWorld, tuftGeometry, vineLeafTexture, wineFlag,
 } from './_kit.js';
 
+
+function flight(g, spec, x, width, sign = 1) {
+  for (let i = 0; i < spec.count; i++) {
+    const z = spec.end + (i + 0.5) * spec.tread;
+    const h = stepHeight(spec, z);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(width, h, spec.tread), MAT.marble);
+    step.position.set(x, h / 2, sign * z);
+    g.add(step);
+  }
+}
 
 B.zhengmen = (p, g) => {
   // 正门五间，上面筒瓦泥鳅脊（卷棚），门栏窗槅皆是细雕新鲜花样，并无朱粉涂饰，一色水磨群墙，下面白石台矶，凿成西番草花样。
@@ -172,12 +183,14 @@ B.cuizhang = (p, g) => {
 B.qinfangting = (p, g) => {
   // 俯而视之，则清溪泻雪，石磴穿云，白石为栏，环抱池沿，石桥三港，兽面衔吐。桥上有亭。
   // Three arched water passages (三港) through a white-stone bridge running N–S over the E–W stream.
-  const deckY = 1.7, len = 26, w = 6;
+  const deckY = bridge.top, len = bridge.end * 2, w = 6;
+  // Segmental openings leave stone above each crown for the carved keystone.
+  const rise = z => z === 0 ? 1.62 : 1.38;
   const s2 = new THREE.Shape();
   s2.moveTo(-len / 2, -1.8); s2.lineTo(len / 2, -1.8); s2.lineTo(len / 2, deckY); s2.lineTo(-len / 2, deckY); s2.closePath();
   for (const zc of [-7, 0, 7]) {
     const r = zc === 0 ? 2.6 : 2.1, h = new THREE.Path();
-    h.moveTo(zc - r, -1.7); h.lineTo(zc - r, -0.6); h.absarc(zc, -0.6, r, Math.PI, 0, true); h.lineTo(zc + r, -1.7); h.closePath();
+    h.moveTo(zc - r, -1.7); h.lineTo(zc - r, -0.6); h.absellipse(zc, -0.6, r, rise(zc), Math.PI, 0, true, 0); h.lineTo(zc + r, -1.7); h.closePath();
     s2.holes.push(h);
   }
   const bgeo = new THREE.ExtrudeGeometry(s2, { depth: w, bevelEnabled: false, curveSegments: 20 });
@@ -188,22 +201,30 @@ B.qinfangting = (p, g) => {
   // as lamp posts from the path, so they are gone)
   { const K = masonry();
     for (const zc of [-7, 0, 7]) for (const sx of [-1, 1]) {
-      const crown = -0.6 + (zc === 0 ? 2.6 : 2.1), x = sx * (w / 2 + 0.05);
+      const crown = -0.6 + rise(zc), x = sx * (w / 2 + 0.05);
+      // Individual arch stones follow the tangent of the opening.
+      const radius = zc === 0 ? 2.6 : 2.1;
+      for (let i = 0; i < 19; i++) {
+        if (i === 9) continue;
+        const a = (i + 0.5) * Math.PI / 19;
+        const dy = (rise(zc) + 0.16) * Math.cos(a);
+        const dz = -(radius + 0.16) * Math.sin(a);
+        K.block(sx * 3, -0.6 + (rise(zc) + 0.16) * Math.sin(a),
+          zc + (radius + 0.16) * Math.cos(a), 0.14, 0.32,
+          Math.hypot(dy, dz) * Math.PI / 19 - 0.012, Math.atan2(-dy, dz), 0, 0, 0.9 + 0.05 * Math.sin(i * 7));
+      }
       K.block(x, crown + 0.32, zc, 0.12, 0.72, 0.62, 0, 0, 0, 0.62);              // keystone face
       K.block(x + sx * 0.06, crown + 0.42, zc, 0.08, 0.34, 0.44, 0, 0, 0, 0.55);  // brow / snout
       for (const dz of [-0.17, 0.17]) K.block(x + sx * 0.08, crown + 0.6, zc + dz, 0.07, 0.1, 0.1, 0, 0, 0, 0.5); // eyes
     }
     g.add(K.build());
     for (const zc of [-7, 0, 7]) for (const sx of [-1, 1]) {
-      const crown = -0.6 + (zc === 0 ? 2.6 : 2.1);
+      const crown = -0.6 + rise(zc);
       const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.12), MAT.dark);
       mouth.position.set(sx * (w / 2 + 0.115), crown + 0.2, zc); mouth.rotation.y = sx * Math.PI / 2; g.add(mouth);
     } }
   // 石磴: stone steps down at both ends
-  for (const sz of [-1, 1]) for (let k = 0; k < 4; k++) {
-    const st = new THREE.Mesh(new THREE.BoxGeometry(w, deckY - k * 0.4, 0.5), MAT.marble);
-    st.position.set(0, (deckY - k * 0.4) / 2 + 0.0, sz * (len / 2 + 0.25 + k * 0.5)); g.add(st);
-  }
+  for (const sz of [-1, 1]) flight(g, bridge, 0, w, sz);
   for (const sx of [-1, 1]) {
     const b = A.balustrade([[sx * (w / 2 - 0.2), -len / 2], [sx * (w / 2 - 0.2), len / 2]]);
     b.position.y = deckY; g.add(b);
@@ -221,16 +242,18 @@ B.zhengdian = (p, g) => {
   // 第十七回：崇阁巍峨，层楼高起，面面琳宫合抱，迢迢复道萦纡，青松拂檐，玉栏绕砌，金辉兽面，彩焕螭头。
   // 第十八回：正殿匾"顾恩思义"及联；正楼曰大观楼，东面飞楼曰缀锦阁，西面斜楼曰含芳阁；月台。
   // 月台 (marble terrace) in front of the main hall
-  const terrace = new THREE.Mesh(new THREE.BoxGeometry(34, 1.4, 14), MAT.marble);
-  terrace.position.set(0, 0.7, 13); g.add(terrace);
-  const bal = A.balustrade([[-3, 20], [-17, 20], [-17, 6], [17, 6], [17, 20], [3, 20]]); bal.position.y = 1.4; g.add(bal);
-  for (const sx of [-1, 1]) { // 两陛: side stairs
-    const st = new THREE.Mesh(new THREE.BoxGeometry(5, 0.7, 3), MAT.marble); st.position.set(sx * 11, 0.35, 21.5); g.add(st);
+  const terrace = new THREE.Mesh(new THREE.BoxGeometry(34, court.top, 13.4), MAT.marble);
+  terrace.position.set(0, court.top / 2, 13.3); g.add(terrace);
+  for (const sx of [-1, 1]) {
+    for (const path of [[[13.6, 20], [17, 20], [17, 6.6], [13.6, 6.6]], [[2.6, 20], [8.4, 20]]]) {
+      const bal = A.balustrade(path.map(([x, z]) => [sx * x, z]));
+      bal.position.y = court.top; g.add(bal);
+    }
   }
-  const ramp = new THREE.Mesh(new THREE.BoxGeometry(5, 0.7, 3), MAT.marble); ramp.position.set(0, 0.35, 21.5); g.add(ramp);
+  for (const x of stairs) flight(g, court, x, 5);
   // 正殿 · 顾恩思义 — seven bays, 斗拱, green glazed tiles
   const hallMain = A.hall({ w: 26, d: 12, h: 5.2, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, dougong: true, paint: 'hexi', lattice: 'wanzi',
-    platform: 1.4, platMat: MAT.marble, plaque: '顧恩思義', plaqueOpts: { width: 4.4 }, lanterns: 'palace', roofH: 5.2,
+    platform: court.top, steps: false, platMat: MAT.marble, plaque: '顧恩思義', plaqueOpts: { width: 4.4 }, lanterns: 'palace', roofH: 5.2,
     couplet: ['天地啟宏慈赤子蒼頭同感戴', '古今垂曠典九州萬國被恩榮'] });
   furnish('zhengdian', hallMain, { w: 26, d: 12, h: 5.2, platform: 1.4 });
   hallMain.position.z = 0; g.add(collide(hallMain));
