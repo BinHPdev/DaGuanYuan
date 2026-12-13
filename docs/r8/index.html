@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大观园 · 同景对照与游园图录</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f2ecde;color:#252e2b;margin:0;font:16px/1.7 system-ui}
+main{width:min(1320px,94%);margin:3vh auto 6vh}
+header,footer,.tabs,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header,footer{justify-content:space-between}header{border-bottom:1px solid #b1ab98;padding-bottom:14px}
+h1{font:normal clamp(24px,4vw,38px) "Songti SC",serif;letter-spacing:.1em;margin:0}
+h1 b{display:inline-block;font:normal .54em/1.4 serif;letter-spacing:.04em;color:#fffaeb;background:#87372e;padding:3px 5px;vertical-align:middle}
+button,a{font:inherit;border:1px solid #a7a38e;padding:4px 12px;background:transparent;color:inherit;text-decoration:none;border-radius:2px;cursor:pointer}
+button[aria-pressed=true]{background:#234c42;color:#fff8e9;border-color:#234c42}
+button:focus-visible,a:focus-visible{outline:3px solid #cd7a40}
+nav{padding:14px 0;gap:7px}nav button{font-size:14px}
+figure{position:relative;overflow:hidden;aspect-ratio:16/10;background:#25312c;--split:42%;margin:0}
+img,input{width:100%;height:100%;position:absolute;inset:0;margin:0}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+input{cursor:ew-resize;opacity:0}
+i{position:absolute;left:var(--split);height:100%;border-left:2px solid #fff;pointer-events:none}
+i:after{content:'↔';position:absolute;top:50%;transform:translate(-50%,-50%);font:24px/40px system-ui;text-align:center;width:40px;background:#fffaed;border-radius:50%}
+figure:focus-within{outline:3px solid #ab5527}
+figure span{background:#18211ce8;color:#fff8e6;padding:2px 11px;position:absolute;top:10px;font-size:14px}
+#before{left:10px}#after{right:10px}
+figcaption{margin:12px 0 20px}
+small{color:#595c4c}
+@media(max-width:700px){.tabs button,nav button{font-size:13px;padding:4px 7px}figure span{font-size:11px;padding:1px 4px}body{font-size:14px}}
+</style>
+<main>
+<header><h1><b>紅樓</b> 大觀園 · 竹影与花径</h1><div class="tabs" aria-label="对照模式"></div></header>
+<strong style="display:block;margin-top:14px">同机位 · 竹影与花径</strong><nav aria-label="图录选景"></nav>
+
+<figure>
+<img id="fresh" alt="">
+<img id="old" alt="">
+<span id="before">R7</span><span id="after">R8</span><i></i>
+<input type="range" min="0" max="100" value="42" aria-label="R7 画面占比">
+</figure>
+<figcaption aria-live="polite"></figcaption>
+<footer><small>本机 Chrome · 纯园景 · 高画质 · 日间 · 1280 × 800　水波、风动与散布细节随帧变化。</small><a href="README.md">查看复查记录</a></footer>
+</main>
+<script>
+const scenes=[
+ ['walk','翠竹夹路','从潇湘馆大门往里看。竹屏在游廊入口断开，石子路分往正房与溪边。'],
+ ['gate','竹掩粉垣','门前双灯、石笋和两侧竹丛。空出看匾额的视线。'],
+ ['stream','竹下清泉','沿东墙连植，溪岸叠片石，桥口两侧留空。'],
+ ['window','窗下','从甬路向厅前看，竹丛不越上台阶。'],
+ ['garden','竹林俯看','从屋顶上方看竹带和保留的空地。'],
+ ['tumi','荼蘼架','原来横切路面的立柱移到两侧，沿路转折处留出开口。'],
+ ['muxiang','木香棚','檐下可见缠绕的藤蔓、竹节、脚石与绑扎。'],
+ ['aisle','棚下回望','沿着石板铺地看第二座棚架的方向。'],
+ ['moon','竹篱花障','怡红院前的实墙改为编竹，两侧花蔓顺篱而上。'],
+ ['well','坡脚土井','新井址原是篱外的草地。现在能看清井台、杠杆、木桶、水槽和田畦。'],
+ ['bucket','吊桶近看','井圈错缝砌筑，提绳垂向木桶，远端用绳箍锁住配重石。'],
+ ['fence','青篱','从入村路看两溜矮篱与右侧通往井边的土径。']
+];
+const el=s=>document.querySelector(s);
+const input=el('input');
+function split(percent){
+ input.value=percent;
+ el('figure').style.setProperty('--split',percent+'%');
+ el('#before').hidden=percent<9;
+ el('#after').hidden=percent>91;
+ el('i').hidden=percent==0||percent==100;
+}
+input.oninput=()=>split(input.value);
+for(const [name,pct] of [['旧版',100],['拖动对照',42],['新版',0]]){
+ const b=document.createElement('button');
+ b.textContent=name;
+ b.onclick=()=>split(pct);
+ el('.tabs').append(b);
+}
+for(const [id,name,note] of scenes){
+ const b=document.createElement('button');b.textContent=name;
+ b.onclick=()=>{
+   for(const e of document.querySelectorAll('nav button'))e.setAttribute('aria-pressed',String(e===b));
+   for(const [target,version] of [['#old','r7'],['#fresh','r8']]){
+     el(target).src=version+'/'+id+'.jpg';
+     el(target).alt=version+' '+name;
+   }
+   el('figcaption').textContent=note;
+   history.replaceState(null,'','#'+id);
+ };
+ b.dataset.id=id;el('nav').append(b);
+}
+([...document.querySelectorAll('nav button')].find(b=>b.dataset.id===location.hash.slice(1))||el('nav button')).click();
+</script>
+</html>

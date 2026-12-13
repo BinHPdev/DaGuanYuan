@@ -1035,18 +1035,6 @@ function buildCanopyMap(buckets) {
 
 // 潇湘馆，竹丛遮映院墙，两侧夹路，避开曲廊、阶前、泉沟和石桥。
 const bambooCourt = L.places.find(p => p.id === 'xiaoxiang');
-const bambooGallery = [[-1.5, 15], [-6, 9], [-6, 3], [-4, 1.2]];
-const bambooBrook = [[5.8, -2.5], [5.6, 1.2], [3.5, 3], [5, 6], [8.5, 7.5], [9.5, 11], [7, 14], [10.5, 16.2]];
-function clearBamboo(x, z) {
-  const a = x - bambooCourt.x, b = z - bambooCourt.z;
-  const wall = Math.max(Math.abs(a) - bambooCourt.w / 2, Math.abs(b) - bambooCourt.d / 2);
-  if (Math.abs(wall) < 0.75) return false;
-  if (wall > 0) return b < 17 || Math.abs(a) > 3.35;
-  return !(Math.abs(a) < 7.3 && b < 2.55) && polyDist(a, b, bambooGallery) > 1.95 &&
-    polyDist(a, b, bambooBrook) > 0.78 && Math.hypot(a - 5, b - 9) > 1.45 &&
-    Math.hypot(a - 4.8, b - 5.77) > 1.4 && Math.hypot(a, b - 17) > 4.1;
-}
-
 export function buildFlora(requests, exclusions) {
   floraInfo.blossoms.length = floraInfo.flowerSpots.length = LODS.length = 0;
   lodCam = null;
@@ -1069,8 +1057,6 @@ export function buildFlora(requests, exclusions) {
     if (type !== 'haitang' && clearance < (tree ? 1.68 : type === 'reed' ? 1.9 : 1.16)) return;
     let yaw = rnd() * Math.PI * 2;
     if (y == null && !clearLanding(x, z)) return;
-    // Avoid disrupting the seeded scatter elsewhere: filter after consuming yaw.
-    if (type === 'bamboo' && !clearBamboo(x, z)) return;
     if (tree && scale > 0.56 && type !== 'haitang' && type !== 'plum' &&
         clearance < Math.min(3.8, 1.3 + 0.54 * CROWN[type] * scale)) return;
     if (tree) {
@@ -1125,6 +1111,12 @@ export function buildFlora(requests, exclusions) {
   }
 
   for (const req of requests) {
+    if (req.type === 'bamboo' && req.roots) {
+      const saved=seed;
+      for(const [x,z,scale] of req.roots) emit('bamboo',x,z,{y:heightAt(x,z),scale});
+      seed=saved;
+      continue;
+    }
     for (const [x, z] of scatter(req)) {
       const t = req.type;
       if (t === 'lotus') { if (waterDepthMetric(x, z) > 2) emit(t, x, z, { y: 0.04, scale: 0.6 + rnd() * 0.7 }); continue; }
@@ -1138,7 +1130,6 @@ export function buildFlora(requests, exclusions) {
       if (t === 'reed' && !reedBed(x, z)) continue;
       if (!onLand(x, z) && !req.onTop) continue;
       if (req.clear && blocked(x, z, 0)) continue;
-      if (t === 'bamboo') { emit(t, x, z, { scale: 0.8 + rnd() * 0.5 }); continue; }
       emit(t, x, z, { scale: LAND_TREE.has(t) ? 0.75 + rnd() * 0.5 : 0.8 + rnd() * 0.5, onTop: req.onTop || 0 });
     }
   }
@@ -1266,11 +1257,11 @@ export function buildFlora(requests, exclusions) {
       floraInfo.blossoms.push({ x: pe.x, y: pe.y, z: pe.z, color, s: ps.x, type });
     }
   }
-  const FLOWERY = new Set(['peach', 'apricot', 'pear', 'haitang', 'plum', 'tumi', 'muxiang', 'peony', 'shaoyao', 'rose', 'banana', 'bamboo', 'vines']);
+  const FLOWERY = new Set(['peach', 'apricot', 'pear', 'haitang', 'plum', 'tumi', 'muxiang', 'peony', 'shaoyao', 'rose', 'banana', 'vines']);
   for (const req of requests) {
     if (!FLOWERY.has(req.type)) continue;
     if (req.pts) { const m = req.pts[Math.floor(req.pts.length / 2)]; floraInfo.flowerSpots.push({ x: m[0], z: m[1], r: 14, type: req.type }); }
-    else floraInfo.flowerSpots.push({ x: req.x, z: req.z, r: Math.max(4, Math.min(req.r || 4, 16)), type: req.type });
+    else floraInfo.flowerSpots.push({ x: req.x, z: req.z, r: Math.max(4, Math.min(req.r || 4, 16)), onTop:req.onTop, type: req.type });
   }
 
   // Build instanced meshes ---------------------------------------------------------
@@ -1352,7 +1343,7 @@ export function buildFlora(requests, exclusions) {
       add(geo, mat, mats, { shadow: LAND_TREE.has(type), name: type });
     }
   }
-  if (buckets.bamboo) group.add(...bambooMeshes(buckets.bamboo));
+  if (buckets.bamboo) group.add(...bambooMeshes(buckets.bamboo,chunked));
   if (buckets.banana) group.add(cardMesh(buckets.banana, 'banana'), bananaStemMesh(buckets.banana));
   // 芦苇: in snow the plumes frost over on every face (荻芦夜雪)
   if (buckets.reed) { const rm = cardMesh(buckets.reed, 'reed'); rm.userData.snowAmt = 0.6; rm.userData.snowAll = true; group.add(rm); }
@@ -1386,7 +1377,7 @@ export function buildFlora(requests, exclusions) {
 // ---------------------------------------------------------------- 翠竹 (潇湘馆 "有千百竿翠竹遮映")
 // Three tapered five-sided culms. The shader resolves the node ridges.
 const BAMBOO_V = [
-  { H: 8.4, r: 0.028 }, { H: 7.0, r: 0.024 }, { H: 9.6, r: 0.033 },
+  { H: 8.4, r: 0.037 }, { H: 7.0, r: 0.031 }, { H: 9.6, r: 0.042 },
 ];
 function bambooTemplate(v) {
   const { H, r: r0 } = BAMBOO_V[v];
@@ -1420,7 +1411,7 @@ function bambooTemplate(v) {
   const leafSpots = [];
   let side = rnd() * Math.PI * 2;
   for (let k = 2; k < ys.length; k++) {
-    const yy = ys[k]; if (yy < H * (0.29 + v * 0.057)) continue;
+    const yy = ys[k]; if (yy < H * (0.245 + v * 0.055)) continue;
     side += Math.PI + (rnd() - 0.5) * 0.9;
     const [cx, cy, cz] = center(yy), t = yy / H;
     const len = (0.57 + rnd() * 0.66) * (1.07 - 0.55 * t), el = 0.23 + rnd() * 0.45;
@@ -1462,21 +1453,31 @@ function bambooTemplate(v) {
   const sprays = (spots, mul) => {
     const lp = [], ln = [], luv = [], lc = [], lC = [], lK = [], li = [];
     for (const [px, py, pz, t, dir] of spots) {
-      const s = (0.29 + rnd() * 0.14) * (1.08 + 0.08 * t) * mul;
+      const s = (0.39 + rnd() * 0.16) * (1.08 + 0.08 * t) * mul;
       const yaw = dir - Math.PI / 2 + (rnd() - 0.5) * 1.35, rx = Math.cos(yaw), rz = Math.sin(yaw);
       const out = 0.35 + rnd() * 1.3; // how far the spray tips away from vertical (many held out almost level)
       const dX = -rz * out, dZ = rx * out, dY = -1, dl = Math.hypot(dX, dY, dZ);
       const cell = Math.floor(rnd() * 4), u0 = (cell % 2) * 0.5, v1 = 1 - Math.floor(cell / 2) * 0.5;
-      const corners = [[-0.5, 0], [0.5, 0], [-0.5, 1], [0.5, 1]];
+      // The near spray bends over a central twig. Keep the distant LOD
+      // planar so that the extra silhouette only costs two triangles up close.
+      const rows = mul === 1 ? 2 : 1;
       const b = lp.length / 3;
       let ox = px - ax, oz = pz - az; const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol;
       const n = new THREE.Vector3(ox * 0.8, 0.55, oz * 0.8).normalize();
       const shade = (0.62 + 0.38 * sstep(0.45, 1.0, t)) * (0.88 + rnd() * 0.24), k = rnd();
-      for (const [cxk, cyk] of corners) {
-        lp.push(px + rx * cxk * s + dX / dl * cyk * s, py + dY / dl * cyk * s, pz + rz * cxk * s + dZ / dl * cyk * s);
-        ln.push(n.x, n.y, n.z); luv.push(u0 + (cxk + 0.5) * 0.5, v1 - cyk * 0.5); lc.push(shade, shade, shade); lC.push(px, py, pz); lK.push(k);
+      for(let j=0;j<=rows;j++) {
+        const u=j/rows, arc=u*(1-u), tip=(u+.47*arc)*s/dl;
+        for(const across of [-.5,.5]){
+          const width=(across+.095*arc)*s;
+          lp.push(px+rx*width+dX*tip,py+dY*u*s/dl+.41*arc*s,pz+rz*width+dZ*tip);
+          ln.push(n.x,n.y,n.z);
+          luv.push(u0+(across+.5)*.5,v1-u*.5);
+          const light=shade*(.9+.15*u);
+          lc.push(light,light,light);lC.push(px,py,pz);lK.push(k);
+        }
+        const base=b+2*j;
+        if(j<rows)li.push(base,base+2,base+1,base+1,base+2,base+3);
       }
-      li.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
     }
     const leaves = new THREE.BufferGeometry();
     leaves.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
@@ -1547,7 +1548,7 @@ function bambooLeafMaterial() {
   return mat;
 }
 
-function bambooMeshes(mats) {
+function bambooMeshes(mats,chunked) {
   const out = [];
   const groups = [[], [], []];
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), tilt = new THREE.Quaternion(), ax = new THREE.Vector3();
@@ -1563,18 +1564,26 @@ function bambooMeshes(mats) {
   }
   const culmMat = windify(culmMaterial(), WIND.bamboo);
   const leafMat = foliageLit(windify(bambooLeafMaterial(), { ...WIND.bamboo, ...LEAF_FLUTTER }), { trans: 0.35 });
-  groups.forEach((list, v) => {
-    if (!list.length) return;
+  groups.forEach((family, v) => {
+    if (!family.length) return;
     const tpl = bambooTemplate(v);
-    const mk = (geo, mat, name, snow) => {
-      const im = new THREE.InstancedMesh(geo, mat, list.length);
-      im.castShadow = im.receiveShadow = true; im.userData.snowAmt = snow; im.name = name;
-      skipOverridePasses(im); out.push(im);
-      return im;
-    };
-    const cm = mk(tpl.culm, culmMat, 'bamboo-culms', 0.3), lm = mk(tpl.leaves, leafMat, 'bamboo-leaves', 0.5);
-    const cf = mk(tpl.culmFar, culmMat, 'bamboo-culms-far', 0.3), lf = mk(tpl.leavesFar, leafMat, 'bamboo-leaves-far', 0.5);
-    lodSet(list, [cm, lm], [cf, lf], 40, [[0.1, 0.04], [0.09, 0.05]]);
+    // A single bounding volume spanning both courtyards would force both
+    // sets of foliage through the main, shadow and reflection passes.
+    for(const {list,sphere} of chunked(family)){
+      const mk = (geo, mat, name, snow) => {
+        const im = new THREE.InstancedMesh(geo, mat, list.length);
+        im.castShadow = im.receiveShadow = true; im.userData.snowAmt = snow; im.name = name;
+        im.boundingSphere=sphere.clone();
+        im.boundingSphere.center.y+=5;
+        im.boundingSphere.radius+=10;
+        im.userData.cull=true;
+        skipOverridePasses(im);out.push(im);
+        return im;
+      };
+      const cm = mk(tpl.culm, culmMat, 'bamboo-culms', 0.3), lm = mk(tpl.leaves, leafMat, 'bamboo-leaves', 0.5);
+      const cf = mk(tpl.culmFar, culmMat, 'bamboo-culms-far', 0.3), lf = mk(tpl.leavesFar, leafMat, 'bamboo-leaves-far', 0.5);
+      lodSet(list, [cm, lm], [cf, lf], 23, [[0.1, 0.04], [0.09, 0.05]]);
+    }
   });
   return out;
 }

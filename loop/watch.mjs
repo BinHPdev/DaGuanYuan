@@ -40,13 +40,14 @@ do {
       const craft=process.argv.includes('--craft');
       const geometry=craft ? await check('bridge-geometry.mjs',url) : undefined;
       const bridges=craft ? await check('bridges.mjs',url) : undefined;
+      const groves=craft ? await check('groves.mjs',url) : undefined;
       const experience=craft ? await check('experience.mjs',url) : undefined;
       const inside=craft ? await check('inside.mjs',url) : undefined;
       const images=craft ? await check('run.mjs','--url',url,'--craft','--diff','latest','--tag','craft') : undefined;
-      const status = {date:new Date().toISOString(),build:id,guide,people,geometry,bridges,experience,inside,images,changedDuringRun:id !== await buildId()};
+      const status = {date:new Date().toISOString(),build:id,guide,people,geometry,bridges,groves,experience,inside,images,changedDuringRun:id !== await buildId()};
       console.log(status);
       await writeFile(here+'runs/latest-check.json',JSON.stringify(status,null,2));
-      if (once && (!guide || !people || geometry===false || bridges===false || experience===false || inside===false || images===false || status.changedDuringRun)) process.exitCode=1;
+      if (once && (!guide || !people || geometry===false || bridges===false || groves===false || experience===false || inside===false || images===false || status.changedDuringRun)) process.exitCode=1;
     } finally { await server.close(); }
   } else if (once) throw new Error('先在 web 下运行 npm run build');
   if (!once) await delay(10000);

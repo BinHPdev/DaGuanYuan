@@ -83,12 +83,26 @@ export const PAVE_N = 12;
 // the 游廊 and one east over the spring channel, past the bamboo, to the back rooms.
 const XX = L.places.find((q) => q.id === 'xiaoxiang');
 export const MOSS = [XX.x, XX.z, XX.w / 2 - 0.25, XX.d / 2 - 0.25];
-const XX_PATHS = [
+export const XX_PATHS = [
   [[0, 17.4], [0.9, 16.3], [1.5, 15.2], [1.5, 3.8], [0.5, 2.4], [0, 0.6]],
   [[1.5, 10.5], [-0.6, 9.6], [-2.4, 7.6], [-4.0, 7.1], [-5.6, 6.3]],
   [[2.4, 7.2], [4.2, 6.1], [6.6, 4.8], [7.8, 1.8], [7.5, -2.2], [7.3, -6.4], [6.4, -9.8]],
 ];
 const glslPts = (pts) => pts.map(([x, z]) => `vec2(${(XX.x + x).toFixed(2)}, ${(XX.z + z).toFixed(2)})`).join(', ');
+// The ground shader and grass blades share the same worn strip. The path
+// rounds the tip of the fence rather than running straight through it.
+export const WELL_GLSL = /* glsl */`
+  float wellWear(vec2 p){
+    vec2 q = p - vec2(-108.4533,37.5048);
+    if(abs(q.x)>10. || abs(q.y)>9.)return 0.;
+    vec2 a = vec2(-7.3,6.55), b = vec2(-2.1,1.05);
+    float t=clamp(dot(q-a,b-a)/dot(b-a,b-a),0.,1.);
+    vec2 bend=vec2(1.,.55)*sin(t*3.14159);
+    float lane=length(q-mix(a,b,t)-bend);
+    float apron=length((q-vec2(.36,-.04))*vec2(.73,1.));
+    return max(1.-smoothstep(.46,1.03,lane),1.-smoothstep(1.58,2.37,apron));
+  }
+`;
 const XX_GLSL = /* glsl */`
   float xxSeg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
   ${XX_PATHS.map((pts, k) => `const vec2 XXP${k}[${pts.length}] = vec2[](${glslPts(pts)});`).join('\n  ')}
@@ -329,7 +343,7 @@ export function buildTerrain() {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uLitN, uSlab, uSlabN, uMud, uMudN, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
         // rain: only the stone paths take a sheen / mirror; grass and soil just darken (pbr.js multiplies its wet sheen by this)
-        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + PATH_GLSL + XX_GLSL)
+        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + PATH_GLSL + WELL_GLSL + XX_GLSL)
       .replace('#include <map_fragment>', `
         vec2 tw = wpW.xz;
         // anti-tiling: rotated, differently scaled lookups blended by a low-frequency noise
@@ -372,6 +386,8 @@ export function buildTerrain() {
           float weeds = (1.0 - smoothstep(0.2, 0.45, off)) * smoothstep(0.35, 0.65, wtNoise(tw * 1.7)) * 0.8;
           g = mix(g, mix(dirt, g, weeds), road * 0.85);
         }
+        float wear = wellWear(tw);
+        g = mix(g,mix(soilC,mudC,.36)*vec3(.90,.82,.72),wear*(.82+.18*wtNoise(tw*4.3)));
         vec4 pathData = texture2D(uPath, cuv);
         float verge = pathData.r * 4.0 - 2.0;
         float pathSd = verge + (wtNoise(tw * 11.0) - 0.5) * 0.024;

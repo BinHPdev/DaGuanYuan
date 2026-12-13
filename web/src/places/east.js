@@ -1,3 +1,4 @@
+import { flowerWalk } from './flowerWalk.js';
 // Builders for the east district (moved verbatim from places.js).
 /* eslint-disable no-unused-vars */
 import * as THREE from 'three';
@@ -7,6 +8,7 @@ import { triplanarPBR } from '../pbr.js';
 import { MAT } from '../arch.js';
 import { heightAt, addFlat, GROUND } from '../terrain.js';
 import * as T from '../textures.js';
+import { bambooMoon } from './bambooMoon.js';
 import { furnish } from '../interiors.js';
 import { taihuRock, rockMaterial, rockVariants, massifGeometry, mirrorStoneGeometry } from '../rocks.js';
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
@@ -87,10 +89,20 @@ B.yihong = (p, g) => {
   collide(g.add(A.enclosure(w, d, { h: 3.4, gateW: 3.6 })) && g.children.at(-1));
   const gh = A.gateHouse({ w: 3.6, d: 2.6, plaque: '怡紅院' }); gh.position.z = d / 2; g.add(gh);
   // 竹篱花障编就的月洞门 outside, among 碧桃
-  const mg = A.moonGate({ w: 6, h: 3, r: 1.35, t: 0.35, mat: BAMBOO.fence }); mg.position.z = d / 2 + 8; g.add(mg);
+  // Outside the flattened court the path follows the terrain, so set the frame on the path.
+  const screenZ = d / 2 + 8;
+  const mg = bambooMoon();
+  mg.position.set(0, heightAt(...toWorld(p, 0, screenZ)) - levels[p.id], screenZ);
+  for(const side of [-1,1]){
+    const screen=new THREE.Group();
+    screen.position.x=side*2.63;
+    screen.userData.screenWidth=3.36;
+    mg.add(screen);
+  }
+  g.add(collide(mg));
   addProp(p, 'yahuan_tray', 3.2, d / 2 + 4.5, 1.55, 0.3); // a maid bringing tea to 怡红院
-  addFlora(p, 'peach', -6, d / 2 + 10, 6, 5);
-  addFlora(p, 'peach', 7, d / 2 + 10, 6, 5);
+  addFlora(p, 'peach', -7.4, d / 2 + 10, 6, 3.4);
+  addFlora(p, 'peach', 7.9, d / 2 + 11, 6, 3.5);
   // 两边都是游廊相接
   g.add(A.corridor([[-2.4, d / 2 - 1.5], [-w / 2 + 2, d / 2 - 1.5], [-w / 2 + 2, -2]]));
   g.add(A.corridor([[2.4, d / 2 - 1.5], [w / 2 - 2, d / 2 - 1.5], [w / 2 - 2, -2]]));
@@ -111,22 +123,38 @@ B.yihong = (p, g) => {
   addProp(p, 'shizu', 7.5, 6.3, 1.3, 2.2);
   addFlora(p, 'pine', -12, 10, 1, 0.3);
   // 后院满架蔷薇、宝相
-  // 院中满架蔷薇、宝相: two bamboo trellises in the back court, roses climbing over them
-  for (const tz of [-d / 2 + 3, -d / 2 + 6]) {
-    const tr = new THREE.Group();
-    const len = w - 8;
-    for (let i = 0; i <= len / 2; i++) for (const sz of [-0.8, 0.8]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6), BAMBOO.live); post.position.set(-len / 2 + i * 2, 1.2, sz); tr.add(post);
+  const roseZ=-d/2+4.25;
+  // The paved court needs real beds, including a return at both ends.
+  for(const side of [-1,1]){
+    const z=roseZ+1.68*side;
+    const bed=new THREE.Mesh(new THREE.BoxGeometry(30.76,.115,.79),loam);
+    bed.position.set(0,.057,z);g.add(bed);
+    for(const edge of [-1,1]){
+      for(let i=0;i<28;i++){
+        const cap=new THREE.Mesh(new THREE.BoxGeometry(1.09,.17,.095),MAT.brick);
+        cap.position.set((i-13.5)*1.1,.085,z+edge*.39);g.add(cap);
+      }
+      const end=new THREE.Mesh(new THREE.BoxGeometry(.09,.17,.86),MAT.brick);
+      end.position.set(edge*15.42,.085,z);g.add(end);
     }
-    for (let i = 0; i <= len / 0.5; i++) { const sl = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 1.9), BAMBOO.live); sl.position.set(-len / 2 + i * 0.5, 2.42, 0); tr.add(sl); }
-    for (const sz of [-0.8, 0.8]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), BAMBOO.live); rail.position.set(0, 2.38, sz); tr.add(rail); }
-    tr.position.z = tz; g.add(tr);
-    for (let i = 0; i < 14; i++) {
-      const [x, z] = toWorld(p, -len / 2 + (i + 0.5) * (len / 14), tz);
-      flora.push({ type: 'rose', x, z, n: 1, r: 0.2, onTop: 2.0 });       // over the top
-      flora.push({ type: 'rose', x, z, n: 2, r: 0.9 });                   // climbing at the base
+    for(let i=0;i<64;i++){
+      const leaves=new THREE.Mesh(tuftGeometry(),sedge);
+      leaves.position.set(-14.9+i*.47,.11,z+.21*Math.sin(i*1.33));
+      leaves.rotation.y=i*2.4;
+      leaves.scale.setScalar(.66+.25*Math.sin(i*.79));g.add(leaves);
     }
   }
+  g.add(collide(flowerWalk({p,level:levels[p.id]})));
+  // 如视怡红院 p033，院侧竹映白墙，止于蔷薇架外。Keep the axial
+  // route, the two ends of the walk and the crabapple court open.
+  const roots=[];
+  for(const side of [-1,1])for(let i=0;i<6;i++)for(let j=0;j<7;j++){
+    const a=j*2.4+i, r=.22+.043*j;
+    const x=side*(17.8+.36*Math.sin(i*1.6))+Math.cos(a)*r;
+    const z=-4.5-i*1.1+Math.sin(a)*r;
+    roots.push([...toWorld(p,x,z),.70+.13*Math.cos(a)]);
+  }
+  flora.push({type:'bamboo',roots});
   addFlora(p, 'willow', -w / 2 - 4, 0, 4, 6); // 绿柳周垂
   addFlora(p, 'willow', w / 2 + 4, 0, 4, 6);
   label(p, 12);

@@ -817,12 +817,36 @@ function enterRoom(id){
 }
 for(const [id,room] of Object.entries(rooms))$('room').add(new Option(room.title,id));
 $('room').onchange=e=>{enterRoom(e.target.value);e.target.value=''};
+// Eye-level details inaccessible from a building-centred camera.
+// Each point must be on a walkable surface, with a clear line along the path.
+const gardenDetails={
+  gate:['xiaoxiang','潇湘馆 · 竹掩粉垣',-58,79,-58,3.25,73],
+  walk:['xiaoxiang','潇湘馆 · 翠竹夹路',-58,70,-56.6,3.1,56],
+  stream:['xiaoxiang','潇湘馆 · 竹下清泉',-56.6,62,-51,2.1,63],
+  well:['daoxiang','稻香村 · 土井桔槔',-108.65,43,-107.18,2.87,37.2],
+  tumi:['huajing','花径 · 荼蘼架',-132.65,-13.15,-131.3,3,-21.3],
+  muxiang:['huajing','花径 · 木香棚',-131,-22.8,-130.8,3.15,-29.5],
+  moon:['yihong','怡红院 · 竹篱花障',98,43,98,2.6,52],
+  roses:['yihong','怡红院 · 蔷薇架',84,89.75,100,3,89.75],
+};
+function detailPose(id){
+  const [,,x,z,...target]=gardenDetails[id];
+  const floor=walkMap.floor(x,z);
+  if(floor!==null)setWalkPose(x,floor+EYE,z,...target);
+}
+const outdoor=document.createElement('optgroup');
+outdoor.label='庭园细看';
+for(const [id,[,name]] of Object.entries(gardenDetails))outdoor.append(new Option(name,'detail-'+id));
+$('destinations').append(outdoor);
 const indoor=document.createElement('optgroup');
 indoor.label='入室细看';
 for(const [id,room] of Object.entries(rooms))indoor.append(new Option(room.title,'room-'+id));
 for (const p of L.places) $('destinations').add(new Option(p.name.split('·')[0], p.id));
 $('destinations').append(indoor);
 $('destinations').onchange = e => {
+  if(e.target.value.startsWith('detail-')){
+    detailPose(e.target.value.slice(7));e.target.value='';e.target.blur();return;
+  }
   if(e.target.value.startsWith('room-')){
     enterRoom(e.target.value.slice(5));e.target.value='';e.target.blur();return;
   }
@@ -842,6 +866,12 @@ function showCard(p) {
     ${p.couplet ? `<div class="couplet">${esc(p.couplet[0])}，${esc(p.couplet[1])}。</div>` : ''}
     <blockquote>${esc(p.quote)}</blockquote>
     ${p.note ? `<div class="note">${esc(p.note)}</div>` : ''}`;
+  if(p.id==='daoxiang'){
+    const note=document.createElement('p');
+    note.className='note';
+    note.textContent='篱外取水 · 桔槔用木架支起长杆，长端系桶，短端悬石。汲水时压低长端，提桶时便可借石重省力。';
+    c.append(note);
+  }
   c.dataset.place = p.id;
   const visit = document.createElement('button');
   visit.className = 'btn primary visit';
@@ -852,6 +882,14 @@ function showCard(p) {
   detail.textContent = '近看细部';
   detail.onclick = () => enterPlace(p, true);
   c.append(visit, detail);
+  for(const [id,[place,name]] of Object.entries(gardenDetails)){
+    if(place!==p.id)continue;
+    const btn=document.createElement('button');
+    btn.className='btn visit';
+    btn.textContent=name.split(' · ')[1];
+    btn.onclick=()=>detailPose(id);
+    c.append(btn);
+  }
   const connected={tuiwu:'xiaoxiang',liangfang:'daoxiang',nongju:'daoxiang',chashi:'longcui'};
   for(const [id,room] of Object.entries(rooms)){
     if((connected[id]||id)!==p.id)continue;

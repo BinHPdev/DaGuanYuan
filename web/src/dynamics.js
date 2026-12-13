@@ -238,7 +238,7 @@ function wingTexture() {
 function butterflies() {
   const N = 60;
   // one quad spanning both wings; vertices with |x|>0 flap around the body axis (z)
-  const geo = new THREE.PlaneGeometry(0.36, 0.18, 4, 1).rotateX(-Math.PI / 2);
+  const geo = new THREE.PlaneGeometry(0.105, 0.0525, 4, 1).rotateX(-Math.PI / 2);
   const phase = new Float32Array(N);
   for (let i = 0; i < N; i++) phase[i] = Math.random() * 6.28;
   geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
@@ -259,14 +259,18 @@ function butterflies() {
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   C.scene.add(im);
   const COLORS = ['#fbfaf2', '#f6e27a', '#f3a640', '#fbfaf2', '#e8d0f0', '#f8f0b0'];
-  const spots = floraInfo.flowerSpots.filter((s) => s.type !== 'bamboo');
+  const spots = floraInfo.flowerSpots;
   const col = new THREE.Color();
   const B = Array.from({ length: N }, (_, i) => {
     const h = spots.length ? pick(spots) : { x: 0, z: 0, r: 10 };
     im.setColorAt(i, col.set(i < 2 ? '#e2f4e8' : pick(COLORS)));
-    const r = Math.max(4, Math.min(h.r * 1.2, 14));
+    // On a trellis the nectar is up at the eaves rather than at eye level
+    // in the middle of the lane. Keep the diurnal pair at 滴翠亭 independent.
+    const trellis = h.onTop > 1.8;
+    const r = trellis ? .67 : Math.max(2, Math.min(h.r * .72, 6));
     return {
-      hx: h.x, hz: h.z, r, gy: C.heightAt(h.x, h.z),
+      hx: h.x, hz: h.z, r, gy: C.heightAt(h.x, h.z)+(trellis?h.onTop-.46:1.3),
+      lift:trellis ? .27 : 1, scale:i<2?1.14:rand(.7,1.04),
       f: [rand(0.08, 0.2), rand(0.11, 0.27), rand(0.3, 0.6), rand(0.05, 0.12)],
       p: [rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28)],
     };
@@ -284,7 +288,7 @@ function butterflies() {
     }
     o[0] = b.hx + b.r * (0.65 * Math.sin(t * b.f[0] * 6.28 + b.p[0]) + 0.35 * Math.sin(t * b.f[1] * 6.28 * 1.7 + b.p[1]));
     o[1] = b.hz + b.r * (0.65 * Math.cos(t * b.f[3] * 6.28 * 1.3 + b.p[2]) + 0.35 * Math.sin(t * b.f[1] * 6.28 + b.p[3]));
-    o[2] = b.gy + 1.3 + 0.7 * Math.sin(t * b.f[2] * 6.28 + b.p[1]) + 0.25 * Math.sin(t * 3.1 + b.p[2]);
+    o[2] = b.gy + b.lift * (0.7 * Math.sin(t * b.f[2] * 6.28 + b.p[1]) + 0.25 * Math.sin(t * 3.1 + b.p[2]));
     return o;
   };
   const a = [0, 0, 0], c2 = [0, 0, 0];
@@ -296,6 +300,7 @@ function butterflies() {
       for (let i = 0; i < N; i++) {
         const b = B[i];
         pos(b, t, a); pos(b, t + 0.05, c2);
+        S.setScalar(b.scale);
         const yaw = Math.atan2(c2[0] - a[0], c2[1] - a[1]);
         Q.setFromEuler(E.set(-0.25 + (c2[2] - a[2]) * 3, yaw, Math.sin(t * 2 + b.p[0]) * 0.2, 'YXZ'));
         im.setMatrixAt(i, M.compose(V.set(a[0], a[2], a[1]), Q, S));

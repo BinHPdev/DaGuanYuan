@@ -6,6 +6,12 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R8 · 翠竹夹路与篱外土井
+
+[十二组同机位对照](docs/r8/index.html) · [参考、改造与实测](docs/r8/README.md)
+
+打开「各处近看」中的「庭园细看」，可直达潇湘馆门前、夹路竹林、竹下清泉、稻香村土井、荼蘼架、木香棚、怡红院竹篱花障和后院蔷薇架。
+
 ## R7 · 折带桥与西溪水岸
 
 [十二组桥岸同机位对照与九处导览构图](docs/r7/index.html) · [复查与测试记录](docs/r7/README.md) · [27 景逐站审计](docs/r7/audit.md)

@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import L from './layout.json';
 import { pathField } from './paths.js';
 import { floraUniforms } from './flora.js';
-import { groundUniforms, PAVE, MOSS } from './terrain.js';
+import { groundUniforms, PAVE, MOSS, WELL_GLSL } from './terrain.js';
 import { snowUniform } from './snow.js';
 import { wetUniform } from './pbr.js';
 
@@ -110,6 +110,7 @@ function instanced({ pos, idx }, n, seed) {
 }
 
 const COMMON = /* glsl */`
+  ${WELL_GLSL}
   uniform sampler2D uGround, uMask, uOcc, uCanopy;
   uniform float uGSnow, uGWet, uGrassSeason;
   uniform vec4 uGrid;   // W, D, nx, nz
@@ -159,7 +160,7 @@ function grassMaterial(u, mode) {
         // Filtered occupancy is fractional on the outer 25 cm of a stone or slab.
         // Restore unpremultiplied height, then taper both the blade and its lateral reach.
         float obstacle = smoothstep(0.025, 0.48, o0.g) * smoothstep(0.01, 0.065, o0.r / max(0.001, o0.g) - gy);
-        keep *= 1.0 - obstacle;
+        keep *= (1.0 - obstacle) * (1.0 - wellWear(gP));
         // ground cover, not a carpet: grass grows in tussocks and drifts, thins out under tree canopies
         float can = texture2D(uCanopy, (gP + 0.5 * uGrid.xy) / uGrid.xy).r;
         keep *= 1.0 - smoothstep(0.2, 0.7, can) * 0.85;
