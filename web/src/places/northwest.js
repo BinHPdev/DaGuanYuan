@@ -136,15 +136,160 @@ B.liaoting = (p, g) => {
   label(p, 11);
 };
 
+// 第十七回。主峰背后叠一重横向石脉，既挡住正房，又让东绕时逐步见到清厦。
+// Coordinates here are relative to the courtyard centre, not the entrance.
+function fragrantRidge(g, soil, grass, rim) {
+  let seed = 3471;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const cx = -1.36, cz = 6.44;
+  const { geometry, sdf } = massifGeometry({
+    seed: 472, len: 11.1, depth: 4.6, height: 4.85, step: .195, caves: 1,
+    // Keep projections out of the east passage and the landing at the steps.
+    carve: (x,y,z) => 1 - Math.hypot(x/6.26,z/3.91),
+  });
+  const mass = new THREE.Mesh(geometry, rockMaterial());
+  mass.position.set(cx,-.08,cz);
+  mass.userData.keepSeparate = mass.userData.shadow = true;
+  mass.receiveShadow = mass.castShadow = true;
+  g.add(mass);
+  for (const [x,z,r] of [[-5,6.6,2.37],[-1.45,7.26,3.64],[2.27,6.6,2.51]]) {
+    const hull = new THREE.Group();
+    hull.userData.furnitureRadius = r;
+    hull.position.set(x,0,z);
+    g.add(collide(hull));
+  }
+  const starts = [], clumps = [];
+  const outline = new THREE.Shape();
+  for (let i=0; i<60; i++) {
+    const a = i * Math.PI/30, m = 1+.043*Math.sin(5*a)+.033*Math.cos(3*a);
+    const x = 6.58*m*Math.cos(a), z = 5.05*m*Math.sin(a);
+    if (i) outline.lineTo(x,-z); else outline.moveTo(x,-z);
+    const vi = i%3;
+    rim.add(vi,cx+x,.038,cz+z,.24+rnd()*.19,(.19+rnd()*.26)/rim.height(vi),
+      .42+rnd()*.24,Math.atan2(-6.58*Math.sin(a),5.05*Math.cos(a)));
+    for (let j=0; j<3; j++) {
+      const t = .57 + .127*j + .12*rnd();
+      clumps.push([cx+x*t,.126,cz+z*t,.84+rnd()*.85]);
+    }
+    // Root the grasses in actual cracks and ledges on both faces of the rock.
+    const sx = x*.78, sz = z*(.27+rnd()*.34);
+    const h = sdfTop(sdf,sx,sz,6.8);
+    if (h === null || h<.44) continue;
+    if (i%2===0) starts.push([sx,sz,1.32+rnd()*2.17]);
+    for (let j=0;j<3;j++) {
+      const u=sx+.29*rnd(), v=sz+.17*rnd(), y=sdfTop(sdf,u,v,h+.48);
+      if (y!==null && y>.4) clumps.push([cx+u,y-.09,cz+v,.74+.72*rnd()]);
+    }
+  }
+  outline.closePath();
+  const bed = new THREE.Mesh(new THREE.ExtrudeGeometry(outline,{depth:.078,bevelEnabled:false}),soil);
+  bed.rotation.x=-Math.PI/2;
+  bed.position.set(cx,.065,cz);
+  const runners = crawlVines(sdf,starts,rnd);
+  runners.position.copy(mass.position);
+  g.add(bed,runners);
+  herbClumps(g,grass,clumps);
+}
+
+function herbClumps(g,material,plants) {
+  const im = new THREE.InstancedMesh(tuftGeometry(),material,plants.length);
+  const transform = new THREE.Object3D();
+  plants.forEach(([x,y,z,size],i) => {
+    transform.position.set(x,y,z);
+    transform.rotation.y = 2.4*i;
+    transform.scale.setScalar(size);
+    transform.updateMatrix();
+    im.setMatrixAt(i,transform.matrix);
+  });
+  im.userData.keepSeparate = true;
+  im.computeBoundingSphere();
+  g.add(im);
+}
+
+// 第五十回：打起猩红毡帘。门外的帘面向两边束起，内衬仍在隔扇里侧。
+function warmPorch(main) {
+  const felt = new THREE.MeshStandardMaterial({color:'#ad2827',roughness:1,side:THREE.DoubleSide});
+  const piping = new THREE.MeshStandardMaterial({color:'#c18b4d',roughness:.75});
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(2.96,.07,.14),MAT.frameRed);
+  rail.position.set(0,3.105,3.145);
+  main.add(rail);
+  for(const sign of [-1,1]) {
+    const surface = (u,v) => {
+      const pull = Math.exp(-((v-.61)**2)/.038);
+      const width = .77-.52*pull+.24*(1-v)**6;
+      return new THREE.Vector3(sign*(1.47-.12*pull-u*width),
+        3.09-2.27*v+.16*u*u*v,3.158+.042*Math.sin(9*Math.PI*u)*(1-.56*pull)+.065*Math.sin(v*Math.PI));
+    };
+    const cloth = new THREE.PlaneGeometry(1,1,42,24);
+    const {position,uv} = cloth.attributes;
+    for(let i=0;i<position.count;i++) {
+      const p=surface(uv.getX(i),1-uv.getY(i));
+      position.setXYZ(i,p.x,p.y,p.z);
+    }
+    cloth.computeVertexNormals();
+    main.add(new THREE.Mesh(cloth,felt));
+    for (const edge of [t=>surface(.97,t),t=>surface(t,.978)]) {
+      const curve = new THREE.CatmullRomCurve3(Array.from({length:45},(_,i)=>edge(i/44)));
+      main.add(new THREE.Mesh(new THREE.TubeGeometry(curve,44,.009,5,false),piping));
+    }
+    const tie = new THREE.Mesh(new THREE.TorusGeometry(.153,.021,6,22),piping);
+    tie.rotation.x=Math.PI/2;
+    tie.scale.y=.34;
+    tie.position.set(sign*1.216,1.737,3.22);
+    main.add(tie);
+    const tassel = new THREE.Mesh(new THREE.CylinderGeometry(.017,.044,.19,9),piping);
+    tassel.position.set(sign*1.093,1.647,3.247);
+    main.add(tassel);
+  }
+}
+
+function plumCourt(g) {
+  const earth = new THREE.MeshStandardMaterial({color:'#494433',roughness:1});
+  const leaves = new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.93});
+  const plants = [];
+  function block(x,y,z,w,h,d,mat) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+    mesh.position.set(x,y,z);
+    g.add(mesh);
+  }
+  for (const sign of [-1,1]) {
+    // 游廊留空一间通往正房前阶。花台止于廊柱内侧。
+    const x = sign*10.43;
+    g.add(A.corridor([[x,9.15],[x,-6.15]],{w:1.95,h:2.64,crossing:[2]}));
+    for (const z of [-6.48,9.48]) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(2.32,.15,.37),MAT.stone);
+      step.position.set(x,.075,z);
+      step.userData.walkSlab = {w:2.32,h:.15,d:.37};
+      g.add(step);
+    }
+    const cx = sign*5.66, cz = 5.78, w = 5.86, d = 5.64;
+    block(cx,.082,cz,w,.11,d,earth);
+    for(const edge of [-1,1]) {
+      block(cx+edge*w/2,.124,cz,.156,.172,d+.16,MAT.stone);
+      block(cx,.124,cz+edge*d/2,w-.16,.172,.156,MAT.stone);
+    }
+    for (let k=0;k<138;k++) {
+      const a = Math.sin(k*18.72+sign)*.44, b = Math.sin(k*2.33+sign)*.45;
+      plants.push([cx+w*a,.128,cz+d*b,.6+.55*Math.cos(k*.48)**2]);
+    }
+    for (const [dx,dz,size] of [[-1.68,.63,.82],[-.84,.97,.52],[-1.82,-.11,.34]]) {
+      const stone = taihuRock(size,sign+Math.round(10*size),{tall:sign>0 ? .88 : 1.58});
+      stone.position.set(cx+sign*dx,.052,cz+dz);
+      g.add(stone);
+    }
+  }
+  herbClumps(g,leaves,plants);
+}
+
 B.hengwu = (p, g) => {
   const { w, d } = p;
   // 一色水磨砖墙，清瓦花堵
   collide(g.add(A.enclosure(w, d, { h: 3.4, mat: MAT.brick, base: MAT.brick, baseH: 0, gateW: 3.4 })) && g.children.at(-1));
   const gh = A.gateHouse({ w: 3.4, d: 2.4, plaque: '蘅蕪苑', colMat: MAT.columnGreen }); gh.position.z = d / 2; g.add(gh);
   // 迎面突出插天的大玲珑山石 … 竟把里面所有房屋悉皆遮住
-  addProp(p, 'linglong', 0, d / 2 - 5, 8.5, 0);
-  addProp(p, 'shizu', -4, d / 2 - 6, 3, 0.7);
-  addProp(p, 'shizu', 4, d / 2 - 7, 2.6, 2.1);
+  addProp(p, 'linglong', -0.56, d / 2 - 6.97, 8.5, 0);
+  addProp(p, 'shizu', -4.81, d / 2 - 6, 3.58, 0.7);
+  addProp(p, 'shizu', 3.34, d / 2 - 7.24, 2.76, 2.1);
   // 五间清厦连着卷棚，四面出廊，绿窗油壁
   const main = A.hall({ w: 15, d: 7, h: 3.5, bays: 5, roofType: 'juanpeng', corridor: 1.4, colMat: MAT.columnGreen, lanterns: false, paint: 'plain', lattice: 'binglie', tone: 'green',
     plaque: p.plaque, couplet: p.couplet });
@@ -166,6 +311,7 @@ B.hengwu = (p, g) => {
   const berry=new THREE.IcosahedronGeometry(0.028,0);
   const trail=new THREE.PlaneGeometry(1,1).translate(0,-0.5,0);
   const bankRocks=rockery(rockVariants(3,'huang',20));
+  fragrantRidge(g,soil,grass,bankRocks);
   for(const side of [-1,1]) {
     const cx=side*11.49,cz=side>0?4.38:3.5;
     const pool=new THREE.Shape();
@@ -258,8 +404,10 @@ B.liaofeng = (p, g) => {
   const gh = A.gateHouse({ w: 3, d: 2.2, plaque: '蓼風軒' }); gh.position.z = d / 2; g.add(gh);
   const main = A.hall({ w: 10, d: 6, h: 3.3, bays: 3, roofType: 'juanpeng', plaque: '暖香塢', paint: 'su', lattice: 'bubujin' }); main.position.z = -4; g.add(collide(main));
   furnish('liaofeng', main, { w: 10, d: 6, h: 3.3, platform: 0.6 });
-  addFlora(p, 'plum', 5.4, 3, 1, 0.2);
-  addFlora(p, 'plum', 8.2, 5.5, 1, 0.2);
+  warmPorch(main);
+  plumCourt(g);
+  addFlora(p, 'plum', 5.4, 3.82, 1, 0.2);
+  addFlora(p, 'plum', -5.43, 5.5, 1, 0.2);
   label(p, 10);
 };
 

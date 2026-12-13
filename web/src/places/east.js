@@ -160,6 +160,12 @@ B.yihong = (p, g) => {
   label(p, 12);
 };
 
+// Hand-set trees in bounded beds. The generic scatter excludes large
+// crowns near paths, which previously left the stone beds completely bare.
+function specimens(p, type, points) {
+  flora.push({type, roots:points.map(([x,z,scale])=>[...toWorld(p,x,z),scale])});
+}
+
 B.qiushuang = (p, g) => {
   const { w, d } = p;
   collide(g.add(A.enclosure(w, d, { h: 3.2, gateW: 3.2 })) && g.children.at(-1));
@@ -171,9 +177,8 @@ B.qiushuang = (p, g) => {
   // 桐剪秋风：高桐分前后，蕉叶贴东廊一侧，堂前留出设宴的明场。
   treeBed(g, -9.5, 4.2, 3.7, 8.4);
   treeBed(g, 9, 5, 4, 3.4);
-  addFlora(p, 'wutong', -10.3, 1, 1, 0.15);
-  addFlora(p, 'wutong', -8.8, 7.4, 1, 0.15);
-  addFlora(p, 'banana', 9, 5, 4, 1.35);
+  specimens(p, 'wutong', [[-9.9, 1.5, 1.04], [-8.9, 7.15, 0.78]]);
+  specimens(p, 'banana', [[8.2, 4.3, 0.87], [9.8, 5.6, 1.08], [8.3, 6.0, 0.66]]);
   label(p, 11);
 };
 
@@ -190,22 +195,53 @@ B.longcui = (p, g) => {
   furnish('chashi', tea, { w: 5.4, d: 3, h: 2.7, platform: 0.36 });
   treeBed(g, -6.5, 4.9, 4.6, 6.3);
   treeBed(g, 3.55, 6.7, 2.1, 2.3);
-  for (const [x, z] of [[-7.6,2.6],[-5,3.8],[-7.8,5.6],[-5.7,7.2],[3.6,6.7],
-    [-8.5,11.6],[-6.2,13.5],[-3.7,11.8],[4,12.6],[6.7,11.7],[9.3,13.4],[10.8,10.9]]) {
-    addFlora(p, 'plum', x, z, 1, 0.18);
-  }
+  specimens(p, 'plum', [[-7.6,2.6,0.96],[-5,3.8,0.84],[-7.8,5.6,0.73],
+    [-5.7,7.2,1.04],[3.6,6.7,0.8],[-8.5,11.6,1],[-6.2,13.5,0.82],
+    [-3.7,11.8,1.07],[4,12.6,0.91],[6.7,11.7,1],[9.3,13.4,0.68]]);
+  specimens(p, 'pine', [[-9.4, 9, 1.05],[8.5, 14.9, 0.81]]);
   label(p, 11);
 };
 
 B.xingye = (p, g) => {
   const jetty = new THREE.Group();
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(4, 0.3, 14), MAT.wood); deck.position.set(0, 0.6, 5); jetty.add(deck);
-  for (let z = -1; z <= 11; z += 3) for (const x of [-1.8, 1.8]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 2.4, 6), MAT.dark); c.position.set(x, -0.4, z); jetty.add(c); }
+  // 14 m landing, with the top kept at the registered walking height.
+  const wood = oldWoodMat();
+  const beam = (x,y,z,w,h,d) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),wood);
+    b.position.set(x,y,z); jetty.add(b); return b;
+  };
+  for (const x of [-1.62,0,1.62]) beam(x,0.513,5,0.21,0.23,14);
+  for (let i=0; i<56; i++) {
+    const plank = beam(0,0.69,-1.875+i*0.25,0.243,0.12,4);
+    plank.rotation.y = Math.PI/2;
+    const uv=plank.geometry.attributes.uv;
+    for(let j=0;j<uv.count;j++) uv.setY(j,uv.getY(j)+i*0.382);
+  }
+  const iron = new THREE.MeshStandardMaterial({color:0x463c34,roughness:0.72,metalness:0.38});
+  for (const z of [-1,2,5,8,11.5]) {
+    beam(0,0.29,z,4,0.21,0.24);
+    for(const x of [-1.83,1.83]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15,0.18,2.98,12),wood);
+      post.position.set(x,-0.37,z); jetty.add(post);
+      for(const y of [0.83,1.04]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.158,0.158,0.04,16),iron);
+        band.position.set(x,y,z); jetty.add(band);
+      }
+      if(z===8 || z===11.5) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.091,0.014,7,20),iron);
+        ring.position.set(x+Math.sign(x)*0.178,0.92,z); jetty.add(ring);
+      }
+    }
+  }
   g.add(jetty);
   const pav = A.pavilion({ n: 4, r: 2, h: 2.8, plaque: p.plaque, seat: false }); pav.position.set(0, GROUND - 0.2, -4); g.add(pav);
   // 两只棠木舫
-  const [ax, az] = toWorld(p, -4, 9); props.push({ model: 'fang', x: ax, z: az, y: 0, rot: (p.rot || 0) + Math.PI / 2, height: 3.4, place: p.id, floating: true });
-  const [bx, bz] = toWorld(p, 4.5, 12); props.push({ model: 'fang', x: bx, z: bz, y: 0, rot: (p.rot || 0) + Math.PI / 2 + 0.2, height: 3.4, place: p.id, floating: true });
+  // The 9 m hull originally lay across the pier. Place both long axes
+  // parallel to its sides (placeProps already compensates for the +X bow).
+  for (const [side,offset] of [[-1,11.7],[1,13.4]]) {
+    const [x,z]=toWorld(p,side*4.68,offset);
+    props.push({model:'fang', x,z, y:0, rot:p.rot, height:3.4, place:p.id, floating:true});
+  }
   label(p, 8);
 };
 
@@ -214,7 +250,7 @@ B.gongdu = (p, g) => {
   addProp(p, 'shizu', 0, -1.2, 1.1, 0.5);
   addProp(p, 'baoyu_read', -0.9, 0.3, 1.25, 0.5);
   addProp(p, 'daiyu_read', 0.9, 0.2, 1.3, -0.5);
-  addFlora(p, 'peach', -2, -7, 3, 2.5);
+  specimens(p, 'peach', [[-1.9,-1.35,1.15],[1.65,-2.5,0.94],[-3.25,-4.7,0.8]]);
   addFlora(p, 'peach', 5, -4, 2, 1.5);
   label(p, 6);
 };
@@ -222,28 +258,41 @@ B.gongdu = (p, g) => {
 B.huazhong = (p, g) => {
   // 花冢: a small earth mound strewn with petals at the corner of the garden
   const soil = triplanarPBR(new THREE.MeshStandardMaterial({ roughness: 1 }), 'forest_ground_06', { scale: 0.72 });
-  const geo = new THREE.SphereGeometry(1.4, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2);
-  const surface = (x, z) => 0.52 * Math.max(0, 1 - (x*x + z*z) / 1.96) ** 1.4
-    + 0.024 * Math.cos(8*x + z) * Math.sin(6*z) - 0.045;
+  // A shallow hand-dug ridge on the actual slope, with a ragged skirt
+  // buried below grade. Use the same surface for the petals and their tilt.
+  const base = heightAt(p.x,p.z);
+  const surface = (x,z) => {
+    const ground = heightAt(...toWorld(p,x,z))-base;
+    const u = x + 0.3*z + 0.12*Math.sin(4*z);
+    const r = (u/1.76)**2 + ((z+0.095*Math.sin(5*x))/1.13)**2;
+    return ground + 0.43*Math.max(0,1-r)**1.65 + 0.04*Math.sin(6*x+z)*Math.cos(5*z) - 0.06;
+  };
+  const geo = new THREE.PlaneGeometry(4.6,3,76,50).rotateX(-Math.PI/2);
   const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) pos.setY(i, surface(pos.getX(i), pos.getZ(i)));
+  for (let i=0;i<pos.count;i++) pos.setY(i,surface(pos.getX(i),pos.getZ(i)));
   geo.computeVertexNormals();
-  g.add(new THREE.Mesh(geo, soil));
-  const shades = ['#ffcfce', '#e28c97', '#fff2e8'].map(color =>
-    new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide }));
-  const petal = new THREE.CircleGeometry(1, 8);
-  for (let i = 0; i < 116; i++) {
-    const a = i * 2.4, r = 1.23 * Math.sqrt((i + 0.5) / 116);
-    const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    const pet = new THREE.Mesh(petal, shades[i % shades.length]);
-    pet.scale.set(0.018 + 0.006 * Math.sin(i), 0.029, 1);
-    pet.position.set(x, surface(x,z) + 0.009, z);
+  g.add(new THREE.Mesh(geo,soil));
+  const shades = ['#e9b6b1','#c87d86','#f8e4d8'].map(color =>
+    new THREE.MeshStandardMaterial({color,side:THREE.DoubleSide}));
+  const petal = new THREE.CircleGeometry(1,10);
+  let seed = 23027;
+  const rand = () => (seed=seed*16807%2147483647)/2147483647;
+  const falls = [[-0.74,0.24],[0.28,-0.18],[0.82,0.18],[-0.37,-0.57]];
+  for(let i=0;i<140;i++){
+    const [cx,cz]=falls[i%falls.length];
+    const a=rand()*Math.PI*2, r=0.61*rand()**1.6;
+    const x=cx+Math.cos(a)*r,z=cz+Math.sin(a)*r*0.76;
+    const y=surface(x,z);
+    if(y<heightAt(...toWorld(p,x,z))-base) continue;
+    const pet=new THREE.Mesh(petal,shades[i%3]);
+    pet.scale.set(0.012+rand()*0.011,0.018+rand()*0.015,1);
+    pet.position.set(x,y+0.007+rand()*0.004,z);
     pet.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), new THREE.Vector3(
       surface(x-0.02,z)-surface(x+0.02,z), 0.04, surface(x,z-0.02)-surface(x,z+0.02)).normalize());
     pet.rotateZ(i * 8.5);
     g.add(pet);
   }
   addProp(p, 'daiyu_burial', 1.8, 1.4, 1.65, -2.3);
-  addFlora(p, 'peach', -3, -6, 3, 2.5);
+  specimens(p, 'peach', [[-1.95, -1.95, 0.96], [-0.1,-4.5,1.03], [-2.65,1.36,0.83]]);
   label(p, 5);
 };

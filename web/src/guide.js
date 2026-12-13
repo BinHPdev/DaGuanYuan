@@ -23,6 +23,11 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
     const k = (d - ends[i-1]) / (ends[i] - ends[i-1]);
     return points[i].map((v,j) => v*k + points[i-1][j]*(1-k));
   }
+  // A view can now precede the end of its spur. Still stop the feet and
+  // let the camera turn around at the actual dead end, even at 4x speed.
+  const reversals = ends.filter((d,i) => i && i+1 < ends.length &&
+    !arrivals.has(i) && !arrivals.has(i+1) &&
+    points[i-1].every((v,j)=>v === points[i+1][j]));
   const get = s => controls.querySelector(s);
   const play = get('.play'), speed = get('.speed'), bar = get('input'), title = get('strong'), select = get('select');
   let distance = 0, playing = false, rate = 1, hold = 0, station = 0, turning = false;
@@ -146,15 +151,17 @@ export function makeGuide(points, floor, eye, camera, walk, controls) {
       } else {
         turning = false;
         const next = stations[station]?.at ?? length;
+        const pivot = reversals.find(d=>d>distance && d<next);
         const before = distance;
-        distance = Math.min(next, distance + 1.55 * rate * dt);
+        distance = Math.min(pivot ?? next, distance + 1.55 * rate * dt);
         if (crosses(before,distance)) {
           apply(0);
           if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
             document.querySelector('canvas.gl')?.animate([{opacity:0.1},{opacity:1}],{duration:480});
           return;
         }
-        if (distance === next && next < length) hold = 3/Math.sqrt(rate);
+        if (distance === pivot) { turning = true; hold = 2; }
+        else if (distance === next && next < length) hold = 3/Math.sqrt(rate);
       }
       apply(dt);
     },

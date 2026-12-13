@@ -4,6 +4,7 @@ import { bambooCourt } from './bambooGrove.js';
 import * as THREE from 'three';
 import L from '../layout.json';
 import { flowerWalk } from './flowerWalk.js';
+import { troddenYard, hutDetails } from './villageCourt.js';
 import { villageWell, wovenFence } from './villageWell.js';
 import * as A from '../arch.js';
 import { MAT } from '../arch.js';
@@ -101,7 +102,8 @@ B.daoxiang = (p, g) => {
   collide(g.add(A.enclosure(w, d, { h: 1.9, t: 0.6, mat: MAT.wallMud, base: MAT.wallMud, baseH: 0, cap: MAT.thatch, gateW: 2.6 })) && g.children.at(-1));
   const hut = (x, z, ww, r = 0) => {
     const h = A.hall({ w: ww, d: 5.5, h: 2.7, bays: 3, roofType: 'thatch', roofMat: MAT.thatch, colMat: MAT.columnPlain, beamMat: MAT.beamPlain,
-      wallMat: MAT.wallMud, latticeMat: A.MAT.lattice, platform: 0.3, platMat: MAT.wallMud, roofH: 2.8, rustic: true, steps: false });
+      wallMat: MAT.wallMud, latticeMat: MAT.latticePlain, doorMat: MAT.doorPlain, platform: 0.3, platMat: MAT.wallMud, roofH: 2.8, rustic: true, steps: false });
+    hutDetails(h, ww, MAT, BAMBOO.dry);
     h.position.set(x, 0, z); h.rotation.y = r; g.add(collide(h)); return h;
   };
   const main = hut(0, -8, 11);
@@ -112,6 +114,7 @@ B.daoxiang = (p, g) => {
   furnish('nongju', hut(12, 0, 7, -Math.PI / 2), wing);
   // 两溜青篱。西端止于溪岸，东端在山脚收住，避开陡坡。
   const ground=(x,z)=>heightAt(...toWorld(p,x,z))-levels[p.id];
+  g.add(troddenYard(ground));
   for(const side of [-1,1]) wovenFence(g,[[side*16,19],[side*9,19.42],[side*4,20],[side*2,25]],
     ground,BAMBOO.dry,BAMBOO.live);
   collide(villageWell(g,ground,MAT,oldWoodMat(),tuftGeometry));

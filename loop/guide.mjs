@@ -1,3 +1,4 @@
+import {inspectWaterfront} from './waterfront.mjs';
 import {writeReview} from './quality.mjs';
 import { chromium } from '../web/node_modules/playwright/index.mjs';
 import { mkdir,writeFile } from 'node:fs/promises';
@@ -20,6 +21,12 @@ try {
     const {guide,walkMap,camera,collide,PLACE}=window.__dgy;
     guide.pause();
     const result = {length:guide.length, moved:camera.position.z<160, missing:[],blocked:[],step:0,stops:guide.stations.filter(s=>!s.secondary).map(s=>s.id),expected:Object.keys(PLACE)};
+    for (const [i,s] of guide.stations.entries()) {
+      if (i && s.at <= guide.stations[i-1].at) throw Error('Station order: '+s.name);
+      const [x,z]=guide.sample(s.at);
+      const [xx,zz]=collide(x,z,0.33);
+      if (walkMap.floor(x,z)===null || Math.hypot(xx-x,zz-z)>0.001) throw Error('Invalid stop: '+s.name);
+    }
     let last;
     for (let d=0;d<=guide.length;d+=0.1) {
       const [x,z] = guide.sample(d);
@@ -39,8 +46,11 @@ try {
     const g=window.__dgy.guide;
     return !g.playing && g.stations.find(s=>s.id==='tubi').at===g.distance;
   }));
+  Object.assign(metrics,await p.evaluate(inspectWaterfront));
   console.log(metrics);
   await writeFile(path+'/route.json',JSON.stringify(metrics,null,2));
+  assert.deepEqual(metrics.dry,[],'Dry crossing in fishing creek');
+  assert.deepEqual(metrics.conflicts,[],'Shore rocks inside a room or jetty');
   const frames=[];
   const capture = async id => {
     await p.waitForTimeout(330);
@@ -64,7 +74,7 @@ try {
   for (const id of metrics.stops) {
     await p.evaluate(id=>{
       const g=window.__dgy.guide;
-      g.seek(g.stations.find(s=>s.id===id && !s.secondary).at-1.8);
+      g.seek(g.stations.find(s=>s.id===id && !s.secondary).at);
     },id);
     await capture('stop-'+id);
   }

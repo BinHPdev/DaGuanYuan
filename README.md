@@ -6,6 +6,12 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R9 · 从门前走到水边
+
+[十组同机位与 32 站逐景对照](docs/r9/index.html) · [原著、实景与复查说明](docs/r9/README.md)
+
+导览调整了 20 站的取景。可从蘅芜苑门前绕山入院，在荇叶渚看两舫错泊，或走进芦雪广从竹窗望向水汊。
+
 ## R8 · 翠竹夹路与篱外土井
 
 [十二组同机位对照](docs/r8/index.html) · [参考、改造与实测](docs/r8/README.md)

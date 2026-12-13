@@ -89,7 +89,7 @@ B.cuizhang = (p, g) => {
   for (const [cx, cz, ry, len, height, depth, seed, tunnel] of [
     [-10.8, 0.2, 0.06, 12.5, 7.2, 7.0, 31, false],   // west: highest, the skyline seen from the gate
     [6.2, 0.9, -0.05, 15.0, 6.2, 6.5, 57, false],    // east
-    [-5.2, -6.6, 0.12, 10.0, 5.4, 5.2, 83, true],    // back: the path threads a cave under it
+    [-4.1, -6.6, 0.12, 13.2, 7.7, 6.2, 83, true],    // back: the path threads a cave under it
   ]) {
     const c = Math.cos(ry), s = Math.sin(ry), baseY = gy(cx, cz) - 0.25;
     // corridor for the 小径 in this mass's frame: an open cleft, or an arched cave 2.6–3 m high

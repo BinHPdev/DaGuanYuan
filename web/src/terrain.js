@@ -28,12 +28,20 @@ function noise(x, z) {
 
 const dicuiSite = L.places.find(p => p.id === 'dicui');
 const bridgeSite = L.places.find(p => p.id === 'qinfangting');
+// 第四十九回「推窗便可垂釣」。沿竹桥西侧入湖，留出东边的步道。
+const fishingCreek = [[-31,-21],[-38,-15],[-39,-9],[-41,-7.95],[-44,-8.3]];
 // Signed "how far into water" measure: > 0 inside water, metres from the bank.
 export function waterDepthMetric(x, z) {
   const p = L.water.pond;
   const e = Math.hypot((x - p.cx) / p.rx, (z - p.cz) / p.rz);
   let m = (1 - e) * Math.min(p.rx, p.rz) + noise(x, z) * 1.5;
   for (const s of L.water.streams) m = Math.max(m, s.width / 2 - polyDist(x, z, s.pts) + noise(x * 2, z * 2) * 0.5);
+  if (x > -52 && x < -23 && z > -29 && z < 0)
+    m = Math.max(m, 1.85 - polyDist(x,z,fishingCreek) + 0.13 * noise(x*2,z*2));
+  // The south berth lies beyond the old elliptical shoreline. Dredge
+  // the basin below both keels, leaving the pavilion on the bank.
+  if (x>50 && x<80 && Math.abs(z+28)<16)
+    m = Math.max(m, 5.6 - segDist(x,z,62,-32,61.2,-23.4));
   // The southern walkway crosses a shallow inlet up to its last landing.
   const u = x - dicuiSite.x, v = z - dicuiSite.z;
   if (Math.abs(u) < 10 && v >= 0 && v < 19) {

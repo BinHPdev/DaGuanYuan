@@ -16,6 +16,7 @@ import {
 } from './_kit.js';
 
 
+import { buildIslet, fishingWindows } from './shore.js';
 import { pondBridge, waistBridge } from './pondBridges.js';
 
 function footbridge(points, options = {}) {
@@ -31,10 +32,7 @@ function tread(g, x, z, w, d, y, h) {
 }
 
 B.zhuijin = (p, g) => {
-  const isle = new THREE.Mesh(new THREE.CylinderGeometry(9, 10.5, 2.4, 20), MAT.stone);
-  isle.position.y = -0.4; isle.scale.z = 0.8; g.add(isle);
-  const grass = new THREE.Mesh(new THREE.CylinderGeometry(8.8, 8.8, 0.1, 20), new THREE.MeshStandardMaterial({ color: '#6f8c42' }));
-  grass.position.y = 0.85; grass.scale.z = 0.8; g.add(grass);
+  buildIslet(g,p);
   const lou = A.lou({ w: 10, d: 7, h1: 3.4, h2: 3.2, bays: 3, roofType: 'xieshan', plaque: '綴錦樓' });
   lou.position.y = 0.3; g.add(collide(lou));
   furnish('zhuijin', lou.children.find(o => o.userData.walkHall), { w: 10, d: 7, h: 3.4, platform: 0.6 });
@@ -102,9 +100,7 @@ B.luxue = (p, g) => {
   A.addPlaque(h, '荻蘆夜雪', { y: 2.2, z: 3.1, x: 4.4, width: 2.0, bg: '#4a3a24', fg: '#e3d3a2' }); // 第十八回四字匾之一（位置为推测）
   // 第四十九回：丫鬟婆子正在那里扫雪开径
   addProp(p, 'yahuan_sweep', -5, 8.5, 1.55, 0.6);
-  // 两个篱门分别迎向来径和藕香榭竹桥。
-  g.add(A.fence([[-9,6],[-1.45,6]], {mat:MAT.wood}));
-  g.add(A.fence([[1.45,6],[9,6],[9,-5]], {mat:MAT.wood}));
+  fishingWindows(g,h,p,levels[p.id]);
   // 四面都是芦苇掩覆，一条去径逶迤穿芦度苇过去，便是藕香榭的竹桥了
   for (const [dx, dz, n, r] of [[0, -8, 220, 12], [10, -15, 140, 9], [-13, 0, 140, 7], [13, 2, 130, 7], [-8, 9, 100, 6], [9, 10, 100, 6]]) flora.push({ type: 'reed', x: p.x + dx, z: p.z + dz, n, r });
   label(p, 8);

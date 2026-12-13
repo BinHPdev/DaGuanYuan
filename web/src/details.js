@@ -257,6 +257,10 @@ export function buildBankRocks(...roots) {
       crossings.push({line,half:w/2});
     });
   }
+  // The pond waterline runs through the island and the timber landing.
+  // Their custom banks own these footprints, including both moored boats.
+  const island = L.places.find(p => p.id === 'zhuijin');
+  const pier = L.places.find(p => p.id === 'xingye');
   const variants = rockVariants(6, 'mixed', 16);
   const buckets = variants.map(() => []);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), E = new THREE.Euler();
@@ -265,6 +269,10 @@ export function buildBankRocks(...roots) {
     E.set((rnd() - 0.5) * 0.35, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.35); Q.setFromEuler(E);
     S.set(s * (0.85 + rnd() * 0.4), s * flat * (0.75 + rnd() * 0.5), s * (0.85 + rnd() * 0.4));
     P.set(x, y, z);
+    // Reject after sampling so a clearance change does not move other rocks.
+    const radius = 1.65 * s;
+    if (Math.hypot(x-island.x,z-island.z) < 9.1 + radius) return;
+    if (Math.abs(z-pier.z)<7.2+radius && x>pier.x-18-radius && x<pier.x+2+radius) return;
     if (paths.some(path => polyDist(x,z,path) < 1.2 + s * 1.12)) return;
     if (crossings.some(({line,half})=>polyDist(x,z,line)<half+.24+s*1.22)) return;
     buckets[v].push(M.compose(P, Q, S).clone());

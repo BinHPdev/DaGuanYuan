@@ -1053,6 +1053,8 @@ export function buildFlora(requests, exclusions) {
   const trees = new Map();
   function emit(type, x, z, { y, scale = 1, onTop = 0 } = {}) {
     const tree = LAND_TREE.has(type);
+    // Keep the designed low peony bed visible from the turn in 花径.
+    if (tree && x > -131 && x < -115 && Math.abs(z+38)<3.2) return;
     const clearance = y == null && !onTop ? pathNear(x, z) : Infinity;
     if (type !== 'haitang' && clearance < (tree ? 1.68 : type === 'reed' ? 1.9 : 1.16)) return;
     let yaw = rnd() * Math.PI * 2;
@@ -1111,9 +1113,9 @@ export function buildFlora(requests, exclusions) {
   }
 
   for (const req of requests) {
-    if (req.type === 'bamboo' && req.roots) {
+    if (req.roots) {
       const saved=seed;
-      for(const [x,z,scale] of req.roots) emit('bamboo',x,z,{y:heightAt(x,z),scale});
+      for(const [x,z,scale] of req.roots) emit(req.type,x,z,{y:heightAt(x,z),scale});
       seed=saved;
       continue;
     }
@@ -1135,6 +1137,8 @@ export function buildFlora(requests, exclusions) {
   }
 
   // Garden-wide planting ------------------------------------------------------
+  // Do not let a change in a courtyard move the woodland across the garden.
+  seed = 1976;
   // 绕堤柳: willows along every stream and the pond rim
   for (const s of L.water.streams) {
     for (const [x, z] of scatter({ pts: s.pts, n: Math.round(s.pts.length * 5), off: s.width / 2 + 3 })) {

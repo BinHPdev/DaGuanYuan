@@ -20,6 +20,21 @@ const approach = route.slice(0,-1);
 const views = {
   zhengmen: { fraction: 0.2, aim: [0, 148, 0.21] },        // outside, before the lions
   cuizhang: { fraction: 0.61, aim: [-0.45, 127, 0.095] }, // path marker and cleft
+  qinfangting: { back: 2, fraction: 0.45, aim: [0, 76, 0.14] },
+  xiaoxiang: { back: 2, fraction: 0.82, aim: [-57.8, 53, 0.055] },
+  daoxiang: { back: 1, fraction: 0.47, aim: [-124, 11, 0.03] },
+  hengwu: { back: 4, fraction: 0.78, aim: [-111.3, -96, 0.15] },
+  jiayin: { back: 3, fraction: 0.28, aim: [-25, -76, 0.115] },
+  tubi: { aim: [-44, -91, -0.18] }, // across the east banquet table, towards the valley
+  zhengdian: { fraction: 0.15, aim: [10, -116, 0.21] },
+  paifang: { aim: [10, -84, 0.31] },
+  zhuijin: { back: 4, fraction: 0.74, aim: [52, -58, 0.27] },
+  xingye: { back: 1, aim: [64, -28, -0.045] },
+  qiushuang: { fraction: 0.37, aim: [109, -16, 0.105] },
+  yihong: { back: 1, fraction: 0.49, aim: [98, 81, 0.08] },
+  longcui: { fraction: 0.42, aim: [46, 30, 0.095] },
+  luxue: { fraction: 0.48, aim: [-40, -2, 0.062] },
+  liaofeng: { fraction: 0.58, aim: [-78, -36, 0.08] },
   huajing: { aim: [-118, -38, 0.095] },                   // across the peonies to 牡丹亭
   aojing: { back: 1, aim: [-34.8, -59.1, 0.17] },         // oblique view along the waterside gallery
   dicui: { back: 1, aim: [20, -16, 0.18] },
@@ -77,9 +92,15 @@ transfer(-46.44,-61.91);
 visit('aojing',[-45.55,-59.04],[-44.67,-56.18],[-42.46,-55.81],[-39.59,-56.7],[-34.82,-58.18]);
 append([-44,-68],[-40.4,-70],[-33,-70],[-26,-69]);
 // 省亲别墅：从月台外侧绕至后楼，不穿正殿后墙。
+// Pause before the last turn to see the upper storeys across the forecourt.
+const palaceViews = {
+  西配殿: [2, 0.85, 0.15], 含芳阁: [2, 0.81, 0.29], 大观楼: [1, 0.21, 0.53],
+  缀锦阁: [2, 0.89, 0.27], 东配殿: [0, 0.47, 0.15],
+};
 function palace(name, x, z, ...points) {
   append(...points);
-  stops.push({id:'zhengdian',index:route.length-1, focus:{name,x,z}});
+  const [back, fraction, pitch] = palaceViews[name];
+  stops.push({id:'zhengdian', index:route.length-1-back, fraction, aim:[x,z,pitch], focus:{name,x,z}});
 }
 palace('西配殿',-21,-102,[-18,-72],[-13,-81],[-9,-90],[-9,-96],[-10,-98],[-12,-101]);
 palace('含芳阁',-15,-132,[-8.5,-105.5],[-8.5,-110.5],[-4.75,-115.5],[-4.75,-120.5],[-7,-125],[-7,-132]);
