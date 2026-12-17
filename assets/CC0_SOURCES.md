@@ -21,9 +21,18 @@
 - `web/public/tex/site/rock_face_03/` — 太湖石/山石 扫描岩面 rock face — https://polyhaven.com/a/rock_face_03
 - `web/public/tex/site/lichen_rock/` — 石面地衣斑 lichen rock — https://polyhaven.com/a/lichen_rock
 - `web/public/tex/site/mossy_rock/` — 石顶/北面苔藓 mossy rock — https://polyhaven.com/a/mossy_rock
+- `web/public/tex/site/rock_boulder_dry/` — 驳岸平卧块石/叠石 dry boulder — https://polyhaven.com/a/rock_boulder_dry
+- `web/public/tex/nature/forrest_ground_01/` — 树冠下裸土落叶 forest floor — https://polyhaven.com/a/forrest_ground_01
 - `web/public/hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr` + `kloofendal_48d_partly_cloudy_puresky_sky.jpg` — 昼 partly cloudy sky — https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
 - `web/public/hdri/belfast_sunset_puresky_1k.hdr` + `belfast_sunset_puresky_sky.jpg` — 暮 sunset sky — https://polyhaven.com/a/belfast_sunset_puresky
 - `web/public/hdri/kloofendal_overcast_puresky_1k.hdr` + `kloofendal_overcast_puresky_sky.jpg` — 雨/雪 overcast sky — https://polyhaven.com/a/kloofendal_overcast_puresky
 - `web/public/hdri/qwantani_night_puresky_1k.hdr` + `qwantani_night_puresky_sky.jpg` — 月夜/元宵 night sky — https://polyhaven.com/a/qwantani_night_puresky
+- `web/public/hdri/kloofendal_misty_morning_puresky_1k.hdr` + `kloofendal_misty_morning_puresky_sky.jpg` — 昼 薄云遮日 misty overcast morning sky（R1 sky-light-grade 替换昼用 partly cloudy）— https://polyhaven.com/a/kloofendal_misty_morning_puresky
 
 每套贴图打包为 diff.jpg（sRGB 反照率）、nor.jpg（OpenGL 法线）、orm.jpg（R=AO，G=粗糙度）。`group/id` 形式的目录（arch/、nature/、site/）对应 Poly Haven 上的 id。HDRI 为 1k .hdr 等距柱状全景（光照）+ tonemapped jpg 上半幅（可见天空）。
+
+## ambientCG（CC0 1.0，ambientcg.com）
+- `web/public/tex/nature/leafset009/`（color.jpg / opacity.jpg / normalgl.jpg，1K）— 卵形阔叶（榆/槐/杂木小枝叶片）ovate broadleaf set — https://ambientcg.com/view?id=LeafSet009
+- `web/public/tex/nature/leafset010/`（color.jpg / opacity.jpg / normalgl.jpg，1K）— 掌状裂叶（梧桐）palmate leaf set — https://ambientcg.com/view?id=LeafSet010
+
+注：scripts/fetch_cc0.py 只管 Poly Haven 贴图表，重跑会重写本文件；HDRI 第 5 条与 ambientCG 一节需手工保留。

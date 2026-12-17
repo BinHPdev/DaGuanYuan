@@ -98,7 +98,7 @@ const globalFps = await measureFps(cfg.fpsSampleMs);
 
 const shots = [];
 for (const v of views) {
-  const res = await retry(() => page.evaluate((v) => {
+  const res = await retry(() => page.evaluate(async (v) => {
     const d = window.__dgy; const V = d.camera.position.constructor;
     // time of day
     let timeOk = true;
@@ -107,6 +107,21 @@ for (const v of views) {
       else if (d.setTimeByName) timeOk = d.setTimeByName(v.time) !== false;
       else timeOk = false;
     } else d.applyTime(0);
+    await d.skyReady;
+    if (v.walk) {
+      d.setMode('walk');
+      const [x, eye, z] = v.pos, [tx, ty, tz] = v.target;
+      for (let step = 0; step <= 20; step++) {
+        const [px, pz] = d.collide(x, z + step, 0.33);
+        const floor = d.walkMap.floor(px, pz);
+        if (!Number.isFinite(floor)) continue;
+        if (v.id === 'w_yihong_court' && d.roofHeight(px, pz) > floor + eye) continue;
+        if (v.id === 'w_daoxiang' && Math.hypot(px - x, pz - z - step) > 0.001) continue;
+        d.setWalkPose(px, floor + eye, pz, tx, floor + ty, tz);
+        return { ok: true, timeOk, landing: [px, floor, pz] };
+      }
+      return { ok: false, why: '沿 +z 搜索 20 m 后仍无可走落点' };
+    }
     d.setMode('orbit');
     let f;
     if (v.place) { const p = d.PLACE[v.place]; if (!p) return { ok: false, why: 'unknown place ' + v.place }; f = d.viewFor(p, v.dist); }
@@ -114,6 +129,10 @@ for (const v of views) {
     d.flyTo(f, 0.01);
     return { ok: true, timeOk };
   }, v));
+  if (v.walk) {
+    if (res.ok) console.log(`  ${v.id} 落点 [x, floor, z] = [${res.landing.map(n => n.toFixed(3)).join(', ')}]`);
+    else { console.warn(v.id, res.why); errors.push(v.id + ' ' + res.why); }
+  }
   if (!res.ok || (v.optional && !res.timeOk)) { shots.push({ ...v, skipped: res.why || 'time mode not available' }); continue; }
   await page.waitForTimeout(cfg.settleMs);
   const fps = await measureFps(1500);

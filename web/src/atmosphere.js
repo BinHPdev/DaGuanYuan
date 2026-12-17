@@ -26,7 +26,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
     float H = max(fogNear - fStart * 1000.0, 0.5);
     float y0 = cameraPosition.y, y1 = vFogW.y, dy = y1 - y0;
     float k = abs(dy) > 0.01 ? H * (exp(-max(y0, 0.0) / H) - exp(-max(y1, 0.0) / H)) / dy : exp(-max(y0, 0.0) / H);
-    float base = 0.12;                                   // thin haze everywhere (aerial perspective)
+    float base = 0.18;                                   // thin haze everywhere (aerial perspective)
     float optical = fogFar * max(vFogDepth - fStart, 0.0) * (base + (1.0 - base) * k);
     float fogFactor = 1.0 - exp(-optical);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, clamp(fogFactor, 0.0, 1.0));
@@ -82,7 +82,20 @@ attribute float aSeed, aEnd; uniform float uTime; uniform vec3 uCam; uniform vec
 // lanterns nearest the camera. ~2700 K, physical falloff (decay 2), 22 m range: each lit lantern
 // throws a visible pool on the paving below it. Two more "spill" lights sit low in front of the
 // nearest lantern rows (= the lit 明间 doorway behind them) and wash the steps and the ground warm.
-// The whole pool is hidden by day so daytime shaders do not pay for 12 dead lights.
+// The whole pool is hidden by day so daytime shaders do not pay for inactive lights.
+// The finite-range falloff is already zero outside the cutoff sphere.
+// Avoid normalizing the direction and evaluating pow() there. Keep all
+// outputs defined for materials that do not branch on light.visible.
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
+  'vec3 lVector = pointLight.position - geometryPosition;',
+  `vec3 lVector = pointLight.position - geometryPosition;
+    if (pointLight.distance > 0.0 && dot(lVector, lVector) >= pointLight.distance * pointLight.distance) {
+      light.direction = vec3(0.0, 1.0, 0.0);
+      light.color = vec3(0.0);
+      light.visible = false;
+      return;
+    }`);
+
 export function buildLanternLights(scene, n = 10, nSpill = 2) {
   const pool = [], spill = [];
   for (let i = 0; i < n; i++) {
@@ -117,7 +130,9 @@ export function buildLanternLights(scene, n = 10, nSpill = 2) {
     pool, spill,
     setSpots(s) { spots = s; buildRows(); },
     setDoors(d) { doors = d; },
-    setLevel(v, spillLevel = v) {
+    setLevel(v, spillLevel = v, rain = false) {
+      for (const l of pool) l.distance = rain ? 30 : 22;
+      for (const l of spill) l.distance = rain ? 24 : 16;
       level = v; this.spillLevel = spillLevel; tAcc = 1;
       for (const l of [...pool, ...spill]) { l.visible = v > 0; if (!v) l.intensity = 0; }
     },

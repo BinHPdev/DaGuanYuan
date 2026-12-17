@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { stoneBlockMat, ashlarFaceMat } from '../details.js';
 import { MAT } from '../arch.js';
-import { heightAt } from '../terrain.js';
-import { prepareRockGeometry, rockMaterial } from '../rocks.js';
+import { heightAt, polyDist } from '../terrain.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bankTint, revetmentBlock, prepareRockGeometry, rockMaterial } from '../rocks.js';
 import { BAMBOO, toWorld } from './_kit.js';
 
 const V = (x,y,z) => new THREE.Vector3(x,y,z);
@@ -99,10 +101,32 @@ function gardenPlants(g,rand) {
   return {blade,spray,floating,finish};
 }
 
+// The folded bridge and the return walk share the abutment material.
+// Apply the water mark after its triplanar colour and roughness lookups.
+function wetAbutments(mat) {
+  if (mat.userData.waterMark) return;
+  mat.userData.waterMark=true;
+  const compile=mat.onBeforeCompile, key=mat.customProgramCacheKey.bind(mat);
+  mat.onBeforeCompile=function(sh,renderer) {
+    compile.call(this,sh,renderer);
+    sh.fragmentShader=sh.fragmentShader.replace('#include <metalnessmap_fragment>',`
+      float tide = 1.0-smoothstep(0.24,0.26,wpW.y);
+      float belowWater = 1.0-step(0.0,wpW.y);
+      diffuseColor.rgb *= (1.0-0.45*tide-0.39*belowWater)*mix(vec3(1.0),vec3(0.58,0.87,0.70),belowWater);
+      roughnessFactor = mix(roughnessFactor,0.45+0.45*belowWater,tide);
+      #include <metalnessmap_fragment>`).replace('#include <aomap_fragment>',`
+      #include <aomap_fragment>
+      reflectedLight.directSpecular *= 1.0-0.8*tide;
+      reflectedLight.indirectSpecular *= 1.0-0.8*tide;`);
+  };
+  mat.customProgramCacheKey=()=>key()+'|waterMark';
+}
+
 // 79 回「岸上的蓼花葦葉，池內的翠荇香菱」。028 灰砖前庭，046 临水石阶，098 层石。
 // walk.js owns the original ellipse (8.8 × 7.04, elevation 0.9). Keep that footprint
 // intact beneath the paving; only the intertidal apron extends beyond it.
 export function buildIslet(g,p) {
+  for (const mat of [MAT.stone,stoneBlockMat(),ashlarFaceMat()]) wetAbutments(mat);
   const rand=sequence(79098);
   const plants=gardenPlants(g,rand);
   const radial=(a,r,y)=>V(Math.sin(a)*r,y,.8*Math.cos(a)*r);
@@ -135,40 +159,50 @@ export function buildIslet(g,p) {
     }
   }
   const stone=rockMaterial();
-  function bed(data,tint){
-    const src=new THREE.BufferGeometry();
-    src.setAttribute('position',new THREE.Float32BufferAttribute(data,3));
-    g.add(new THREE.Mesh(prepareRockGeometry(src,tint),stone));
-  }
-  bed(rock,'#827d6b');
+  const src=new THREE.BufferGeometry(), outcrops=[];
+  src.setAttribute('position',new THREE.Float32BufferAttribute(rock,3));
+  const bed=prepareRockGeometry(src,'#706e66');
+  const uv=bed.attributes.uv;
+  for(let i=0;i<uv.count;i++) uv.setX(i,4+uv.getX(i));
+  g.add(new THREE.Mesh(bed,stone));
   // Bedding planes, different amounts of erosion and a few jutting ledges at water level.
-  const outcrops=[];
-  const unit=new THREE.IcosahedronGeometry(1,1).attributes.position;
-  for(let i=0;i<61;i++){
-    const a=tau*(i+rand()*.35)/61;
+  // Match pond.js's return run, including the mitered corners and posts.
+  const bridge=[[0,7],[-3,10],[-8,7],[-11,8],[-16,5]];
+  const count=91;
+  for(let i=0;i<count;i++){
+    const a=tau*(i+rand()*.35)/count;
     if(a<.18 || a>tau-.25) continue;
     const main=radial(a,9.27+rand()*.27,0);
     const bank=heightAt(...toWorld(p,main.x,main.z));
     if(bank>.81) continue;
     const tiers=rand()<.46 ? 2 : 3;
+    const toe=9.76+.24*Math.sin(7*a)+.4*(rand()-.5);
+    const crown=i%8===0;
+    const summit=crown ? 1.17+.17*rand() : .82+.46*(rand()-.5);
+    const inset=.10+.15*rand();
     for(let tier=0;tier<tiers;tier++){
-      const r=9.21+tier*.63+.28*rand()+.24*Math.sin(7*a);
-      const c=radial(a+.025*rand(),r,.45-.32*tier+rand()*.16);
-      const width=.56+rand()*.74, depth=.52+rand()*.54, height=.38+rand()*.34;
-      const tilt=rand()*.32-.16;
-      for(let k=0;k<unit.count;k++){
-        const x=unit.getX(k),y=unit.getY(k),z=unit.getZ(k);
-        const factor=1+.13*Math.sin(11*x+12*z+5*y+i);
-        const u=x*width*factor, v=z*depth*factor;
-        const px=c.x+u*Math.cos(a)+v*Math.sin(a), pz=c.z-u*Math.sin(a)+v*Math.cos(a);
-        const h=c.y+height*Math.sign(y)*Math.abs(y)**.58*factor+u*tilt;
-        const underBridge=pz>5.6 && px<1 && Math.abs(px+pz-7)<1.75;
-        const cap=underBridge ? .67 : .888+Math.max(0,Math.hypot(px,pz/.8)-8.8)*.6;
-        outcrops.push(px,Math.min(h,cap),pz);
+      const level=tiers-1-tier;
+      const r=toe-inset*level;
+      const size=rand();
+      const span=crown && !tier ? 1.28+.12*rand() :
+        size<.3 ? .4+.3*rand() : size<.8 ? .7+.38*rand() : 1.08+.32*rand();
+      const width=span/2, depth=width*(.65+.28*rand());
+      const rise=summit/tiers;
+      const height=rise+.16+.14*rand();
+      const c=radial(a+.045*(rand()-.5),r,summit-tier*rise-height*.5);
+      if(polyDist(c.x,c.z,bridge)<1.22+Math.hypot(width,depth,height*.5)) continue;
+      const unit=revetmentBlock(691+i*3+tier);
+      unit.translate(0,-.5,0).scale(width,height,depth);
+      unit.rotateZ((rand()-.5)*.279).rotateX((rand()-.5)*.279)
+        .rotateY(a+.872*(rand()-.5)).translate(c.x,c.y,c.z);
+      const {position,color}=unit.attributes, tint=bankTint(rand);
+      for(let k=0;k<position.count;k++){
+        color.setXYZ(k,tint.r,tint.g,tint.b);
       }
+      outcrops.push(unit);
     }
   }
-  bed(outcrops,'#aaa392');
+  if(outcrops.length) g.add(new THREE.Mesh(mergeGeometries(outcrops),stone));
   // Oblique stone abutment runs across both bridge stringers, not down the bank.
   for(const [w,h,d,y] of [[2.38,1.58,1.16,-.19],[2.48,.145,1.22,.675]]) {
     block(g,MAT.stone,w,h,d,0,y,7,-Math.PI/4);

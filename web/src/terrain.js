@@ -1,3 +1,4 @@
+import { bankTint, revetmentBlock, rockMaterial } from './rocks.js';
 import { shadeUnderRoof } from './shelter.js';
 // Height field for the garden: hills, the 沁芳 stream network, the central pond, stone paths.
 import * as THREE from 'three';
@@ -97,6 +98,19 @@ export const XX_PATHS = [
   [[2.4, 7.2], [4.2, 6.1], [6.6, 4.8], [7.8, 1.8], [7.5, -2.2], [7.3, -6.4], [6.4, -9.8]],
 ];
 const glslPts = (pts) => pts.map(([x, z]) => `vec2(${(XX.x + x).toFixed(2)}, ${(XX.z + z).toFixed(2)})`).join(', ');
+// Both shaders use the same hash lattice (wtNoise / gNoise).
+const gate = L.places.find(p=>p.id==='zhengmen');
+export const SHOULDER_GLSL = /* glsl */`
+  float wornShoulder(vec2 p, float verge) {
+    vec2 curb = abs(p-vec2(${gate.x.toFixed(2)},${(gate.z+10.5).toFixed(2)}))-vec2(15.6,7.5);
+    float rim = min(verge,abs(max(curb.x,curb.y)));
+    if (rim >= 1.2) return 0.0;
+    float edge = 0.80+0.28*smoothstep(0.16,0.91,wtNoise(p*0.69))
+               + 0.24*(wtNoise(p*3.6)-0.5);
+    return 1.0-smoothstep(edge-0.28,edge,rim);
+  }
+`;
+
 // The ground shader and grass blades share the same worn strip. The path
 // rounds the tip of the fence rather than running straight through it.
 export const WELL_GLSL = /* glsl */`
@@ -219,28 +233,19 @@ export const groundUniforms = { uCanopy: { value: blankCanopy } };
 export const CANOPY_GRID = { W: 420, D: 360 };
 
 const desat = (c, k) => { const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; c.r += (l - c.r) * k; c.g += (l - c.g) * k; c.b += (l - c.b) * k; return c; };
-// 佳木蘢蔥 (第十七回): a low-saturation but unmistakably green ground cover (≈ sRGB #56683c … #6a7a48);
-// dry grass and bare earth only in small patches (under trees, beside paths, on hill brows).
-const grass = new THREE.Color('#5e7040'), grass2 = new THREE.Color('#6a7a48'), moss = new THREE.Color('#4d6038');
-const dry = new THREE.Color('#7f7d50'), lush = new THREE.Color('#52663a'), earth = new THREE.Color('#6c6248');
-const bank = new THREE.Color('#4f4b3c'), rockC = new THREE.Color('#7f7d6c');
+const grass = new THREE.Color('#4c6131'), moss = new THREE.Color('#41532f');
+const bank = new THREE.Color('#423829'), rockC = new THREE.Color('#756e5b');
 const field = new THREE.Color('#8a9c48'), field2 = new THREE.Color('#5e5036');
-// large-scale variation (A4): a grey-green meadow broken by dry olive drifts, darker damp hollows, weedy hill
-// slopes, trodden earth along the paths and a mossy damp ring above the wet mud at the water
-const meadowDry = new THREE.Color('#6f7256'), meadowDamp = new THREE.Color('#4b5a3e'), weedDry = new THREE.Color('#716b4f'), weedG = new THREE.Color('#5a6143');
-const trodden = new THREE.Color('#6e6553'), bankMoss = new THREE.Color('#3f4d33');
-const wildG = new THREE.Color('#5a6a42'), wildD = new THREE.Color('#686a4e'), wildE = new THREE.Color('#5f5946'), wildL = new THREE.Color('#4a5a3a');
+const weedDry = new THREE.Color('#635f43'), weedG = new THREE.Color('#505c39');
+const bankMoss = new THREE.Color('#3f4d33');
+const wheat = new THREE.Color('#616737'), fallow = new THREE.Color('#6b5f4c');
+const greens = new THREE.Color('#394b2a'), woodland = new THREE.Color('#29371e');
 
-// Outside the wall: rough grass, dry stalks and bare earth in large, soft patches.
+// Broad woodland patches persist across the coarse outer mesh. Parcel boundaries
+// and narrow ridges are resolved per fragment so the distant skirt keeps them.
 function outsideColor(c, x, z) {
-  const n1 = fbm(x * 0.018 + 11, z * 0.018 - 4), n2 = fbm(x * 0.06 - 2, z * 0.06 + 8);
-  // field strips (farmland beyond the wall) in a few directions, softly broken up
-  const n3 = fbm(x * 0.004 - 5, z * 0.004 + 2), ang = Math.floor(n3 * 4) * 0.7, u = x * Math.cos(ang) + z * Math.sin(ang);
-  const strip = vhash(Math.floor(u / 28), Math.floor(n3 * 4) + 7);
-  c.copy(wildG).lerp(wildD, smooth(0.45, 0.7, n1)).lerp(wildL, smooth(0.5, 0.25, n1) * 0.8).lerp(wildE, smooth(0.55, 0.75, n2) * 0.6);
-  const d = Math.max(Math.abs(x) - 200, Math.abs(z) - 170);
-  if (d > 40) c.lerp(strip < 0.4 ? wildL : strip < 0.75 ? wildG : wildE, 0.6 * smooth(40, 120, d) * (0.6 + 0.4 * n2));
-  return desat(c, 0.22);
+  const shade = fbm(x * 0.019 + 11, z * 0.019 - 4);
+  return c.copy(grass).lerp(woodland, smooth(0.49, 0.66, shade)).multiplyScalar(0.9);
 }
 
 // 大方石错缝铺地: courses 0.8 m deep, slabs 0.9–1.5 m long with jittered ends, so each course is offset
@@ -258,28 +263,21 @@ const PAVE_STONE = /* glsl */`
     if (x < b0) { cell = k - 1.0; b1 = b0; b0 = pvB(k - 1.0, r); }
     else if (x > b1) { cell = k + 1.0; b0 = b1; b1 = pvB(k + 2.0, r); }
     float d = min(min(x - b0, b1 - x), min(p.y - r * rowH, (r + 1.0) * rowH - p.y));
-    float aa = max(fwidth(d), 1e-4), jw = 0.007;
+    float aa = max(fwidth(d), 1e-4), jw = 0.00175;
     joint = (1.0 - smoothstep(jw - aa, jw + aa, d)) * clamp(2.5 * jw / (2.0 * jw + aa), 0.0, 1.0);
-    edgeK = smoothstep(0.0, 0.07, d);
+    edgeK = smoothstep(0.0, 0.025, d);
     vec2 id = vec2(cell, r);
     float h1 = pvH(id + 0.31), h2 = pvH(id + 7.7);
-    // grain from a scan, normalised by its own mean (the 1×1 mip) so only the texture survives
-    // (the terrain shader is at the 16-sampler limit, so the soil scan's luminance stands in for stone grain)
-    float sc = dot(texture2D(uSoil, p * 0.53 + vec2(h1, h2) * 9.0).rgb, vec3(0.333));
-    float scM = dot(texture2D(uSoil, vec2(0.5), 14.0).rgb, vec3(0.333));
-    float sc2 = dot(texture2D(uLit, p * 0.17 + vec2(h2, h1) * 5.0).rgb, vec3(0.333));
-    float scM2 = dot(texture2D(uLit, vec2(0.5), 14.0).rgb, vec3(0.333));
-    vec3 grain = vec3(clamp(mix(1.0, sc / max(scM, 0.02), 0.75) * mix(1.0, sc2 / max(scM2, 0.02), 0.3), 0.6, 1.35));
-    vec3 base = vec3(0.2, 0.203, 0.208);                         // weathered grey slab (sun-lit it reads ≈ 石 #a1a2a4)
-    base *= 0.78 + 0.36 * h1 * h1 + 0.1 * pvH(id + 3.1);        // each slab its own tone, a few clearly darker
-    base *= mix(vec3(1.03, 1.0, 0.95), vec3(0.97, 1.0, 1.04), h2);
-    vec3 c = base * mix(vec3(1.0), grain, 0.75);
-    c *= 0.82 + 0.18 * edgeK;                                     // worn, slightly darker arrises
-    // grime: big soft stains, darker toward the edge of the yard (walls, steps, drip lines)
-    float st = wtNoise(p * 0.23) * 0.6 + wtNoise(p * 0.9 + 3.0) * 0.4;
-    c *= 1.0 - 0.2 * smoothstep(0.5, 0.85, st);
-    c *= 1.0 + 0.1 * smoothstep(0.6, 0.9, wtNoise(p * 0.5 + 21.0)) * (1.0 - joint);   // a few slabs scrubbed paler by feet
-    c *= 1.0 - 0.16 * smoothstep(-1.4, -0.05, sd);
+    // World-space wear continues across joints. Only a small tint changes per slab.
+    float sc = dot(texture2D(uSlab, p * 0.41).rgb, vec3(0.333));
+    float scM = dot(textureLod(uSlab, vec2(0.5), 14.0).rgb, vec3(0.333));
+    float grain = clamp(sc/max(scM,0.02),0.65,1.35);
+    vec3 c = vec3(0.202,0.199,0.187)*(0.94+0.12*h1);
+    c *= mix(vec3(1.012,1.0,0.974),vec3(0.988,1.0,1.026),h2);
+    c *= (0.74+0.26*grain)*(0.9+0.1*edgeK);
+    float st = 0.58*wtNoise(p/7.6)+0.42*wtNoise(p/3.2+3.0);
+    c *= 1.0-0.19*smoothstep(0.39,0.79,st);
+    c *= 1.0-0.10*smoothstep(-1.4,-0.05,sd);
     // dust and, where it stays damp, moss packed into the joints
     float damp = smoothstep(0.55, 0.8, wtNoise(p * 0.4 + 11.0)) + 0.6 * smoothstep(-1.2, -0.1, sd);
     vec3 jc = mix(vec3(0.1, 0.092, 0.075), vec3(0.045, 0.058, 0.03), clamp(damp, 0.0, 1.0) * 0.7);
@@ -288,13 +286,322 @@ const PAVE_STONE = /* glsl */`
   }
 `;
 
+// Keep the route coordinates, bevels, relief and joint mask from paths.js.
+// Override only the slab finish when assembling the terrain shader.
+const GARDEN_PATH = PATH_GLSL.replace(
+  /vec3 c = mix\([^;]+;\s*c \*= clamp\(scan[^;]+;/,
+  `vec3 c = vec3(0.194,0.197,0.188)*(0.94+0.12*h);
+    c *= mix(vec3(0.986,1.0,1.018),vec3(1.014,1.0,0.982),tint);
+    float stain = 0.6*wtNoise(p/7.6)+0.4*wtNoise(p/3.2+3.0);
+    c *= (1.0-0.18*smoothstep(0.36,0.78,stain))
+       * clamp(0.77+0.23*scan/max(mean,0.01),0.92,1.08);`
+);
+
+if (GARDEN_PATH === PATH_GLSL) console.warn('[terrain] PATH_GLSL slab override did not match paths.js');
+
+// Slice the rendered triangles, including the separate skin over the
+// upstream cliff. The waterline on tall hills can lie well inside metric 0.
+function buildRevetment(terrain, scene) {
+  const crossings = [], faces = [terrain];
+  const stone = rockMaterial();
+  scene.updateMatrixWorld(true);
+  scene.traverse(o => {
+    const {walkBridge,walkArch} = o.userData;
+    if (walkBridge || walkArch) {
+      const {w,halfLength:l} = walkBridge || walkArch;
+      const line = (walkBridge?.points || [[-l,0],[l,0]]).map(([x,z]) => {
+        const p = new THREE.Vector3(x,0,z).applyMatrix4(o.matrixWorld);
+        return [p.x,p.z];
+      });
+      crossings.push({line,half:w/2});
+    }
+  });
+  // The bank in B.liaoting is the indexed, unscaled rock sheet whose
+  // upstream edge extends 19 m back from the tunnel origin.
+  let vine, wallFrame;
+  const joint = new THREE.Color('#3a352c');
+  scene.getObjectByName('liaoting')?.traverse(o => {
+    if (o.geometry?.type==='PlaneGeometry' && o.material?.map?.image?.height===384 && o.material.alphaTest>0) vine=o;
+    if (o.material!==stone || !o.geometry.index || o.isInstancedMesh) return;
+    o.geometry.computeBoundingBox();
+    if (o.geometry.boundingBox.min.z < -18) {
+      faces.push(o);
+      wallFrame = o.matrixWorld.clone().invert();
+      // Recessed backing between the ledges, visible through their joints.
+      const {color,uv}=o.geometry.attributes;
+      for(let i=0;i<color.count;i++) {
+        color.setXYZ(i,joint.r,joint.g,joint.b);
+        uv.setX(i,6+uv.getX(i));
+      }
+    }
+  });
+  const island = L.places.find(p => p.id==='zhuijin');
+  const pier = L.places.find(p => p.id==='xingye');
+  const yards = [...PAVE];
+  for (const p of L.places) if (p.w && p.d) {
+    const c=Math.abs(Math.cos(p.rot || 0)), s=Math.abs(Math.sin(p.rot || 0));
+    yards.push([p.x,p.z,1+(p.w*c+p.d*s)/2,1+(p.w*s+p.d*c)/2]);
+  }
+  function blocked(x,z,width,r) {
+    return Math.hypot(x-island.x,z-island.z)<9.1+r
+      || (Math.abs(z-pier.z)<7.2+r && x>pier.x-18-r && x<pier.x+2+r)
+      || yards.some(([u,v,w,d])=>Math.abs(x-u)<w+r && Math.abs(z-v)<d+r)
+      || crossings.some(({line,half})=>polyDist(x,z,line)<half+0.24+r)
+      || paths.some(path=>polyDist(x,z,path)<1.2+width);
+  }
+
+  let seed=8917;
+  const rand=()=> (seed=seed*16807%2147483647)/2147483647;
+  const courses = [], a = new THREE.Vector3(), b = a.clone(), c = a.clone();
+  const left = a.clone(), right = a.clone(), face = new THREE.Triangle(a,b,c);
+  const normal = a.clone();
+  const levels=[0], pavilion=L.places.find(p=>p.id==='ouxiang');
+  for (const mesh of faces) {
+    const wall = mesh!==terrain;
+    const {index,attributes:{position}} = mesh.geometry;
+    const read = (v,k)=>v.fromBufferAttribute(position,index.getX(k)).applyMatrix4(mesh.matrixWorld);
+    for (let i=0;i<index.count;i+=3) {
+      read(a,i); read(b,i+1); read(c,i+2);
+      if (Math.max(a.y,b.y,c.y)<0) continue;
+      face.getNormal(normal);
+      if (Math.abs(normal.y)>0.9511 && Math.min(a.y,b.y,c.y)>0) continue;
+      const [lo,mid,hi] = [a,b,c].sort((u,v)=>u.y-v.y);
+      if (hi.y<=lo.y) continue;
+      while (levels.at(-1)<hi.y) levels.push(levels.at(-1)+.15+.35*rand());
+      for (let j=0; levels[j]<hi.y; j++) {
+        const y=levels[j];
+        if(y<lo.y) continue;
+        left.lerpVectors(lo,hi,(y-lo.y)/(hi.y-lo.y));
+        const end = y<mid.y ? lo : hi;
+        right.lerpVectors(mid,end,(y-mid.y)/(end.y-mid.y));
+        const dx=right.x-left.x, dz=right.z-left.z;
+        const len=Math.hypot(dx,dz);
+        if (len<0.001) continue;
+        const count=Math.ceil(len/(j || wall ? .68 : .32));
+        for (let n=0;n<count;n++) {
+          const t=(n+.5+(rand()-.5)*(j || wall ? .5 : .22))/count;
+          const x=left.x+dx*t, z=left.z+dz*t;
+          if (Math.abs(x)>L.bounds.x[1] || Math.abs(z)>L.bounds.z[1]) continue;
+          const west=x>-131 && x<-86 && z>-92 && z<-60;
+          const cliff=wall || (y>1.1 && (west || Math.hypot(x-pavilion.x,z-pavilion.z)<40));
+          const bridgeBank=Math.abs(x-bridgeSite.x)<32 && Math.abs(z-bridgeSite.z)<20;
+          const focus=cliff || west || bridgeBank;
+          // Ordinary courses share the waterline footprint. Only the
+          // tunnel and high banks need independent uphill contours.
+          if (j && !cliff && !west) continue;
+          const metric=waterDepthMetric(x,z);
+          if (!wall && (metric < (focus ? -4 : -1.65) || metric > (focus ? 2.5 : 0.46))) continue;
+          const sign=normal.y<0 ? -1 : 1;
+          const slope=sign/Math.hypot(normal.x,normal.z);
+          courses.push({x,z,y,j,focus,wall,cliff,nx:normal.x*slope,nz:normal.z*slope,yaw:Math.atan2(-dz,dx),order:rand()});
+        }
+      }
+    }
+  }
+
+  // Thin the short, adjoining contour segments together, independently
+  // on each course. Keep the cliff skin and bridge banks first.
+  courses.sort((a,b)=>b.wall-a.wall || b.focus-a.focus || a.order-b.order);
+  const buckets=Array.from({length:6},()=>[]), occupied=new Map(), crest=new Map(), vines=[], tufts=[];
+  let total=0;
+  const key=(i,k,j)=>((j*512+i)*512+k);
+  const local = new THREE.Vector3();
+  // Ordinary stones use full dimensions. Keep the existing two instances
+  // per site, with small chocks concentrated in the upper course.
+  const bankRotation=yaw=>new THREE.Euler((rand()-.5)*Math.PI*16/180,
+    yaw+(rand()-.5)*Math.PI*50/180,(rand()-.5)*Math.PI*16/180,'YXZ');
+  for (const {x,z,y,j,focus,cliff,wall,nx,nz,yaw} of courses) {
+    // The terrain can protrude through the tunnel's backing. Treat both
+    // layers in the same local frame, including the lowermost course.
+    if (wallFrame) local.set(x,y,z).applyMatrix4(wallFrame);
+    const grotto = wall || (wallFrame && local.x>-8.2 && local.x<-1.3 && local.z>-19.5 && local.z<-.5);
+    const high = cliff || grotto;
+    const i=Math.floor(x), k=Math.floor(z);
+    const gap=grotto ? 1.08 : cliff ? .91 : focus ? .61 : .68;
+    let near=false, principal=!high;
+    // The shuffled sites form a maximal set of prominent stones spaced
+    // at least 3 m apart. Search only during the initial CPU placement.
+    const reach=high ? (grotto ? 2 : 1) : 3;
+    for(let u=i-reach;u<=i+reach;u++) for(let v=k-reach;v<=k+reach;v++) {
+      const neighbors=occupied.get(key(u,v,j));
+      if(neighbors?.some(p=>(x-p.x)**2+(z-p.z)**2<gap*gap)) near=true;
+      if(principal && neighbors?.some(p=>p.principal && (x-p.x)**2+(z-p.z)**2<9)) principal=false;
+      if(high) for(const adj of [j-1,j+1]) {
+        if(occupied.get(key(u,v,adj))?.some(p=>(x-p.x)**2+(z-p.z)**2<(grotto ? .64 : .45)**2)) near=true;
+      }
+    }
+    if (near || (!high && j)) continue;
+    if (!high && total>=5999) break;
+    const width=grotto ? 2.5-1.3*rand()**1.65 : cliff ? 1.2+1.3*rand() : (rand()<.17 ? 1.08+.32*rand() : .71+.37*rand());
+    const depth=width/(high ? 1.56+1.04*rand() : 1.08+.52*rand());
+    const height=width*(grotto ? .39+.14*rand() : cliff ? .41+.31*rand() : .48+.27*rand());
+    const push=high ? .2+.4*rand() : .04+.40*rand();
+    const cx=x+nx*push, cz=z+nz*push;
+    const radius=Math.hypot(.62*width,.58*depth,.28*height);
+    if (blocked(cx,cz,high ? width : radius,radius)) continue;
+    const cell=key(i,k,j);
+    if (!occupied.has(cell)) occupied.set(cell,[]);
+    occupied.get(cell).push({x,z,principal});
+    let rot, cy;
+    if (high) {
+      const tilt=rand()*Math.PI/(grotto ? 48 : 12), axis=rand()*Math.PI*2;
+      rot=new THREE.Euler(tilt*Math.cos(axis),yaw+(grotto ? .32 : .82)*(rand()-.5),tilt*Math.sin(axis),'YXZ');
+      cy=j ? y+(.5-rand())*(grotto ? .13 : .33) : 0;
+    } else {
+      rot=bankRotation(yaw);
+      cy=(rand()-.5)*.22;
+    }
+    const matrix=new THREE.Matrix4().makeRotationFromEuler(rot);
+    matrix.scale(new THREE.Vector3(width/2,height,depth/2)).setPosition(cx,cy,cz);
+    matrix.multiply(new THREE.Matrix4().makeTranslation(0,-.5,0));
+    const color=bankTint(rand);
+    if (grotto) {
+      const grey=color.g;
+      color.lerp(new THREE.Color(grey*.96,grey,grey*1.06),.56);
+    }
+    buckets[(high?3:0)+Math.floor(rand()*3)].push({matrix,color});
+    if (!high) {
+      // Follow a consistently oriented tangent even when triangle edges
+      // reverse. Keep the heel buried in the slope and break the joints.
+      const len=principal ? 1.12+.28*rand() : rand()<.77 ? .4+.30*rand() : .70+.38*rand();
+      const d=len*(.65+.28*rand());
+      const shift=(rand()-.5)*Math.min(.62,.55*width), inset=.10+.15*rand();
+      const tx=cx+nz*shift-nx*inset, tz=cz-nx*shift-nz*inset;
+      const seat=cy+.34*height;
+      const h=principal ? .89+.2*rand()-seat : len*(.45+.27*rand());
+      const topY=seat+.5*h;
+      const capRadius=.5*Math.hypot(len,h,d);
+      if (blocked(tx,tz,capRadius,capRadius)) {
+        occupied.get(cell).at(-1).principal=false;
+        if (++total>=6000) break;
+        continue;
+      }
+      const cap=new THREE.Matrix4().makeRotationFromEuler(bankRotation(yaw));
+      cap.scale(new THREE.Vector3(len/2,h,d/2)).setPosition(tx,topY,tz);
+      cap.multiply(new THREE.Matrix4().makeTranslation(0,-.5,0));
+      buckets[principal ? 2 : Math.floor(rand()*2)].push({matrix:cap,color:bankTint(rand)});
+      total++;
+      if(vhash(i,k)>.59) {
+        const root=new THREE.Vector3(.32,.84,0).applyMatrix4(cap);
+        root.x-=nx*.22*d; root.z-=nz*.22*d;
+        const m=new THREE.Matrix4().makeRotationY(yaw+1.1);
+        tufts.push(m.scale(new THREE.Vector3(.30,.24,.30)).setPosition(root));
+      }
+    }
+    if(cliff && cy>1.4) {
+      const angle=Math.atan2(nx,nz);
+      if(rand()<.19) {
+        const m=new THREE.Matrix4().makeRotationY(angle);
+        m.scale(new THREE.Vector3(.62+.62*rand(),.58+1.28*rand(),1));
+        vines.push(m.setPosition(cx+nx*depth*.49,cy+height*.33,cz+nz*depth*.49));
+      }
+      // Only the highest exposed ledge in each patch carries turf.
+      const patch=key(Math.floor(cx/2),Math.floor(cz/2),0);
+      const top=cy+.5*height;
+      if (top>(crest.get(patch)?.top ?? -Infinity) && heightAt(x-nx*1.4,z-nz*1.4)<top+.45)
+        crest.set(patch,{matrix,top});
+    }
+    if (++total>=6000) break;
+  }
+  function plant(geo,mat,placements) {
+    const im=new THREE.InstancedMesh(geo,mat,placements.length);
+    placements.forEach((m,i)=>im.setMatrixAt(i,m));
+    im.receiveShadow=true;
+    terrain.add(im);
+  }
+  if(vine && vines.length) plant(vine.geometry,vine.material,vines);
+  for(const {matrix} of crest.values()) {
+    for(let k=0;k<4;k++) {
+      const root=new THREE.Vector3(rand()-.5,.86,rand()-.5).applyMatrix4(matrix);
+      const m=new THREE.Matrix4().makeRotationY(rand()*6.28);
+      tufts.push(m.scale(new THREE.Vector3(.5,.32+rand()*.54,.5)).setPosition(root));
+    }
+  }
+  if(tufts.length) {
+    const blades=[];
+    for(let i=0;i<24;i++) {
+      const angle=i*2.4, x=Math.cos(angle), z=Math.sin(angle), r=.5*rand();
+      blades.push(x*r+.07*z,0,z*r-.07*x,x*r-.07*z,0,z*r+.07*x,x*(r+.36),.42+.58*rand(),z*(r+.36));
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(blades,3));
+    geo.computeVertexNormals();
+    plant(geo,new THREE.MeshLambertMaterial({color:'#41492b',side:THREE.DoubleSide}),tufts);
+  }
+
+  // Reuse the bank scatter's camera update. Repartition only after a 2 m
+  // move, and keep conservative bounds for both copies of each bucket.
+  const groups=[];
+  buckets.forEach((list,i)=>{
+    if (!list.length) return;
+    const pair=[false,true].map(coarse=>{
+      const geo=revetmentBlock(753+i,coarse,i>=3 ? 6 : 4);
+      const im=new THREE.InstancedMesh(geo,stone,list.length);
+      im.name='bankRevetment';
+      im.receiveShadow=true;
+      list.forEach(({matrix,color},n)=>{ im.setMatrixAt(n,matrix); im.setColorAt(n,color); });
+      im.computeBoundingSphere();
+      if(!coarse) im.count=0;
+      terrain.add(im);
+      return im;
+    });
+    groups.push({pair,list});
+  });
+  const data=scene.getObjectByName('bankRocks').userData, update=data.update;
+  const last=new THREE.Vector3(1e5,0,0), at=new THREE.Vector3();
+  data.update=pos=>{
+    update(pos);
+    if(last.distanceToSquared(pos)<4) return;
+    last.copy(pos);
+    for(const {pair,list} of groups) {
+      pair[0].count=pair[1].count=0;
+      for(const {matrix,color} of list) {
+        at.setFromMatrixPosition(matrix);
+        const range=Math.abs(at.x-bridgeSite.x)<32 && Math.abs(at.z-bridgeSite.z)<20 ? 24 : 14;
+        const im=pair[at.distanceToSquared(pos)<range*range ? 0 : 1];
+        im.setColorAt(im.count,color);
+        im.setMatrixAt(im.count++,matrix);
+      }
+      for(const im of pair) im.instanceMatrix.needsUpdate=im.instanceColor.needsUpdate=true;
+    }
+  };
+}
+
+// After courtShade is baked, spread dense canopy samples by roughly
+// 1.5 m and carry wall shade north. Paths now use uPath, leaving mask.x
+// available for the same interpolated habitat in grass and terrain.
+export function bakeGroundShade(geometry) {
+  const {position,aMask}=geometry.attributes;
+  const {width,height,data}=groundUniforms.uCanopy.value.image;
+  if (data.length!==2*width*height) return;
+  const sx=width/geometry.parameters.width, sz=height/geometry.parameters.height;
+  const offsets=[];
+  for(let j=-2;j<=2;j++) for(let i=-2;i<=2;i++) {
+    const r=Math.hypot(i,j);
+    if(r<=2.25) offsets.push([Math.round(i*sx)+Math.round(j*sz)*width,1-.31*r]);
+  }
+  for(let i=0;i<position.count;i++) {
+    const x=Math.floor(position.getX(i)*sx+width/2), z=Math.floor(position.getZ(i)*sz+height/2);
+    if(x<3*sx || x>=width-3*sx || z<3*sz || z>=height-6*sz) continue;
+    const center=x+z*width;
+    let shade=0;
+    for(const [offset,gain] of offsets) shade=Math.max(shade,data[2*(center+offset)]*gain);
+    for(let row=0;row<=5*sz;row++) {
+      const wall=data[2*(center+row*width)+1];
+      shade=Math.max(shade,wall*(1-.12*row/sz));
+    }
+    aMask.setX(i,shade/255);
+  }
+  aMask.needsUpdate=true;
+}
+
 export function buildTerrain() {
   const W = 420, D = 360, NX = 336, NZ = 288;
   const geo = new THREE.PlaneGeometry(W, D, NX, NZ);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   const col = new Float32Array(pos.count * 3);
-  const mask = new Float32Array(pos.count * 4); // x: stone path, y: wet bank, z: moss, w: trodden earth beside the paths
+  const mask = new Float32Array(pos.count * 4); // x: expanded shade, y: wet bank, z: moss, w: broad shade noise
   const c = new THREE.Color();
   const village = L.places.find((p) => p.id === 'daoxiang');
   for (let i = 0; i < pos.count; i++) {
@@ -304,16 +611,7 @@ export function buildTerrain() {
     const n = noise(x * 0.9, z * 0.9);
     // garden ground cover: grass, moss and dry patches in irregular (value-noise) drifts
     const f1 = fbm(x * 0.045 + 3.1, z * 0.045 - 1.7), f2 = fbm(x * 0.014 + 40, z * 0.014 - 17), f3 = fbm(x * 0.21 - 9, z * 0.21 + 5);
-    c.copy(grass).lerp(grass2, f1).lerp(moss, smooth(0.45, 0.2, f1) * 0.6);
-    c.lerp(dry, smooth(0.62, 0.82, f2) * 0.3).lerp(lush, smooth(0.45, 0.2, f2) * 0.5).lerp(earth, smooth(0.7, 0.86, f3) * 0.2);
-    c.multiplyScalar(0.94 + (f3 - 0.5) * 0.12);
-    desat(c, 0.1);
-    {
-      const f4 = fbm(x * 0.009 + 7.3, z * 0.009 - 2.1), f5 = fbm(x * 0.027 - 4.4, z * 0.027 + 8.8);
-      c.lerp(meadowDry, smooth(0.55, 0.78, f4) * 0.35).lerp(meadowDamp, smooth(0.42, 0.22, f5) * 0.5);
-      desat(c, 0.16);                                      // 园内草地整体降饱和成灰绿
-      c.multiplyScalar(1.04 + (f5 - 0.5) * 0.16);
-    }
+    c.copy(grass).lerp(moss, smooth(0.47, 0.31, f1) * smooth(0.71, 0.41, f2));
     const inside = Math.abs(x) < L.bounds.x[1] && Math.abs(z) < L.bounds.z[1];
     if (!inside) outsideColor(c, x, z);
     const hillness = y - GROUND;
@@ -325,33 +623,32 @@ export function buildTerrain() {
     const w = waterDepthMetric(x, z);
     if (inside && w > -5 && w < -0.8) c.lerp(bankMoss, 0.55 * smooth(-5, -3, w) * (1 - smooth(-1.6, -0.8, w)) * (0.6 + 0.4 * f3)); // damp moss ring above the mud
     if (w > -2.2 && w < 1) c.lerp(bank, 0.75 * smooth(-2.2, -0.8, w));   // 湿泥: dark wet mud at the waterline
-    let pd = Infinity; for (const p of paths) pd = Math.min(pd, polyDist(x, z, p));
-    if (inside && pd < 3.5) c.lerp(trodden, (1 - smooth(1.2, 3.5, pd)) * 0.4);  // 路缘踩实土
-    mask[i * 4] = 1 - smooth(0.9, 1.6, pd);                       // flagstone path
     mask[i * 4 + 1] = w > -3.5 && w < 1.5 ? smooth(-3.5, -0.6, w) : 0; // wet band toward the water
     const dWall = Math.min(L.bounds.x[1] - Math.abs(x), L.bounds.z[1] - Math.abs(z));
     mask[i * 4 + 2] = inside ? (1 - smooth(0.5, 3.5, dWall)) * (0.6 + 0.4 * n) + (hillness > 2 ? smooth(2, 6, hillness) * 0.4 * f3 : 0) : 0;
-    mask[i * 4 + 3] = inside ? (1 - smooth(1.4, 3.4, pd)) * (pd > 0.9 ? 1 : 0) : 0;   // packed earth worn along the path edges
+    mask[i * 4 + 3] = vnoise(x/30,z/30);
+    // grass.js also takes the blade colour directly from this attribute.
+    if (inside) c.multiplyScalar(.85 * 1.5);
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('aMask', new THREE.BufferAttribute(mask, 4));
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-  const soil = texSet('forest_ground_06'), litter = texSet('forest_leaves_02'), slab = texSet('concrete_floor_worn_001'), mud = texSet('nature/brown_mud_leaves_01'), turf = texSet('nature/leafy_grass');
+  const soil = texSet('forest_ground_06'), litter = texSet('nature/forrest_ground_01'), slab = texSet('concrete_floor_worn_001'), mud = texSet('nature/brown_mud_leaves_01'), turf = texSet('nature/leafy_grass');
   bakePaths(W, D);
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uSoil: { value: soil.map }, uSoilN: { value: soil.normal }, uLit: { value: litter.map }, uLitN: { value: litter.normal },
-      uSlab: { value: slab.map }, uSlabN: { value: slab.normal }, uPath: pathField, uMud: { value: mud.map }, uMudN: { value: mud.normal }, uTurf: { value: turf.map }, uTurfN: { value: turf.normal },
+    Object.assign(sh.uniforms, { uSoil: { value: soil.map }, uSoilN: { value: soil.normal }, uLit: { value: litter.map },
+      uSlab: { value: slab.map }, uSlabN: { value: slab.normal }, uPath: pathField, uMud: { value: mud.map }, uTurf: { value: turf.map }, uTurfN: { value: turf.normal },
       uPave: paveUniform,
       uWet: wetUniform, uTSnow: snowUniform, uCanopy: groundUniforms.uCanopy });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aMask; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMask = aMask; wpW = (modelMatrix * vec4(transformed, 1.0)).xyz; wnW = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uLitN, uSlab, uSlabN, uMud, uMudN, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uSlab, uSlabN, uMud, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
         // rain: only the stone paths take a sheen / mirror; grass and soil just darken (pbr.js multiplies its wet sheen by this)
-        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + PATH_GLSL + WELL_GLSL + XX_GLSL)
+        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + GARDEN_PATH + SHOULDER_GLSL + WELL_GLSL + XX_GLSL)
       .replace('#include <map_fragment>', `
         vec2 tw = wpW.xz;
         // anti-tiling: rotated, differently scaled lookups blended by a low-frequency noise
@@ -364,29 +661,60 @@ export function buildTerrain() {
         vec2 cuv = (tw + vec2(${W / 2}.0, ${D / 2}.0)) / vec2(${W}.0, ${D}.0);
         vec2 coverField = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? texture2D(uCanopy, cuv).rg : vec2(0.0);
         float can = coverField.r;
-        float under = smoothstep(0.06, 0.55, can);
-        // ground cover, not a lawn: grass with patches of bare earth at several scales
-        float mN = wtNoise(tw * 0.06) * 0.5 + wtNoise(tw * 0.27 + 7.0) * 0.32 + wtNoise(tw * 1.6) * 0.18;
-        float bare = smoothstep(0.62, 0.86, mN);
+
+        // Offset the canopy lookup, keeping large shade patches across several crowns.
+        float n9 = wtNoise(tw/9.0+7.0), n30 = vMask.w;
+        float mN = 0.48*n9+0.32*n30+0.20*wtNoise(tw*1.6);
+        vec2 drift = (vec2(n9,n30)-0.5)*5.6;
+        vec2 gridM = vec2(${W}.0,${D}.0);
+        float nearby = texture2D(uCanopy,cuv+drift/gridM).r;
+        float canopy = max(can,max(0.81*nearby,vMask.x));
+        float under = smoothstep(0.045,0.41,canopy+0.70*(mN-0.5));
         // turf scan (leafy_grass): its luminance gives the sward structure, its green-vs-litter split
         // decides where a few dead leaves show; the hue comes from the vertex colour (low-sat green)
         vec3 tfC = mix(texture2D(uTurf, tw * 0.33, mb).rgb, texture2D(uTurf, mat2(0.6, -0.8, 0.8, 0.6) * tw * 0.14, mb).rgb, at);
         float tfL = dot(tfC, vec3(0.333));
+        float turfMean = max(0.02,dot(textureLod(uTurf,vec2(0.5),14.0).rgb,vec3(0.333)));
         float tfG = smoothstep(-0.01, 0.05, tfC.g - tfC.r);          // green blades vs. brown leaves in the scan
         float litL = dot(litC, vec3(0.333)) / 0.36;
-        vec3 lawn = vColor.rgb * mix(1.0, clamp(tfL / 0.3, 0.55, 1.5), 0.6) * mix(1.0, litL, 0.15);
+        // Undo the blade tint here. The full soil blend is darkened once below.
+        vec3 lawn = (vColor.rgb / 0.85) * mix(1.0, clamp(tfL / turfMean, 0.55, 1.5), 0.54);
         lawn = mix(lawn * vec3(1.08, 0.96, 0.82), lawn, mix(0.55, 1.0, tfG));  // a dusting of leaf litter, never a brown floor
-        float far = smoothstep(80.0, 300.0, vViewPosition.z);
-        vec3 g = mix(lawn, soilC * 0.85, bare * 0.35 * (1.0 - far * 0.6));
-        // leaf litter and bare earth under the trees, a little darker (canopy occlusion)
-        g = mix(g, mix(mudC * vec3(0.72, 0.72, 0.68), mix(litC * vec3(0.62, 0.6, 0.52), lawn * 0.7, 0.4), 0.35 + 0.3 * wtNoise(tw * 0.4)), under * 0.68);   // 树冠下裸土加落叶
-        g *= mix(1.0, 0.74, smoothstep(0.25, 1.0, can));
+        float leafMean = max(0.02,dot(textureLod(uLit,vec2(0.5),14.0).rgb,vec3(0.333)));
+        float leafGrain = clamp(dot(litC, vec3(0.333)) / leafMean, 0.38, 1.7);
+        vec3 beaten = vec3(0.1946,0.1590,0.1070)*(0.82+0.18*leafGrain);
+        beaten = mix(beaten,vec3(0.078,0.065,0.039),0.48*smoothstep(1.38,1.69,leafGrain));
+        vec3 velvet = vec3(0.042,0.071,0.024)*(0.77+0.44*mN);
+        float shadePatch = smoothstep(0.10,0.79,under+0.64*(mN-0.5)+0.33*vMask.y);
+        float drift4 = 2.0*smoothstep(0.26,0.74,wtNoise(tw/4.4+2.8))-1.0;
+        vec3 g = mix(lawn,velvet,shadePatch)*(1.0+0.12*drift4);
+        g *= 1.0+0.13*under*(leafGrain-1.0);
+        float macro = 0.88 + 0.24 * smoothstep(0.34, 0.66, at * 0.6 + 0.4 * wtNoise(tw * 0.026 + 8.0));
+        vec2 wallD = abs(tw) - vec2(${L.bounds.x[1]}.0, ${L.bounds.z[1]}.0);
+        float pixelM = max(length(dFdx(tw)),length(dFdy(tw)));
+        if (max(wallD.x,wallD.y) > 0.0) {
+          vec2 farm = mat2(0.985,0.174,-0.174,0.985) * tw;
+          farm += vec2(3.2*sin(farm.y*0.035), 2.7*sin(farm.x*0.029));
+          float row = floor(farm.y / 29.0);
+          float span = 23.0 + 15.0 * wtHash(vec2(row,3.1));
+          vec2 cell = vec2(farm.x / span + wtHash(vec2(row,9.2)), farm.y / 29.0);
+          vec2 id = floor(cell), edgeM = (0.5 - abs(fract(cell)-0.5)) * vec2(span,29.0);
+          float crop = wtHash(id+3.7), angle = (wtHash(id+8.9)-0.5)*0.64;
+          vec3 plot = crop < 0.38 ? vec3(${wheat.toArray()}) : crop < 0.67 ? vec3(${fallow.toArray()}) : vec3(${greens.toArray()});
+          float furrow = sin(4.6 * dot(farm,vec2(cos(angle),sin(angle))));
+          plot *= 0.86 + 0.28*wtHash(id+1.7) + 0.08*furrow*(1.0-smoothstep(0.22,0.76,pixelM));
+          float woods = 1.0 - smoothstep(0.046,0.116,vColor.g);
+          plot = mix(plot, vColor.rgb, woods);
+          float aa = max(0.08,pixelM*0.54);
+          float ridge = 1.0-smoothstep(0.42-aa,0.42+aa,min(edgeM.x,edgeM.y));
+          g = mix(plot*0.90,vec3(0.060,0.041,0.024),ridge*min(1.0,0.68/aa));
+          g = mix(g,vColor.rgb,smoothstep(4.0,14.0,pixelM));
+        }
         // trodden earth beside the paths; dirt roads outside the wall (through the main gate, and along the south wall)
         float rdA = (wpW.z > ${L.bounds.z[1]}.0 - 1.0) ? 1.0 - smoothstep(1.6, 3.0, abs(wpW.x - 4.0 * sin(wpW.z * 0.013))) : 0.0;
         float rdB = 1.0 - smoothstep(1.8, 3.4, abs(wpW.z - ${L.bounds.z[1] + 18}.0 - 3.0 * sin(wpW.x * 0.011)));
         float road = max(rdA, rdB) * (0.75 + 0.25 * wtNoise(tw * 0.9));
-        float trod = clamp(max(vMask.w * (0.45 + 0.55 * wtNoise(tw * 0.7)), road), 0.0, 1.0);
-        g = mix(g, soilC * vec3(1.05, 1.0, 0.92), vMask.w * 0.8 * (0.45 + 0.55 * wtNoise(tw * 0.7)));
+        float trod = road;
         { // 墙外土路: grey-brown packed earth, two darker wheel ruts, weeds along the crown and the verges
           float off = rdA > rdB ? abs(wpW.x - 4.0 * sin(wpW.z * 0.013)) : abs(wpW.z - ${L.bounds.z[1] + 18}.0 - 3.0 * sin(wpW.x * 0.011));
           vec3 dirt = dot(soilC, vec3(0.333)) * vec3(1.18, 1.1, 0.98);
@@ -403,10 +731,10 @@ export function buildTerrain() {
         vPathK = (1.0 - smoothstep(-pathAA, pathAA, pathSd)) * smoothstep(0.0, 0.42, wpW.y);
         float pathK = vPathK;
         float pathRough = 0.78, relief = 0.0;
+        // Follow the signed path field and the outer curb of the gate forecourt.
+        float shoulder = wornShoulder(tw,verge);
+        trod = max(trod,shoulder);
         if (verge < 0.82) {
-          float shoulder = 1.0 - smoothstep(0.02, 0.54, verge + 0.35 * (wtNoise(tw * 3.6) - 0.5));
-          vec3 packedEarth = mix(soilC, mudC, 0.4) * vec3(0.81, 0.76, 0.70);
-          g = mix(g, packedEarth, shoulder * 0.86);
           g *= 0.64 + 0.36 * smoothstep(0.0, 0.09, verge);
           vec3 flagstone = pathStone(tw, pathData, pathSd, relief, pathRough);
           g = mix(g, flagstone, pathK);
@@ -435,11 +763,33 @@ export function buildTerrain() {
           vPebK = 1.0 - smoothstep(0.5, 0.58, pd);
           vec3 peb = xxPebbles(tw);
           peb = mix(peb, mossC, smoothstep(0.38, 0.56, pd) * 0.7);                         // moss creeping in from the edges
-          g = mix(mossC * mix(1.0, 0.8, under), peb, vPebK);
+          g = mix(1.5 * mossC * mix(1.0, 0.8, under), peb, vPebK);
           pathK = 0.0;
         }
-        g = mix(g, g * vec3(0.5, 0.52, 0.46), vMask.y * 0.85);  // damp, dark mud toward the water
-        g = mix(g, litC * vec3(0.5, 0.62, 0.38), vMask.z * 0.5 * (1.0 - vMossK));  // moss under the walls
+        g = mix(g, velvet, clamp(vMask.z,0.0,1.0) * (1.0 - vMossK) * (1.0-pathK)*(1.0-trod));
+        g *= mix(0.55 * macro * (1.0 - 0.12 * under), 1.0, pathK);
+
+        // Grass overhang above a 30 cm soil cut, including the dark root shadow.
+        float fleck = wtNoise(tw*6.4) - 0.5;
+        float lip = wpW.y - 0.30 + 0.09*fleck + 0.11*(mN-0.5);
+        float wetLine = 1.0 - smoothstep(0.23,0.27,wpW.y + 0.052*fleck);
+        float shoreK = max(smoothstep(0.06,0.7,vMask.y),1.0-smoothstep(0.46,0.91,wpW.y));
+        vec3 cutSoil = vec3(0.0782,0.0612,0.0369) * (0.64+0.42*leafGrain);
+        vec3 sod = velvet * (0.58 + 0.34 * fleck);
+        vec3 vergeC = mix(cutSoil,sod,smoothstep(-0.02,0.035,lip));
+        vergeC = mix(vec3(0.014,0.027,0.009),vergeC,smoothstep(0.0,0.062,abs(lip+0.022)));
+        g = mix(g,vergeC,shoreK*(1.0-pathK));
+        // Use the triangle slope as well as interpolated normals at abrupt banks.
+        vec3 faceN = normalize(cross(dFdx(wpW), dFdy(wpW)));
+        float upBank = min(abs(faceN.y),abs(normalize(wnW).y));
+        float cliff = (1.0-smoothstep(0.885,0.94,upBank)) * (1.0-paveK);
+        vec3 damp = vec3(0.0685,0.0561,0.0343)*(0.64+0.33*leafGrain);
+        float cap = smoothstep(0.70,0.96,upBank+0.12*fleck)*smoothstep(0.28,0.72,wpW.y);
+        g = mix(g,mix(damp,sod,max(cap,0.45*mN)),cliff*(1.0-pathK));
+        // Apply after bank and soil darkening so the verge survives grazing views.
+        g = mix(g,beaten,shoulder*(1.0-pathK)*(1.0-vMossK)*smoothstep(0.12,0.42,wpW.y));
+        g *= 0.81 * (1.0 - 0.45 * wetLine);
+        if (max(wallD.x,wallD.y)<=0.0) g *= mix(0.85*0.88,1.0,max(pathK,paveK));
         // snow (第四十九回): settles on up-facing ground, thinner on paths and under the trees, with soft drifts
         float sv = wtNoise(tw * 0.05) * 0.5 + wtNoise(tw * 0.35 + 3.0) * 0.3 + wtNoise(tw * 2.1) * 0.2;
         float snowK = uTSnow * smoothstep(0.5, 0.85, wnW.y);
@@ -453,15 +803,15 @@ export function buildTerrain() {
         roughnessFactor = mix(0.95, pathRough, vPathK * (1.0 - vMossK));
         roughnessFactor = mix(roughnessFactor, 0.7, vPebK);
         roughnessFactor = mix(roughnessFactor, 0.78 + 0.15 * pJoint, vPaveK);
-        roughnessFactor = mix(roughnessFactor, 0.32, vMask.y * 0.9);
+        roughnessFactor = mix(roughnessFactor, 0.35, wetLine);
         roughnessFactor = mix(roughnessFactor, 0.8, snowK);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (detK < 0.995) { vec3 tn = mix(texture2D(uTurfN, tw * 0.33).xyz, texture2D(uSoilN, tw * 0.28).xyz, max(bare * 0.6, trod));
-          tn = mix(tn, texture2D(uMudN, mat2(0.8, -0.6, 0.6, 0.8) * tw * 0.16).xyz, under * 0.8);
-          tn = mix(tn, texture2D(uMudN, tw * 0.5).xyz, vMossK * 0.7);
-          tn = mix(tn, mix(texture2D(uSlabN, tw * 0.41).xyz, vec3(0.5, 0.5, 1.0), 0.46), vPathK * (1.0 - vMossK));
-          tn = mix(tn, mix(texture2D(uSoilN, tw * 0.37).xyz, vec3(0.5, 0.5, 1.0), 0.75), vPaveK) * 2.0 - 1.0;  // slabs: nearly flat, a faint pitting
-          tn.xy *= 1.0 - snowK * 0.85;
+        if (detK < 0.995) { vec3 tn = mix(texture2D(uTurfN, tw * 0.33).xyz, texture2D(uSoilN, tw * 0.28).xyz, max(under * 0.6, trod));
+          tn = mix(tn, texture2D(uSoilN, mat2(0.8, -0.6, 0.6, 0.8) * tw * 0.16).xyz, under * 0.8);
+          tn = mix(tn, texture2D(uSoilN, tw * 0.5).xyz, vMossK * 0.7);
+          vec3 slabN = mix(texture2D(uSlabN,tw*0.41).xyz,vec3(0.5,0.5,1.0),0.46+0.29*vPaveK);
+          tn = mix(tn,slabN,pathK*(1.0-vMossK))*2.0-1.0;
+          tn.xy *= mix(1.36,0.64,max(cliff,max(pathK,under))) * (1.0 - snowK * 0.85);
           tn.xy *= 1.0 - detK;
           vec3 wN = normalize(wnW + vec3(tn.x, 0.0, -tn.y) * 0.9);
           // Convert millimetres of dressed-edge relief into world slopes.
@@ -470,13 +820,14 @@ export function buildTerrain() {
           float course = mix(relief, -0.004*pJoint - 0.002*(1.0-pEdge), vPaveK);
           vec2 slope = (dFdx(course) * vec2(dy.y, -dy.x) + dFdy(course) * vec2(-dx.y, dx.x))
                      * sign(det) / max(abs(det), 1e-9);
-          wN.xz -= clamp(slope, -0.38, 0.38) * max(vPathK, vPaveK) * (1.0 - vMossK) * (1.0 - snowK);
+          wN.xz -= clamp(slope, -0.38, 0.38) * max(cliff,max(vPathK, vPaveK)) * (1.0 - vMossK) * (1.0 - snowK);
           normal = normalize((viewMatrix * vec4(wN, 0.0)).xyz); }`)
       .replace('#include <lights_fragment_begin>', 'float rPreWet = roughnessFactor;\n' + WET_APPLY + `
         // grass and soil soak up the rain: they darken but stay matte (no frosty sheen); only paths glisten
         if (uWet > 0.0) {
           float sk = WET_SHEEN_K;
           roughnessFactor = mix(max(rPreWet * 0.92, 0.72), roughnessFactor, sk);
+          roughnessFactor = mix(roughnessFactor, 0.35, wetLine);
           material.roughness = min(max(roughnessFactor, 0.0525) + geometryRoughness, 1.0);
           material.diffuseColor = diffuseColor.rgb * mix(0.85, 1.0, sk);
           material.diffuseContribution = material.diffuseColor;
@@ -492,7 +843,7 @@ export function buildTerrain() {
         #endif`);
     shadeUnderRoof(sh);
   };
-  mat.customProgramCacheKey = () => 'terrain-pbr6';
+  mat.customProgramCacheKey = () => 'terrain-pbr13';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.name = 'terrain';
@@ -501,6 +852,19 @@ export function buildTerrain() {
   const skirt = new THREE.Mesh(skirtGeometry(W, D), mat);
   skirt.name = 'terrainSkirt'; skirt.receiveShadow = true; skirt.userData.noSnow = true;
   mesh.add(skirt);
+  // main adds terrain before places and bridges. Capture the original
+  // walk surfaces before batching strips their userData.
+  mesh.addEventListener('added',function attachBanks() {
+    mesh.removeEventListener('added',attachBanks);
+    const scene=mesh.parent;
+    function ready() {
+      scene.removeEventListener('childadded',onChild);
+      buildRevetment(mesh,scene);
+    }
+    function onChild({child}) { if (child.name==='bankRocks') ready(); }
+    if (scene.getObjectByName('bankRocks')) ready();
+    else scene.addEventListener('childadded',onChild);
+  });
   return mesh;
 }
 

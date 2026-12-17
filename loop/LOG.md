@@ -164,3 +164,52 @@
 - 基线 20261212-233452。第一轮 20261212-233846 调整建筑分区、台明柱础、植栽和水体。第二轮 20261212-234246 收窄挡景竹丛、调整宫灯和雨景反射。
 - 全线 guide-1797090046006，人物 people-1797090119109。52 个日景机位，32 站通行，12 处多时辰复拍无渲染错误。
 - 最低帧率由 22.2 提至 25.4。雨景、元宵、桥头与初始全景仍待优化。[对照和复查记录](../docs/r4/README.md)。
+
+## R10 第 1 轮整合 · 2026-12-18（未提交）
+
+- 目标：向「复原圆明园」影片帧（research/ref_video/ymy）靠拢——阴天薄霾天光、扫描级瓦木、真实树形、暗深水面。四包在 scratchpad 隔离副本中各经 4 轮 Codex（gpt-6.3-astra）实现、Opus 评审后合入主树。合入前备份：scratchpad/dgy/backup-r1/（20 个文件，相对路径保持）。
+- 合入：
+  - sky-light-grade（main.js、sky.js、atmosphere.js、backdrop.js、loop/config.json、loop/run.mjs；新增 HDRI kloofendal_misty_morning_puresky 1k + sky.jpg，CC0 Poly Haven）：昼改珠灰蓝薄云天、阴影 5×5 PCF 蓝灰、曝光 ×0.92 加高光肩、灯笼点光 8+2→4+2、GTAO 采样 12→8、走面 fov 46、导览站点 Bokeh；新增 10 个 w_* 走面机位（共 58）
+  - roof-timber（arch.js、textures.js、pbr.js）：筒瓦条通檐到脊、圆椽方飞椽只彩端头、勾头滴水、RoofRange LOD（onBeforeRender/onBeforeShadow），红柱 #7a3230 / 绿柱 #2f5a50 附近，去粉去青
+  - flora（flora.js、grass.js、plum.js、seasonalFlora.js；新增 ambientCG LeafSet009/010）：小叶片卡、远 LOD 簇卡、柳丝帘、荷叶成片含立叶枯叶、36 株高槐榆、草 ≤140k 不透明
+  - water-shore-ground（water.js、terrain.js、rocks.js、places/shore.js、snow.js；新增 Poly Haven rock_boulder_dry、forrest_ground_01）：水色压暗、驳岸实例化叠石、墙外田块
+  - main_js_hooks：TIMES[0].water ['#182a22','#2f4a3a']、TIMES[1].water ['#1a2426','#34423f']（sky 包已带）；Reflector 0.3→0.5 与 resize scale .3→.5（water 包要求，整合者补入）
+  - CC0_SOURCES.md 手工合并三包新增行（HDRI 第 5 条、ambientCG 一节、两套 Poly Haven）；fetch_cc0.py 登记 rock_boulder_dry、forrest_ground_01 和 HDRI misty_morning。web/public/tex 31→36 MB，hdri 7.1 MB。layout.json 未改，两份 cmp 一致。
+- 首次全量（20261218-023407，在 fengyao 截图超时中断；余下视点 024559/025721 补拍）发现的整合问题，开修改单 loop/codex/r1/integrate/integrate-1.md 交 Codex 在主树修（1 轮，exit 0，只改 backdrop.js、main.js、arch.js、rocks.js）：
+  1. 破图：overview / plan_top / dusk 墙外变成「灰雾海 + 漂浮树冠碎片」，田地锯齿撕裂（sky 包第 4 轮按相机距离 250–600 m 雾化，相机本身就在 300 m 外）→ 改为高空按到园墙矩形的水平距离 250–550 m 淡出，相机 12–25 m 过渡到平视空气透视，按实例整体淡出。复看：林带、田块、屋顶连续，无碎片。
+  2. cuizhang 600→1043 calls、rain_pond 361→631、yihong_in 229→391（两次独立运行一致）→ 根因：相机静止时仍周期性重绘平面镜面反射（约 509 calls）。改为非夜间静止镜头复用反射缓存，移动、转向、光照变化时重拍。修后 534 / 327 / 207，均低于基线。注意：stats 是静止帧；走动时反射每帧重绘的成本仍在，fps 实测才是准的。
+  3. 加载慢、截图超时：buildPlaces 9.3 s → 4.5 s（假山距离场收紧、太湖石几何 Worker 预生成、窗棂纹理延迟生成）；计时可从 __dgy._dbg.buildMs 读取。
+- 证据：基线 loop/runs/20261218-004456/；after 全量 loop/runs/20261218-031547/（58 视点，tag "R10 r1 after"，--diff 基线，errors 0，load 22 s）；fps 复测 20261218-032312、20261218-032510；guide-1797535180037（missing 0、blocked 0、dry 0、conflicts 0）。
+- 指标：031547 global 42.2、min 5.1；zhengmen_eye…zhuijin 一段连续低帧是别的任务抢 GPU（load 8–15）。两次复测后所有视点至少一次 ≥30 fps（cuizhang 39、paifang 38、qiushuang/ouxiang/w_yihong_court/w_daoxiang 60）。另外 57/58 视点三角形数都低于基线，例如 zhengmen 7.15→2.92M、jiayin 8.97→1.99M。机器空闲时仍需整轮复测。
+- 抽看（Read）：overview、plan_top、dusk、zhengmen、zhengmen_eye、cuizhang、night、rain_pond、dicui、xiaoxiang、yihong_in、snow_longcui、zhedai、w_xiaoxiang_gate、w_pond_bank、xiaoxiang_in、w_gate_in、yuanxiao、roof_close、w_yihong_court、rain_xiaoxiang。均无破图。
+- 遗留（交下一轮 Fable 规划）：
+  - 墙外林带在 plan_top/overview 中是亮绿团块，卡通感强
+  - 正门前广场铺地黑白对比过强，像棋盘
+  - 驳岸石是卡其色硬棱方块，像纸箱（w_pond_bank、zhedai），zhedai 背景假山有墨渍状大斑，水面浮着粉白圆片
+  - zhengdian_front / paifang 的 p50 为 135/151，偏亮；sat 0.11–0.17 处于低边
+  - 牌坊雨痕看不出来（places/axis.js 白石材质未动）
+  - 暮天仍偏灰，缺暖橙到淡蓝的过渡
+  - 高树天际线不明显；荷叶只覆盖池面约 24%（受 layout 荷区限制）
+  - arch.js 新代码压缩成一行一行、几乎不留空格，可读性差，需要整理
+
+## R10 第 2 轮整合（2026-12-18，整合者 Opus，不 commit）
+- 合入四包（副本 /private/tmp/claude-501/s/495321936818/scratchpad/dgy/r2-<id>/，每包 4 轮 Codex，单据存 loop/codex/r2/<id>/）。逐文件 diff 确认四包改动互不重叠、没有越出 owned_files；不涉及 main_js_hooks（只有 expose-sky-far 改 main.js）、新贴图、CC0_SOURCES 和 layout.json（两份 cmp 一致）。
+  - expose-sky-far：main.js、sky.js、atmosphere.js、backdrop.js、loop/config.json（新视点 w_pond_bank_walk）。日间曝光调整（exp 1.20），雾按相机高度递减，gradePass 改单调曲线，fbm 云，林带加密，暮色剪影改冷灰紫，倒影静止时 ≤500 ms 重拍，并加 waterInView 遮挡判断。
+  - ground-shore-rock：terrain.js、grass.js、rocks.js、places/shore.js、water.js。驳岸改圆角、倾侧、混尺寸叠石；假山孔洞有深度，加了苔藓/地衣；地面分区；路边踩实土带（terrain.js 用正则改 paths.js 的 PATH_GLSL，匹配失败会 console.warn）。
+  - roof-stone-snow：arch.js、pbr.js、places/axis.js、snow.js、textures.js。坡面分三档、瓦当有纹、脊兽改灰陶、白石加缝和雨痕、雪瓦去掉斑马纹。
+  - flora-2：flora.js、plum.js、seasonalFlora.js。树冠去掉绿色钳制，加 54 株高槐/榆，两级分叉的花枝，柳木改中性灰褐，竹子降饱和，叶卡 304k→284k。
+- 备份：/private/tmp/claude-501/s/495321936818/scratchpad/dgy/backup-r2/（18 个文件，相对路径不变）。
+- 证据：全量 loop/runs/20261218-050602/（59 视点，tag "R10 r2 after"，--diff 20261218-031547），errors 0；global 39.8，min 10.4（预算 30）。低帧复测 20261218-051521。guide：missing、blocked、dry、conflicts 全部为空。
+- fps 不达标，无法归因：主树 5173（合入后）与基线副本 5191（备份文件）交替 A/B 两轮（051744、051845、051947、052044，load 5–6.5）。两边同一视点在 10–60 fps 之间来回跳，没有一边稳定领先。例如 w_xiaoxiang_gate 基线 18/54、合入 17/34；zhengmen 基线 17/55、合入 60/24。机器上仍有别的任务抢 GPU。没有回退任何包，需在空闲机器上整轮复测。
+- 已知性能代价：有水的镜头在倒影重拍那一帧 draw calls 升高（zhengmen_eye 596→860、zhedai 525→825、w_pond_bank 360→590、qinfangting_eye 479→713、w_xiaoxiang_gate 476→742）。原因是 expose-sky-far 改成静止时每 500 ms 重拍倒影，取代了 R1 整合时的「静止复用缓存」，相当于回退了 R1 的修复，下一轮要处理。
+- 抽看（Read）14 张：overview、zhengmen_eye、w_pond_bank、yihong、dusk、paifang、w_road_tree、snow_longcui、cuizhang、zhedai、xiaoxiang_in、rain_zhengmen、w_xiaoxiang_gate、plan_top。均无破图。
+- 遗留（交下一轮规划）：
+  - 天空整体是平的冷灰，云的层次弱（overview、paifang、w_pond_bank）。
+  - w_pond_bank 水面仍偏青绿，倒影过于清晰像镜面。
+  - zhedai 水面浮着大量白色/粉白圆片（flora.js 的花瓣 disc，归 flora 包，本轮没做）。
+  - paifang 广场铺地发白，几乎没有拼缝色差；zhengmen_eye 铺地仍像规则的棋盘（entrance.js / pbr.js）。
+  - yihong、paifang 的树冠仍是棉花团或棒棒糖，墙外林带在 plan_top 中是圆鼓包。
+  - 柳丝偏黄绿（w_road_tree、w_pond_bank）；雪景瓦面平整、像波纹板（snow_longcui）。
+  - xiaoxiang_in 竹叶前景偏灰青，透出的院墙过亮。
+  - yihong p50 和 overview p5 未进 LOOK 区间。
+  - 牌坊柱脚泥痕、yihong_in 右侧脊兽发白，这两项未解决。

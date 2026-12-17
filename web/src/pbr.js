@@ -49,7 +49,7 @@ float wtPuddle(vec3 wp, vec3 wn){
 // <lights_physical_fragment> has filled `material`, so the material is refreshed at the end)
 // Macros a material may define (mat.defines) before this block:
 //   WET_SHEEN_K  0..1 scales the grazing sky sheen and the puddles (terrain sets it to 0 on grass/soil)
-//   WET_RMIN     wet roughness floor (roof tiles 0.3, so the course seams don't turn into a mirror grid)
+//   WET_RMIN     wet roughness floor (roof tiles 0.92, so the course seams don't turn into a mirror grid)
 export const WET_APPLY = `
   #ifndef WET_SHEEN_K
     #define WET_SHEEN_K 1.0
@@ -128,6 +128,10 @@ const TP_VERT = (sh) => sh.vertexShader
 //     it survives batching and any yaw); joints: moss/grime in the scan's joints (low AO) on up-facing
 //     paving, hairline cracks and a few settled, darker slabs
 export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 1, rough = 1, grime = false, desat = 0, scanDesat = 0, stain = null, edge = false, joints = false, key = '' } = {}) {
+  // Pale dressed stone shares a warm base. Keep scan detail in normals and roughness.
+  const dressed = key === 'pf' || key === 'm';
+  if (dressed) mat.defines = { ...mat.defines, WET_RMIN: '0.8', WET_SHEEN_K: '0.0' };
+  const cutStone = dressed || (id === 'concrete_floor_worn_001' && edge);
   const s = texSet(id), st = stain ? texSet(stain) : null;
   mat.map = s.map; // so USE_MAP and vMapUv exist
   mat.userData.tp = s;
@@ -137,9 +141,19 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
     if (joints) sh.uniforms.uCourtMap=courtMap;
     Object.assign(sh.uniforms, { uTpScale: { value: scale }, uTpNor: { value: s.normal }, uTpOrm: { value: s.orm }, uTpNs: { value: normalScale }, uWet: wetUniform, uTpStain: { value: st ? st.map : BLACK } }, wetReflUniforms);
     sh.vertexShader = TP_VERT(sh);
+    // The gateway is merged in local metres before placement. Its bases all start at y=0.
+    if (key === 'pf') {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 pfLocal;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          pfLocal = position;
+          // w=0 gives world height relative to the gateway's ground origin.
+          pfLocal.y = (modelMatrix * vec4(position, 0.0)).y;`);
+    }
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 wpW; varying vec3 wnW; uniform float uTpScale, uTpNs; uniform sampler2D uTpNor, uTpOrm, uTpStain;
+        ${key === 'pf' ? 'varying vec3 pfLocal;' : ''}
         ${joints ? 'uniform sampler2D uCourtMap;' : ''}
         float tpHash(float n){ return fract(sin(n) * 43758.5453); }
         ${WET_GLSL}
@@ -148,9 +162,9 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           return texture2D(t, p.zy) * b.x + texture2D(t, p.xz) * b.y + texture2D(t, p.xy) * b.z; }`)
       .replace('#include <map_fragment>', `
         vec3 tpB = tpW();
-        { vec4 tpS = tpSample(map, tpB);
+        ${dressed ? '' : `{ vec4 tpS = tpSample(map, tpB);
           ${scanDesat ? `tpS.rgb = mix(tpS.rgb, vec3(dot(tpS.rgb, vec3(0.3, 0.55, 0.15))), ${scanDesat.toFixed(3)});` : ''}
-          diffuseColor *= tpS; }
+          diffuseColor *= tpS; }`}
         ${desat ? `diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), ${desat.toFixed(3)});` : ''}
         ${st ? `{ // low-frequency stains from a weathered-plaster scan (vertical faces only)
           vec3 p = wpW * uTpScale * 0.33;
@@ -158,7 +172,108 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           float sl = dot(sc, vec3(0.33));
           diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), sc / max(sl, 0.01), 0.3) * clamp(sl / 0.24, 0.45, 1.12), 0.6); // linear scan, mean ~0.24
         }` : ''}
-        ${grime ? `{
+        ${cutStone ? `{
+          float side = 1.0-tpB.y;
+          float gv = clamp(vMapUv.y,0.0,1.0);
+          // UV.y is 0..1 per block. Derivatives recover the height in metres after merging.
+          float blockH = clamp(length(vec2(dFdx(wpW.y),dFdy(wpW.y))) /
+            max(length(vec2(dFdx(vMapUv.y),dFdy(vMapUv.y))),0.00001),0.04,12.0);
+          ${dressed ? `vec3 tang = vec3(wnW.z,0.0,-wnW.x);
+          tang /= max(length(tang),0.001);
+          float across = dot(wpW,tang);
+          float blockW = clamp(length(vec2(dot(dFdx(wpW),tang),dot(dFdy(wpW),tang))) /
+            max(length(vec2(dFdx(vMapUv.x),dFdy(vMapUv.x))),0.00001),0.02,80.0);
+          float height = gv*blockH;
+          float dirt = wtNoise(vec2(across*36.0,wpW.y*6.0));
+          float age = wtNoise(wpW.xz*2.8 + wpW.y*0.6);
+          float below = (1.0-gv)*blockH;
+          ${key === 'pf' ? `
+          // Break the splash line at two scales, using the existing rain and stone samples.
+          float splash = 0.40 + 0.20 * (age - 0.5) + 0.14 * (dirt - 0.5);
+          float damp = 1.0 - smoothstep(0.14, splash, pfLocal.y);` : `
+          float damp = 1.0-smoothstep(0.025,0.36+0.08*age,height);`}
+          // Ground splash on tall shafts and plinths. Narrow mouldings collect soot.
+          // Daylight on pale stone reaches the steep part of the garden's grade
+          // at ~0.46 linear radiance. Scale all pigments together before lighting.
+          const float stoneK = 0.45;
+          vec2 field = wpW.xz + wpW.y*vec2(0.61,-0.79);
+          float patina = 2.0*smoothstep(0.24,0.76,
+            0.64*wtNoise(field*0.72)+0.36*wtNoise(field*1.93+7.0))-1.0;
+          diffuseColor.rgb *= stoneK * (0.94+0.06*age+0.06*dirt
+            + vec3(0.08,0.065,0.024)*patina);
+          float foot = side*damp${key === 'pf' ? '' : '*smoothstep(0.19,0.48,blockH)'};
+          ${key === 'pf' ? `
+          // Preserve the stone grain and compensate for highlight compression on sunlit marble.
+          diffuseColor.rgb *= 1.09 * mix(vec3(1.0), vec3(0.48, 0.42, 0.34), foot);` : `
+          diffuseColor.rgb = mix(diffuseColor.rgb,stoneK*vec3(0.254,0.216,0.162),foot*(0.48+0.12*dirt));`}
+          float soot = side*(1.0-smoothstep(0.01,0.105,below));
+          diffuseColor.rgb *= 1.0-(0.31+0.22*age)*max(soot,max(0.0,-wnW.y));
+          #ifdef USE_BUMPMAP
+            float carving = texture2D(bumpMap, vBumpMapUv).r;
+            diffuseColor.rgb *= 0.55+0.45*smoothstep(0.31,0.68,carving);
+          #endif
+          // Rain starts under the actual head or lintel, independent of false joints.
+          ${key === 'pf' ? `
+          // Water also falls onto exposed shafts below the two lintel levels.
+          float lintel = abs(pfLocal.x)<2.5 ? 4.74 : 3.50;
+          if (blockH>5.0 && pfLocal.y<lintel) below = min(below,lintel-pfLocal.y);
+          float lane = pfLocal.x+pfLocal.z+0.012*(age-0.5);` : `
+          float lane = wpW.x+wpW.z+0.008*(age-0.5);`}
+          float wash = wtNoise(vec2(lane*4.3,wpW.y*0.85));
+          diffuseColor.rgb *= 1.0-0.20*side*smoothstep(0.48,0.91,wash);
+          float seed = floor(lane/0.18);
+          float x = mod(lane,0.18)-0.09+0.08*(tpHash(seed+0.7)-0.5);
+          float width = 0.015+0.015*tpHash(seed+2.3);
+          float run = 0.30+1.20*tpHash(seed+8.1);
+          float aa = min(0.02,0.5*fwidth(lane));
+          float streak = (1.0-smoothstep(width*0.58,width+aa,abs(x)))
+            *(1.0-smoothstep(0.38,1.0,below/run))*side*step(0.18,tpHash(seed+1.7));
+          diffuseColor.rgb = mix(diffuseColor.rgb,stoneK*vec3(0.159,0.162,0.138),
+            streak*(0.34+0.16*tpHash(seed+4.2))*(0.9+0.1*dirt));
+          float course = blockH/max(1.0,floor(blockH/1.08+0.5));
+          // UV distances follow the actual blocks even on rotated balustrades.
+          // Use a 12 mm core plus a filtered shadow so subpixel joints stay legible.
+          float span = blockW/max(1.0,floor(blockW/1.02+0.5));
+          vec2 period = vec2(span,course);
+          vec2 q = vec2(vMapUv.x*blockW,height);
+          vec2 gap = abs(mod(q+period*0.5,period)-period*0.5);
+          vec2 fw = max(fwidth(vMapUv)*vec2(blockW,blockH),vec2(0.0002));
+          vec2 seam = (1.0-smoothstep(vec2(0.006),vec2(0.006)+fw*0.8,gap))
+            * min(vec2(1.0),sqrt(0.017/fw));
+          float line = side*max(seam.y,seam.x*step(0.24,blockW));
+          vec3 mortar = min(vec3(0.102,0.093,0.076),diffuseColor.rgb*0.23);
+          diffuseColor.rgb = mix(diffuseColor.rgb,mortar,line);` : `
+          float across = tpB.x>tpB.z ? wpW.z : wpW.x;
+          float hz = wpW.x+wpW.z;
+          float damp = 1.0-smoothstep(0.04,0.20+0.045*wtNoise(vec2(hz*5.0,1.0)),gv*blockH);
+          float below = (1.0-gv)*blockH;
+          float lane = hz+0.014*wtNoise(vec2(hz*13.0,wpW.y*5.0));
+          float cell = floor(lane/0.16);
+          float width = 0.015+0.035*tpHash(cell+2.3);
+          float run = 0.3+1.2*tpHash(cell+8.1);
+          float streak = (1.0-smoothstep(width*0.3,width,abs(mod(lane,0.16)-0.08)))
+            * (1.0-smoothstep(0.0,run,below))*smoothstep(0.2,0.7,tpHash(cell));
+          float dirt = wtNoise(vec2(hz*36.0,wpW.y*6.0));
+          diffuseColor.rgb *= vec3(0.84,0.825,0.80)*(0.94+0.12*dirt);
+          diffuseColor.rgb *= 1.0-side*(0.45*damp+0.62*streak)*(0.74+0.26*dirt);
+          // Filter a 4 mm mortar line over its pixel footprint.
+          vec2 q = vec2(across,wpW.y);
+          vec2 period = vec2(1.52,1.64);
+          vec2 gap = abs(mod(q+0.5*period,period)-0.5*period);
+          vec2 fw = max(fwidth(q),vec2(0.0002));
+          vec2 seam = clamp((0.002+fw*0.5-gap)/fw,0.0,1.0)*min(vec2(1.0),0.004/fw);
+          diffuseColor.rgb *= 1.0-0.83*side*max(seam.x,seam.y);`}
+          // Broad horizontal slabs, shared by grey 台明 and marble 月台.
+          vec2 slab = wpW.xz/vec2(1.12,0.84);
+          slab.x += 0.5*mod(floor(slab.y),2.0);
+          float slabTone = tpHash(dot(floor(slab),vec2(41.31,127.1)));
+          float up = smoothstep(0.72,0.96,normalize(wnW).y);
+          diffuseColor.rgb *= mix(1.0,0.86*(0.94+0.12*slabTone),up);
+          vec2 pixel = max(fwidth(wpW.xz)/vec2(1.12,0.84),vec2(0.0001));
+          vec2 joint = (1.0-smoothstep(vec2(0.006),0.008+pixel*0.75,abs(fract(slab+0.5)-0.5)))
+            *min(vec2(1.0),sqrt(0.016/pixel));
+          diffuseColor.rgb *= 1.0-0.77*up*max(joint.x,joint.y);
+        }` : grime ? `{
           float gv = vMapUv.y, side = 1.0 - tpB.y;
           float hz = (wpW.x + wpW.z);
           // 返潮: rising damp — a dark, faintly green band whose upper edge wanders
@@ -207,7 +322,8 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           tpRoughAdd += ed * 0.1;
         }` : ''}`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = roughness;
-        vec4 tpO = tpSample(uTpOrm, tpB); roughnessFactor = clamp(roughnessFactor * tpO.g + tpRoughAdd, 0.0, 1.0);`)
+        vec4 tpO = tpSample(uTpOrm, tpB); roughnessFactor = clamp(roughnessFactor * tpO.g + tpRoughAdd, 0.0, 1.0);
+        ${dressed ? 'roughnessFactor = 0.83 + 0.07 * tpO.g;' : ''}`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         reflectedLight.indirectDiffuse *= mix(1.0, tpO.r, 0.8);
         ${joints ? 'reflectedLight.indirectDiffuse *= 1.0 - 0.42 * texture2D(uCourtMap,wpW.xz/vec2(420.,360.)+0.5).g * tpB.y;' : ''}`)
@@ -215,14 +331,16 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
         { vec3 p = wpW * uTpScale, N = normalize(wnW);
           vec3 tx = texture2D(uTpNor, p.zy).xyz * 2.0 - 1.0, ty = texture2D(uTpNor, p.xz).xyz * 2.0 - 1.0, tz = texture2D(uTpNor, p.xy).xyz * 2.0 - 1.0;
           vec3 wN = N + uTpNs * (vec3(0.0, tx.y, tx.x) * tpB.x + vec3(ty.x, 0.0, ty.y) * tpB.y + vec3(tz.x, tz.y, 0.0) * tpB.z);
+          #ifndef USE_BUMPMAP
           normal = normalize((viewMatrix * vec4(normalize(wN), 0.0)).xyz);
           #ifdef DOUBLE_SIDED
             normal *= faceDirection;
           #endif
+          #endif
         }`)
       .replace('#include <lights_fragment_begin>', WET_APPLY + '\n#include <lights_fragment_begin>');
   };
-  mat.customProgramCacheKey = () => 'tpPBR' + id + (grime ? 'g' : '') + (edge ? 'e' : '') + (joints ? 'j' : '') + (stain || '') + desat + 's' + scanDesat + key;
+  mat.customProgramCacheKey = () => 'tpPBR' + id + (cutStone ? 'cut' : '') + (grime ? 'g' : '') + (edge ? 'e' : '') + (joints ? 'j' : '') + (stain || '') + desat + 's' + scanDesat + key;
   return mat;
 }
 

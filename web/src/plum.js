@@ -29,7 +29,8 @@ export function plumTree(tube) {
     for (let i = start; i < points.length; i++) {
       // Offset clusters along the internode, with an occasional terminal bud.
       const p = points[i].clone().lerp(points[i - 1], random() * 0.48);
-      const size = 0.24 + random() * 0.18;
+      if (random() < 0.4) continue;
+      const size = 0.23 + random() * 0.08;
       const card = new THREE.PlaneGeometry(size, size);
       card.rotateZ(random() * 6.28).rotateX((random() - 0.5) * 1.85).rotateY(random() * Math.PI);
       card.translate(p.x, p.y, p.z);
@@ -67,25 +68,26 @@ export function plumTree(tube) {
 // stamens. The centre flower always lies on the branch attachment point.
 export function plumBlossoms() {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
+  canvas.width = canvas.height = 512;
   const g = canvas.getContext('2d');
-  for (let i = 18; i >= 0; i--) {
-    const a = 2.4 * i, distance = Math.sqrt(i) * 24;
+  g.scale(2, 2);
+  for (let i = 6; i >= 0; i--) {
+    const a = 2.4 * i, distance = Math.sqrt(i) * 35;
     g.save();
     g.translate(128 + Math.cos(a) * distance, 128 + Math.sin(a) * distance * 0.83);
     g.rotate(a);
     if (i > 0 && i % 4 === 1) {
       g.fillStyle = '#ab1737'; g.beginPath(); g.ellipse(0, 0, 7, 9, 0, 0, Math.PI * 2); g.fill();
     } else {
-      const size = 14 + 4 * Math.cos(i * 4.7);
+      const size = 19 + 3 * Math.cos(i * 4.7);
       const gradient = g.createRadialGradient(0, 0, 0, 0, 0, size);
       gradient.addColorStop(0, '#8a1937');
-      gradient.addColorStop(0.72, i % 3 ? '#d82e50' : '#ec5c77');
-      gradient.addColorStop(1, '#fd8394');
+      gradient.addColorStop(0.72, i % 3 ? '#b31d3b' : '#c12c46');
+      gradient.addColorStop(1, '#d94355');
       g.fillStyle = gradient;
       for (let k = 0; k < 5; k++) {
         g.rotate(2 * Math.PI / 5);
-        g.beginPath(); g.ellipse(0, size * 0.48, size * 0.43, size * 0.54, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(0, size * 0.54, size * 0.34, size * 0.51, 0, 0, Math.PI * 2); g.fill();
       }
       g.fillStyle = '#ffda91';
       for (let k = 0; k < 8; k++) {

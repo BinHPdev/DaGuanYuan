@@ -12,6 +12,10 @@ const fall = {
 };
 const spring = [1, 1, 1];
 function palette(type, season) {
+  if (['generic', 'huai', 'yu', 'courtHuai', 'wutong', 'mulberry', 'outer'].includes(type)) {
+    if (season === 'spring') return [1.30, 1.19, 1.24];
+    if (season === 'summer') return [1.22, 1.16, 1.21];
+  }
   if (season === 'spring') return spring;
   if (type === 'vines' && (season === 'winter' || season === 'autumn')) return [0.8, 1.08, 0.9]; // 愈冷逾苍翠
   if (evergreen.has(type)) {
@@ -21,7 +25,7 @@ function palette(type, season) {
   }
   if (season === 'winter') return type === 'willow' ? [1.68, 0.95, 0.91] : [1.46, 0.81, 0.62];
   if (season === 'autumn') return fall[type] || [1.42, 0.85, 0.62];
-  return type === 'willow' ? [0.57, 0.9, 0.86] : [0.72, 0.94, 0.79];
+  return type === 'willow' ? [0.84, 0.9, 0.74] : [0.72, 0.94, 0.79];
 }
 
 // Summer foliage reuses spring flower placements. Preserve the original baked AO,
@@ -32,24 +36,30 @@ function leafyColours(original, shrub) {
     const r = original.getX(i), g = original.getY(i), b = original.getZ(i);
     if (shrub && r < g) continue;
     const value = Math.max(r, g, b);
-    result.setXYZ(i, 0.15 * value, 0.24 * value, 0.078 * value);
+    result.setXYZ(i, 0.054 * value, 0.094 * value, 0.032 * value);
   }
   return result;
 }
 
-export function bindPhenology(group, { spec, leafMap, winterWillow, bareWood, openLotus, seedHead }) {
-  const updates = [], tinted = new Set();
+export function bindPhenology(group, { spec, leafMap, winterWillow, bareWood, seedHead }) {
+  const updates = [], tinted = new Set(), winterWood = new WeakMap();
+  // LOD changes and seasonal changes must both respect the other visibility gate.
+  const active = (mesh, show) => {
+    mesh.userData.dormant = !show;
+    mesh.visible = show && mesh.count !== 0;
+  };
   group.traverse(mesh => {
     if (!mesh.isMesh) return;
     const [type, part, lod] = mesh.name.split('-');
     const mat = mesh.material, sp = spec[type];
     if (part === 'wood') {
       // Plum, crabapple, peach and apricot already have fine flowering shoots.
-      if (sp && !sp.fl && !evergreen.has(type)) {
+      if (sp && !sp.fl && !evergreen.has(type) && !lod) {
         const wood = mesh.geometry;
-        let winter;
+
         updates.push(s => {
-          mesh.geometry = s === 'winter' ? (winter ||= bareWood(sp, wood)) : wood;
+          if (s === 'winter' && !winterWood.has(wood)) winterWood.set(wood, bareWood(sp, wood));
+          mesh.geometry = s === 'winter' ? winterWood.get(wood) : wood;
         });
       }
       return;
@@ -59,13 +69,12 @@ export function bindPhenology(group, { spec, leafMap, winterWillow, bareWood, op
       return;
     }
     if (type === 'lotus') {
-      const bud = mesh.geometry;
-      let flower, pod;
+      const flower = mesh.geometry;
+      let pod;
       updates.push(s => {
-        mesh.visible = s === 'spring' ? part === 'float' :
-          s === 'winter' ? part === 'pod' || part === 'stem' || part === 'bud' : true;
+        active(mesh, s !== 'winter');
         if (part === 'bud') {
-          mesh.geometry = s === 'summer' ? (flower ||= openLotus()) : s === 'spring' ? bud : (pod ||= seedHead());
+          mesh.geometry = s === 'autumn' ? (pod ||= seedHead()) : flower;
         }
       });
       if (part === 'bud') return;
@@ -76,12 +85,14 @@ export function bindPhenology(group, { spec, leafMap, winterWillow, bareWood, op
       updates.push(s => {
         const inBloom = s === 'spring' || (s === 'winter' && type === 'plum') ||
           (s === 'summer' && ['rose', 'tumi', 'muxiang'].includes(type)) || type === 'vines';
-        mesh.visible = s !== 'winter' || type === 'plum' || type === 'vines';
+        active(mesh, s !== 'winter' || type === 'plum' || type === 'vines');
         geo.setAttribute('color', inBloom ? original : (summer ||= leafyColours(original, sp.shrub)));
         if (map) mat.map = inBloom ? map : leafMap();
       });
     } else if ((sp && !evergreen.has(type)) || type === 'banana' || type === 'crops') {
-      updates.push(s => { mesh.visible = s !== 'winter'; });
+      // Flower sprays already include the new foliage. Mature leaves
+      // return when the petal geometry switches to summer shoots.
+      updates.push(s => { active(mesh, s !== 'winter' && !(sp?.fl && part === 'leaf' && s === 'spring')); });
     }
     // LOD controls the visibility of the willow and bamboo tiles. Their near and
     // far materials are shared across tiles, so only update each material once.

@@ -35,7 +35,7 @@ B.zhengmen = (p, g, base) => {
   label(p, 12);
 };
 
-B.houmen = (p, g) => { g.add(A.gateHouse({ w: 4, d: 3, plaque: '' })); label(p, 7); };
+B.houmen = (p, g) => { g.add(A.gateHouse({ pitch: 0.18, w: 4, d: 3, plaque: '' })); label(p, 7); };
 
 // Free-standing timber sign in a stepped stone socket. Two outward-facing
 // boards read top to bottom, including on the return path.
@@ -430,13 +430,15 @@ B.zhengdian = (p, g) => {
   }
   for (const x of stairs) flight(g, court, x, 5);
   // 正殿 · 顾恩思义 — seven bays, 斗拱, green glazed tiles
-  const hallMain = A.hall({ w: 26, d: 12, h: 5.2, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, dougong: true, paint: 'hexi', lattice: 'wanzi',
+  const hallMain = A.hall({
+    strongWeathering: true,
+    pitch: 0.23, w: 26, d: 12, h: 5.2, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, dougong: true, paint: 'hexi', lattice: 'wanzi',
     platform: court.top, steps: false, platMat: MAT.marble, plaque: '顧恩思義', plaqueOpts: { width: 4.4 }, lanterns: 'palace', roofH: 5.2,
     couplet: ['天地啟宏慈赤子蒼頭同感戴', '古今垂曠典九州萬國被恩榮'] });
   furnish('zhengdian', hallMain, { w: 26, d: 12, h: 5.2, platform: 1.4 });
   hallMain.position.z = 0; g.add(collide(hallMain));
   // 大观楼 behind, flanked by 缀锦阁 (east) and 含芳阁 (west)
-  const main = A.lou({ stairSide: 1, w: 22, d: 10, h1: 4.6, h2: 4.0, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, plaque: '大觀樓', paint: 'hexi' });
+  const main = A.lou({ pitch: 0.23, stairSide: 1, w: 22, d: 10, h1: 4.6, h2: 4.0, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, plaque: '大觀樓', paint: 'hexi' });
   main.position.set(0, 0, -22); g.add(collide(main));
   const east = A.lou({ stairSide: -1, w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '綴錦閣', paint: 'hexi' });
   east.position.set(25, 0, -16); east.rotation.y = -Math.PI / 2; g.add(collide(east));
@@ -482,9 +484,11 @@ B.zhengdian = (p, g) => {
 let _pfMats = null;
 function paifangMaterials() {
   if (_pfMats) return _pfMats;
-  // plain dressed marble: scanned marble, desaturated toward old 汉白玉 (#d9d6cf, grey-yellow patina, grime low down)
-  const plain = triplanarPBR(new THREE.MeshStandardMaterial({ roughness: 0.85 }), 'marble_rock_02',
-    { scale: 0.45, tint: '#ccc8be', desat: 0.85, grime: true, rough: 0.86, normalScale: 0.6, key: 'pf' });
+  // Both plain blocks and carved panels share the same stone and rain streaks.
+  const stone = (bumpMap = null) => triplanarPBR(
+    new THREE.MeshStandardMaterial({ bumpMap, bumpScale: 1.25 }), 'marble_rock_02',
+    { scale: 0.45, tint: '#b8b3a8', rough: 0.88, normalScale: 0.31, key: 'pf' }
+  );
   // carved faces (额枋、花板、戗石): relief drawn into a canvas used as albedo shading + bump
   const carve = (w, h, draw) => {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -522,19 +526,7 @@ function paifangMaterials() {
       x.stroke();
     }
   });
-  const carved = (bump, foot = false) => {
-    const m = new THREE.MeshStandardMaterial({ color: '#bcb8ae', roughness: 0.9, bumpMap: bump, bumpScale: 2.2 });
-    m.onBeforeCompile = (sh) => { // let the relief read as carving: recesses darker
-      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-        #ifdef USE_BUMPMAP
-          float rel = texture2D(bumpMap, vBumpMapUv).r;
-          diffuseColor.rgb *= 0.66 + 0.4 * rel;${foot ? '\n          diffuseColor.rgb *= mix(vec3(0.66, 0.63, 0.57), vec3(1.0), smoothstep(0.0, 0.3, vBumpMapUv.y)); // splash and grime at the foot' : ''}
-        #endif`);
-    };
-    m.customProgramCacheKey = () => 'pf-carve' + (foot ? 'f' : '');
-    return m;
-  };
-  _pfMats = { plain, beam: carved(beamBump), scroll: carved(scrollBump, true) };
+  _pfMats = { plain: stone(), beam: stone(beamBump), scroll: stone(scrollBump) };
   return _pfMats;
 }
 // White-stone inscription board: characters cut in and filled with gold, read right to left.
@@ -543,7 +535,9 @@ function stoneGoldPlaque(text, w, h) {
   const H = 220, W = Math.round(H * w / h);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
-  x.fillStyle = '#d3cfc5'; x.fillRect(0, 0, W, H);
+  // Match the adjoining stone after the linear albedo adjustment.
+  x.fillStyle = '#807c74';
+  x.fillRect(0, 0, W, H);
   for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '90,86,78' : '250,248,240'},${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * W, Math.random() * H, 2 + Math.random() * 10, 1 + Math.random() * 4); }
   // raised frame with a sunk field
   x.strokeStyle = 'rgba(255,255,255,0.55)'; x.lineWidth = 5; x.strokeRect(12, 12, W - 24, H - 24);
@@ -557,7 +551,7 @@ function stoneGoldPlaque(text, w, h) {
     x.fillStyle = 'rgba(255,236,170,0.35)'; x.fillText(ch, cx - 1.5, H / 2 - 2);
   });
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.7, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2 }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.9, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2 }));
   m.userData.keepSeparate = true;
   return m;
 }

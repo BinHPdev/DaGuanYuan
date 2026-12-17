@@ -34,19 +34,31 @@ export function tileTexture(base = '#4a4f55') {
   return tex(c);
 }
 
-export function thatchTexture() {
-  const [c, g] = canvas(128, 128);
-  g.fillStyle = '#9c8452'; g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 900; i++) {
-    const x = Math.random() * 128, y = Math.random() * 128;
-    g.strokeStyle = `rgba(${60 + Math.random() * 80},${50 + Math.random() * 60},${20 + Math.random() * 30},0.5)`;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y + 6 + Math.random() * 8); g.stroke();
+export function thatchTexture(mud = false) {
+  const [c,g]=canvas(512,512), N=makeNoise(17);
+  g.fillStyle=mud?'#947c5b':'#8a7a5c'; g.fillRect(0,0,512,512);
+  let seed=753;
+  const rand=()=> (seed=seed*16807%2147483647)/2147483647;
+  for(let i=0;i<12000;i++) {
+    const x=rand()*512,y=rand()*512, length=rand()*(mud?35:156)+4;
+    const angle=mud?rand()*6.28:N(x/38,y/160,2,14)*0.19;
+    g.strokeStyle=rand()+N(x/25,y/150,2,21)*0.42>0.5?'#dbca98':'#352c20';
+    g.globalAlpha=mud?0.16:0.27;
+    g.lineWidth=0.6+rand()*1.7;g.beginPath();g.moveTo(x,y);
+    g.lineTo(x+Math.sin(angle)*length,y+Math.cos(angle)*length);g.stroke();
+  }
+  if(!mud) {
+    g.globalAlpha=1;
+    const shadow=g.createLinearGradient(0,0,0,512);
+    shadow.addColorStop(0,'#24190dc9'); shadow.addColorStop(0.32,'#271b0e00');
+    shadow.addColorStop(0.94,'#c0a87821');shadow.addColorStop(1,'#271b0e65');
+    g.fillStyle=shadow; g.fillRect(0,0,512,512);
   }
   return tex(c);
 }
 
 // 步步锦 style lattice with paper behind.
-export function latticeTexture(frame = '#5a2a1c', paper = '#efe6cf') {
+export function latticeTexture(frame = '#5a2a1c', paper = '#cfc6b0') {
   const [c, g] = canvas(128, 256);
   g.fillStyle = paper; g.fillRect(0, 0, 128, 256);
   g.strokeStyle = frame; g.lineWidth = 4;
@@ -67,22 +79,7 @@ export function latticeTexture(frame = '#5a2a1c', paper = '#efe6cf') {
 }
 
 // Painted beam band (青绿彩画, simplified 旋子 pattern).
-export function beamTexture() {
-  const [c, g] = canvas(256, 32);
-  g.fillStyle = '#3a5f9a'; g.fillRect(0, 0, 256, 32);
-  g.fillStyle = '#2f7a66'; g.fillRect(0, 8, 256, 16);
-  for (let x = 0; x < 256; x += 64) {
-    g.fillStyle = '#d9bd62';
-    g.beginPath(); g.ellipse(x + 32, 16, 20, 9, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#3a5f9a';
-    g.beginPath(); g.ellipse(x + 32, 16, 13, 5.5, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#e8e2d0';
-    g.fillRect(x, 0, 4, 32);
-  }
-  g.fillStyle = '#d9bd62'; g.fillRect(0, 0, 256, 2); g.fillRect(0, 30, 256, 2);
-  ageCanvas(c, { desat: 0.22, dark: 0.92, soot: 0.25, flake: 0.18, seed: 43, gold: 0.4 });
-  return tex(c);
-}
+export function beamTexture() { return beamPaint('xuanzi'); }
 
 export function tigerStoneTexture() {
   const [c, g] = canvas(256, 128);
@@ -277,37 +274,20 @@ export function leafTexture(kind) {
 }
 
 // ---------------------------------------------------------------- v0.2 detail textures
-// Eave fascia seen from outside: a row of round tile-ends (瓦当) over drip tiles (滴水).
-export function eaveTexture(base = '#3e4348') {
-  const [c, g] = canvas(256, 32);
-  g.fillStyle = '#2b2f33'; g.fillRect(0, 0, 256, 32);
-  for (let x = 0; x < 256; x += 32) {
-    g.fillStyle = base;
-    g.beginPath(); g.arc(x + 8, 11, 7, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1.2; g.beginPath(); g.arc(x + 8, 11, 4, 0, Math.PI * 2); g.stroke();
-    g.fillStyle = '#34383d';
-    g.beginPath(); g.moveTo(x + 17, 6); g.lineTo(x + 31, 6); g.lineTo(x + 24, 26); g.closePath(); g.fill();
-  }
-  return tex(c);
-}
+export function eaveTexture(base = '#392f29') { return eaveTexture2(base); }
 
-// Roof underside: rafters (椽子) in red-brown with blue-green painted rafter heads at the eave edge.
+// Plain underside boards behind the modelled rafter tails.
 export function soffitTexture() {
   const [c, g] = canvas(128, 128);
-  g.fillStyle = '#4a2b20'; g.fillRect(0, 0, 128, 128);
-  for (let x = 0; x < 128; x += 16) {
-    const gr = g.createLinearGradient(x, 0, x + 12, 0);
-    gr.addColorStop(0, '#6b3a28'); gr.addColorStop(0.5, '#8a4a30'); gr.addColorStop(1, '#5a3122');
-    g.fillStyle = gr; g.fillRect(x + 2, 0, 11, 128);
-  }
-  g.fillStyle = 'rgba(30,50,60,0.25)';
-  for (let y = 0; y < 128; y += 32) g.fillRect(0, y, 128, 2);
-  ageCanvas(c, { desat: 0.35, dark: 0.75, soot: 0.2, seed: 46, sootTop: false });
+  g.fillStyle = '#4a2c26'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#35281f';
+  for (let y = 0; y < 128; y += 32) g.fillRect(0, y, 128, 1);
+  ageCanvas(c, { desat: 0.08, dark: 1, soot: 0.1, flake: 0, seed: 46, sootTop: false });
   return tex(c);
 }
 
 // 隔扇 door leaves: four leaves, lattice upper part (格心), panelled lower part (裙板).
-export function doorTexture(frame = '#7e2c34', paper = '#efe6cf') {
+export function doorTexture(frame = '#7c2f2b', paper = '#cfc6b0') {
   const [c, g] = canvas(256, 256);
   g.fillStyle = frame; g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 4; i++) {
@@ -316,8 +296,8 @@ export function doorTexture(frame = '#7e2c34', paper = '#efe6cf') {
     g.strokeStyle = frame; g.lineWidth = 2.5;
     for (let y = 18; y < 150; y += 12) { g.beginPath(); g.moveTo(x + 7, y); g.lineTo(x + 57, y); g.stroke(); }
     for (let xx = x + 15; xx < x + 57; xx += 10) { g.beginPath(); g.moveTo(xx, 10); g.lineTo(xx, 150); g.stroke(); }
-    g.fillStyle = '#7d2c1c'; g.fillRect(x + 7, 160, 50, 12);
-    g.fillStyle = '#5a1e14'; g.fillRect(x + 7, 180, 50, 66);
+    g.fillStyle = frame; g.fillRect(x + 7, 160, 50, 12);
+    g.fillStyle = frame; g.fillRect(x + 7, 180, 50, 66);
     g.strokeStyle = '#b8863b'; g.lineWidth = 2; g.strokeRect(x + 13, 188, 38, 50);
     g.fillStyle = '#b8863b'; g.beginPath(); g.arc(x + (i % 2 ? 9 : 55), 150, 2.5, 0, 7); g.fill();
   }
@@ -385,31 +365,7 @@ export function pebbleTexture() {
 }
 
 // Painted beam with 旋子 ends and a central 包袱 (Suzhou-style landscape panel).
-export function richBeamTexture() {
-  const [c, g] = canvas(512, 64);
-  g.fillStyle = '#3a5f9a'; g.fillRect(0, 0, 512, 64);
-  g.fillStyle = '#2f7a66'; g.fillRect(0, 14, 512, 36);
-  // 箍头 and 旋子 at both ends
-  for (const x0 of [0, 400]) {
-    g.fillStyle = '#d9bd62'; g.fillRect(x0 + 6, 0, 6, 64); g.fillRect(x0 + 100, 0, 6, 64);
-    for (let k = 0; k < 3; k++) {
-      g.fillStyle = k % 2 ? '#e7dcc0' : '#4a74b0';
-      g.beginPath(); g.ellipse(x0 + 56, 32, 34 - k * 9, 22 - k * 6, 0, 0, 7); g.fill();
-    }
-    g.fillStyle = '#d9bd62'; g.beginPath(); g.arc(x0 + 56, 32, 5, 0, 7); g.fill();
-  }
-  // 包袱: semicircular panel with a little landscape
-  g.fillStyle = '#efe6cf';
-  g.beginPath(); g.moveTo(170, 0); g.lineTo(342, 0); g.quadraticCurveTo(342, 70, 256, 62); g.quadraticCurveTo(170, 70, 170, 0); g.fill();
-  g.strokeStyle = '#d9bd62'; g.lineWidth = 3; g.stroke();
-  g.fillStyle = '#7f9a8a';
-  g.beginPath(); g.moveTo(186, 40); g.lineTo(210, 14); g.lineTo(232, 38); g.lineTo(255, 20); g.lineTo(290, 44); g.lineTo(186, 44); g.fill();
-  g.fillStyle = '#5a7a6a'; g.beginPath(); g.moveTo(250, 46); g.lineTo(285, 22); g.lineTo(326, 46); g.fill();
-  g.fillStyle = '#b3473a'; g.fillRect(232, 34, 10, 6);
-  g.fillStyle = '#d9bd62'; g.fillRect(0, 0, 512, 3); g.fillRect(0, 61, 512, 3);
-  ageCanvas(c, { desat: 0.22, dark: 0.92, soot: 0.25, flake: 0.18, seed: 44, gold: 0.4 });
-  return tex(c);
-}
+export function richBeamTexture() { return beamPaint('su'); }
 
 // Foliage cluster cards (white/grey so vertex colours tint them). kind: leaf | blossom | needle | willow
 export function foliageTexture(kind = 'leaf') {
@@ -551,19 +507,7 @@ export function reliefNormal(t, strength = 2) {
 
 // 斗拱 block face: weathered base colour, a pale 粉线 border, dark inner edge and grime toward the bottom.
 export function dougongTexture(base = '#2d5a6b', seed = 51) {
-  const W = 128, N = makeNoise(seed), bc = new THREE.Color(base);
-  const t = fromPixels(W, W, (x, y) => {
-    const e = Math.min(x, y, W - 1 - x, W - 1 - y) / W;
-    let v = 0.82 + N(x / 12, y / 12, 3, 10.67) * 0.2;
-    v *= 0.7 + 0.3 * (1 - y / W);           // darker underside
-    let c = [bc.r * v, bc.g * v, bc.b * v];
-    if (e < 0.06) c = [0.42, 0.4, 0.36];      // 白粉线 / 金线 border, dulled
-    else if (e < 0.12) c = c.map((q) => q * 0.55); // shadowed inner edge
-    return c.map((q) => clamp255(Math.pow(q, 1 / 2.2) * 255));
-  });
-  ageCanvas(t.image, { desat: 0.35, dark: 0.95, soot: 0.25, flake: 0.15, seed, sootTop: false });
-  t.needsUpdate = true;
-  return t;
+  return beamPaint('dougong',base,seed);
 }
 
 // 白石台基 with 西番草 carving: pale stone, shallow scrolling grooves (shadowed lower lip, lit upper lip).
@@ -590,43 +534,33 @@ export function xifancaoTexture() {
   return tex(c);
 }
 
-// Roof tiles: 4 rows of 筒瓦 (cover tubes) over concave 板瓦, 4 courses per tile (uv 1.1 m × 1 m).
+// Roof tiles: 4 rows of 筒瓦 (cover tubes) over concave 板瓦, 4 courses per tile (UV width = 4 pitches, height = 1.2 m).
 // One shared 1024² field: the albedo is neutral grey (the material colour tints it), so every roof
 // colour reuses the same map + normal. Per-tile variation, moss, dust and streaks are added in-shader
 // in world space (arch.js tileWeather), which breaks the repetition of this tile.
 let TILE_FIELD = null;
 function tileField() {
   if (TILE_FIELD) return TILE_FIELD;
-  // Heights are in pixel units (1 px = 1.1 m / 1024 ≈ 1.07 mm across, ~1 mm down the slope), so the
-  // normals follow the true cross-section: a semicircular 筒瓦 (r ≈ 6.5 cm) between shallow concave 板瓦.
   const W = 1024, Hh = 1024, N = makeNoise(3), H = new Float32Array(W * Hh), col = W / 4, crs = Hh / 4;
-  let s = 77; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  const lean = Array.from({ length: 16 }, () => (r() - 0.5) * 0.012); // tubes sit very slightly askew
-  const tr = 0.235, trPx = tr * col;
+  const tr = 0.25, trPx = tr * col;
   const AO = new Float32Array(W * Hh);
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
-    const ci = Math.floor(x / col), ti = ci + Math.floor(y / crs) * 4;
-    const course = (y % crs) / crs;
-    const cx = (x % col) / col - 0.5 - lean[ti] * (course - 0.5);
+    // CanvasTexture flips Y. Put the raised edge on the uphill tile,
+    // matching the 25 mm bevel in tileWeather at the geometry transition.
+    const course = 1 - ((y % crs) + 0.5) / crs;
+    const cx = (x % col) / col - 0.5;
     const u = Math.abs(cx) / tr;
-    // 筒瓦: true half-circle; the lime 夹垄 bead (捉节夹垄) fills the fillet where tube meets pan
-    const pan = -Math.cos(cx * Math.PI * 2) * 13 - 4;                    // shallow concave 板瓦 (~3 cm sag)
-    const foot = 0.18 * trPx;                                               // tube bedded on mortar
-    const tube = foot + (1 - 0.18) * trPx * Math.sqrt(Math.max(0, 1 - u * u));
-    const bead = pan + (foot - pan) * Math.cos(Math.min(1, (u - 1) / 0.2) * Math.PI / 2); // 夹垄 lime fillet
-    // course joints: soft 6–8 mm steps (no hard ledges → no bright grid line when the roof is wet)
-    const lipT = Math.max(0, 1 - course / 0.06), lip = lipT * lipT * (u < 1 ? 7 : 4);
-    const base = u < 1 ? tube : bead;
-    H[y * W + x] = base + lip + N(x / 40, y / 40, 3, 25.6) * 1.6 + N(x / 6, y / 6, 2, 170.67) * 0.35;
+    const pan = -0.105*col*Math.sin(Math.max(0,Math.abs(cx)-tr)/(0.5-tr)*Math.PI/2);
+    const base = u<1 ? trPx*Math.sqrt(1-u*u) : pan;
+    const lip = (0.010 / 0.30) * crs * Math.max(0, 1 - course / (0.025 / 0.30));
+    H[y * W + x] = base + lip + N(x / 40, y / 40, 3, 25.6) * 1.6 + N(x / 24, y / 24, 2, 42.67) * 0.12;
     // cavity AO: gully bottom and the fillet next to each tube are darker, the tube crown lighter
     const cav = u < 1 ? 0.88 + 0.12 * Math.sqrt(1 - u * u) : 0.72 + 0.12 * Math.min(1, (u - 1) / 0.4) + 0.06 * Math.cos(cx * Math.PI * 2);
-    AO[y * W + x] = cav * (course > 0.94 ? 0.9 + (1 - course) * 1.6 : 1);
+    AO[y * W + x] = cav;
   }
   const map = fromPixels(W, Hh, (x, y) => {
-    // value varies in long strips down each tube row (no per-tile blocks): ±5 %
-    const ci = Math.floor(x / col);
-    const strip = 1 + 0.05 * N(ci * 3.1 + 0.5, y / 220, 2, 4.65);
-    const v = AO[y * W + x] * strip * (0.95 + N(x / 10, y / 10, 2, 102.4) * 0.08) * 200;
+    // The non-repeating row tint comes from tileWeather, not this four-row atlas.
+    const v = AO[y * W + x] * (0.95 + N(x / 32, y / 32, 2, 32) * 0.04) * 200;
     return [clamp255(v), clamp255(v), clamp255(v)];
   });
   return (TILE_FIELD = { map, normalMap: normalFromHeight(H, W, Hh, 0.5) });
@@ -638,23 +572,18 @@ export function tilePBR(base = '#565c63') {
 
 // Wood with vertical grain; lacquer=true gives weathered red/green paint over wood.
 export function woodPBR(base = '#6e4a2c', { lacquer = false, seed = 5 } = {}) {
-  const W = 256, Hh = 512, N = makeNoise(seed), H = new Float32Array(W * Hh);
-  const bc = srgbColor(base), woodC = srgbColor('#5a3a22');
+  const W = lacquer ? 1024 : 256, Hh = 512, N = makeNoise(seed), H = new Float32Array(W * Hh);
+  const bc = srgbColor(base);
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
-    const grain = Math.sin(x * 0.35 + N(x / 24, y / 96, 3, 10.67) * 9) * 0.5 + 0.5;
+    const grain = Math.sin(x * (lacquer ? 1.63 : 0.35) + N(x / 24, y / 96, 3, 10.67) * 9) * 0.5 + 0.5;
     H[y * W + x] = grain * 0.15 + N(x / 8, y / 8, 2, 32) * 0.08;
   }
   const map = fromPixels(W, Hh, (x, y) => {
     const g = H[y * W + x];
-    let c = bc.clone().multiplyScalar(0.82 + g * 1.4);
-    if (lacquer) {
-      const wear = N(x / 30 + 11, y / 30, 4, 8.53);
-      if (wear > 0.28) c = c.lerp(woodC, Math.min(1, (wear - 0.28) * 4));     // paint worn through
-      c.multiplyScalar(0.92 + N(x / 3, y / 50, 2, 85) * 0.1);
-    }
+    const c = bc.clone().multiplyScalar(lacquer ? 1+(g-0.075)*0.11 : 0.82+g*1.4);
     return [c.r * 255, c.g * 255, c.b * 255].map(clamp255);
   });
-  return { map, normalMap: normalFromHeight(H, W, Hh, 3) };
+  return { map, normalMap: normalFromHeight(H, W, Hh, lacquer ? 0.09 : 3) };
 }
 
 // White plaster: low-frequency mottling (dirt gradient and rain streaks are added in-shader from uv).
@@ -698,14 +627,14 @@ export function stoneTexture(base = '#cfcabd', seed = 21, speck = 0.12) {
 // 绦环板 + 裙板 with a plain raised moulding (素面起线), no carving; skirt = false gives a 槛窗 leaf.
 // w, h: the leaf's size in metres. Drawing units are physical (640 per metre: 棂条 11 ≈ 1.7 cm, 边梃 26 ≈
 // 4 cm, cells 9–15 cm) whatever the leaf size, and the canvas is stored 256 px wide (≈ 3 mm/px).
-export function latticePattern(pattern = 'bubujin', frame = '#5a2a1c', paper = '#efe6cf', { skirt = true, w = 0.8, h = 2.4 } = {}) {
+export function latticePattern(pattern = 'bubujin', frame = '#5a2a1c', paper = '#cfc6b0', { skirt = true, w = 0.8, h = 2.4 } = {}) {
   const CW = Math.round(w * 640), CH = Math.round(h * 640), BW = 11, FR = 26, PX = 256 / CW;
   const [c, g] = canvas(256, Math.min(1536, Math.round(CH * PX)));
-  g.clearRect(0, 0, c.width, c.height); g.setTransform(PX, 0, 0, PX, 0, 0);
+  g.clearRect(0, 0, c.width, c.height); g.setTransform(PX, 0, 0, c.height / CH, 0, 0);
   g.strokeStyle = frame; g.fillStyle = frame; g.lineCap = 'square'; g.lineJoin = 'miter'; g.lineWidth = BW;
   const L = (x0, y0, x1, y1) => { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
   const R = (x0, y0, x1, y1) => g.strokeRect(x0, y0, x1 - x0, y1 - y0);
-  const top = skirt ? CH - Math.min(CH * 0.4, 600) : CH - FR;          // 裙板 + 绦环板 ≈ 0.95 m on a door
+  const top = skirt ? CH * 2 / 3 : CH - FR;          // 裙板 + 绦环板 occupy the lower third
   const A = [FR, FR, CW - FR, top];                          // 格心 (inside the frame)
   const [ax0, ay0, ax1, ay1] = A, aw = ax1 - ax0, ah = ay1 - ay0;
   g.save(); g.beginPath(); g.rect(ax0 - 1, ay0 - 1, aw + 2, ah + 2); g.clip();
@@ -842,52 +771,117 @@ export function latticePattern(pattern = 'bubujin', frame = '#5a2a1c', paper = '
   return t;
 }
 
-// Beam paintings: hexi 和玺 (gold 圭线 + dragon roundels on blue/green), su 苏式 (包袱), xuanzi 旋子.
-export function beamPaint(kind = 'su') {
-  if (kind === 'su') return richBeamTexture();
-  if (kind === 'xuanzi') return beamTexture();
-  const [c, g] = canvas(1024, 96);
-  g.fillStyle = '#3a5f9a'; g.fillRect(0, 0, 1024, 96);
-  g.fillStyle = '#2f7a66'; g.fillRect(0, 0, 1024, 48);
-  g.strokeStyle = '#d9bd62'; g.lineWidth = 5; g.fillStyle = '#d9bd62';
-  // W-shaped 圭线光 dividing 箍头 / 藻头 / 枋心
-  for (const x0 of [0, 1024]) {
-    const s = x0 ? -1 : 1;
-    g.beginPath(); g.moveTo(x0 + s * 30, 0); g.lineTo(x0 + s * 30, 96); g.stroke();
-    g.beginPath(); g.moveTo(x0 + s * 170, 0); g.lineTo(x0 + s * 230, 48); g.lineTo(x0 + s * 170, 96); g.stroke();
-    g.beginPath(); g.moveTo(x0 + s * 290, 0); g.lineTo(x0 + s * 350, 48); g.lineTo(x0 + s * 290, 96); g.stroke();
-    // 藻头 dragon roundel
-    g.beginPath(); g.arc(x0 + s * 100, 48, 26, 0, 7); g.stroke();
-    for (let k = 0; k < 7; k++) { const a = k * 0.9; g.beginPath(); g.arc(x0 + s * 100 + Math.cos(a) * 14, 48 + Math.sin(a) * 14, 4, 0, 7); g.fill(); }
+// Symmetrical 箍头 / 卡子 / 找头, with a hand-drawn cloud border enclosing the 包袱.
+export function beamPaint(kind = 'su', base = '#305259', seed = 43) {
+  const W=2048,H=256,[c,g]=canvas(W,H), N=makeNoise(seed);
+  const gold='#e5b957', blue=['#213d45','#3c666e','#709598'], green=['#19473f','#347663','#78ab8d'];
+  const stroke=(color,width)=>{ g.strokeStyle=color; g.lineWidth=width; g.stroke(); };
+  const shade=(tones)=>{ [31,20,10].forEach((w,i)=>stroke(tones[i],w)); stroke(gold,3); };
+  const rect=(x,y,w,h,color)=>{ g.fillStyle=color; g.fillRect(x,y,w,h); };
+  const branch=(x,y,s,color)=>{
+    g.save(); g.translate(x,y); g.scale(s,s);
+    g.beginPath(); g.moveTo(0,0); g.bezierCurveTo(69,-3,66,-72,146,-64);
+    g.bezierCurveTo(190,-57,211,-98,252,-88); stroke(color,5);
+    for (const [a,b,d] of [[59,-24,-1],[95,-54,1],[155,-64,-1],[202,-77,1]]) {
+      g.beginPath(); g.moveTo(a,b); g.bezierCurveTo(a+28,b+9*d,a+10,b+45*d,a+52,b+37*d); stroke(color,2.5);
+      for (let j=0;j<3;j++) {
+        const cx=a+30+j*13,cy=b+d*(32+8*Math.cos(j*4));
+        for (let k=0;k<5;k++) {
+          const t=k*2*Math.PI/5;
+          g.beginPath(); g.ellipse(cx+5*Math.cos(t),cy+5*Math.sin(t),5,3,t,0,7);
+          g.fillStyle=j===1?'#c47b66':'#ece0bc'; g.fill();
+        }
+        rect(cx-2,cy-2,4,4,gold);
+      }
+    }
+    g.restore();
+  };
+  g.lineCap='round'; g.lineJoin='round';
+  rect(0,0,W,H,base);
+  for (const sign of [1,-1]) {
+    g.save(); if (sign<0) {g.translate(W,0);g.scale(-1,1);}
+    rect(18,20,142,216,'#24594c');
+    for (let y=28;y<216;y+=40) for (let x=28;x<148;x+=40) {
+      g.beginPath(); g.moveTo(x,y+32); g.lineTo(x,y); g.lineTo(x+32,y); g.lineTo(x+32,y+31);
+      g.lineTo(x+10,y+31); g.lineTo(x+10,y+10); g.lineTo(x+22,y+10); g.lineTo(x+22,y+21); stroke(gold,3);
+    }
+    for (const x of [12,174,266]) { g.beginPath(); g.moveTo(x,20); g.lineTo(x,236); shade(blue); }
+    g.beginPath();g.moveTo(222,22);g.bezierCurveTo(272,85,164,94,222,128);
+    g.bezierCurveTo(164,162,272,171,222,234); shade(green);
+    for (let j=0;j<2;j++) {
+      g.save(); g.translate(298+j*222,128);
+      if (j) g.scale(1,-1);
+      g.beginPath(); g.moveTo(0,48); g.bezierCurveTo(56,54,46,-85,138,-76);
+      g.bezierCurveTo(251,-58,209,86,120,57); g.bezierCurveTo(57,32,114,-47,152,-13);
+      g.bezierCurveTo(172,6,148,31,129,12); shade(j?blue:green);
+      g.beginPath(); g.moveTo(6,16); g.quadraticCurveTo(25,-62,86,-78);
+      g.quadraticCurveTo(48,-23,6,16); g.fillStyle=green[1];g.fill(); stroke(gold,3);
+      g.restore();
+    }
+    g.restore();
   }
-  // 枋心: long gold dragon (abstract sinuous line with flames)
-  g.lineWidth = 7; g.beginPath();
-  for (let x = 360; x <= 664; x += 4) g.lineTo(x, 48 + Math.sin((x - 360) * 0.045) * 20);
-  g.stroke();
-  g.beginPath(); g.arc(380, 40, 12, 0, 7); g.fill();
-  for (let x = 400; x < 660; x += 26) { g.beginPath(); g.moveTo(x, 48 + Math.sin((x - 360) * 0.045) * 20); g.lineTo(x + 6, 26 + Math.sin(x) * 6); g.lineTo(x + 12, 48 + Math.sin((x - 348) * 0.045) * 20); g.fill(); }
-  g.fillStyle = '#d9bd62'; g.fillRect(0, 0, 1024, 4); g.fillRect(0, 92, 1024, 4);
-  ageCanvas(c, { desat: 0.22, dark: 0.92, soot: 0.25, flake: 0.18, seed: 48, gold: 0.4 });
-  return tex(c);
+  if (kind==='dougong') {
+    branch(850,191,1.34,gold);
+  } else {
+    g.beginPath();g.moveTo(722,226);
+    g.bezierCurveTo(698,165,764,178,771,146);
+    g.bezierCurveTo(777,93,816,134,847,93);
+    g.bezierCurveTo(880,44,925,77,954,53);
+    g.bezierCurveTo(990,26,1058,26,1094,53);
+    g.bezierCurveTo(1123,77,1168,44,1201,93);
+    g.bezierCurveTo(1232,134,1271,93,1277,146);
+    g.bezierCurveTo(1284,178,1350,165,1326,226);g.closePath();
+    g.fillStyle='#ede6d1';g.fill();
+    stroke(blue[0],38);stroke(gold,31);stroke(green[1],24);stroke('#89b8b2',15);stroke('#efe7ce',6);
+    g.save();g.clip();
+    if (kind!=='xuanzi') {
+      for(let k=0;k<4;k++) {
+        const y=90+35*k;
+        const grad=g.createLinearGradient(0,y-25,0,y+46);
+        grad.addColorStop(0,['#a4b4ae','#7f9994','#4c7370','#2e4f4c'][k]);
+        grad.addColorStop(1,'#e3ddc8');
+        g.beginPath();g.moveTo(700,246);
+        for(let x=700;x<=1350;x+=2)
+          g.lineTo(x,y+N(x/93,2.7*k+1,5,24)*72+N(x/19,4+k,3,96)*12);
+        g.lineTo(1350,246);g.closePath();g.fillStyle=grad;g.fill();
+      }
+    }
+    if (kind!=='su') branch(764,206,kind==='hexi'?1.05:1.5,'#453c2c');
+    g.restore();
+    if(kind==='hexi') {
+      for(const side of [1,-1]) {
+        g.save();g.translate(1024,128);g.scale(side,1);
+        g.beginPath();g.moveTo(14,-104);g.bezierCurveTo(218,-108,265,-24,330,-42);
+        g.bezierCurveTo(407,-65,353,60,320,12);stroke(gold,5);g.restore();
+      }
+    }
+  }
+  for(const y of [12,244]) {
+    g.beginPath();g.moveTo(0,y);g.lineTo(W,y);shade(green);
+  }
+  // Isolate leaf before weathering. Dark ground fissures also enter reliefNormal.
+  const rgba=g.getImageData(0,0,W,H).data;
+  const orm=fromPixels(W,H,(x,y)=>{
+    const o=4*(y*W+x), k=THREE.MathUtils.clamp((rgba[o+1]-rgba[o+2]-35)/60,0,1);
+    return [255,205-116*k,204*k];
+  },false);
+  // Keep hairline cracks out of the normal map to avoid specular scratches.
+  const t=tex(c);
+  t.userData.relief=reliefNormal(t,2.5);
+  for(let i=0;i<46;i++) {
+    const x=i*44.5,y=H*(0.5+N(i,4,2,256));
+    g.beginPath();g.moveTo(x,y);
+    for(let j=1;j<12;j++) g.lineTo(x+N(i,j,2,256)*8+j*0.75,y+2*j);
+    stroke('rgba(0,0,0,0.20)',1);
+  }
+  ageCanvas(c,{seed,desat:0.40,dark:0.89,soot:0.22,flake:0.07,gold:0.22});
+  t.userData.orm=orm;
+  return t;
 }
 
-// Eave front: 勾头/滴水 row above, red 连檐 board, then blue/green painted 椽头 (rafter ends).
-export function eaveTexture2(base = '#4a4f55') {
-  const [c, g] = canvas(512, 128);
-  g.fillStyle = '#2b2f33'; g.fillRect(0, 0, 512, 128);
-  for (let x = 0; x < 512; x += 64) {
-    g.fillStyle = base; g.beginPath(); g.arc(x + 16, 22, 15, 0, 7); g.fill();
-    g.strokeStyle = 'rgba(255,255,255,0.22)'; g.lineWidth = 2; g.beginPath(); g.arc(x + 16, 22, 9, 0, 7); g.stroke();
-    g.fillStyle = '#3a3e43'; g.beginPath(); g.moveTo(x + 34, 10); g.lineTo(x + 62, 10); g.lineTo(x + 48, 50); g.closePath(); g.fill();
-  }
-  g.fillStyle = '#8c323d'; g.fillRect(0, 56, 512, 18);        // 连檐 / 瓦口
-  for (let x = 0; x < 512; x += 32) {                          // 飞椽头 (green) and 檐椽头 (blue)
-    g.fillStyle = '#2f7a66'; g.fillRect(x + 6, 78, 18, 18);
-    g.fillStyle = '#d9bd62'; g.fillRect(x + 12, 84, 6, 6);
-    g.fillStyle = '#3a5f9a'; g.beginPath(); g.arc(x + 15, 112, 10, 0, 7); g.fill();
-    g.fillStyle = '#efe6cf'; g.beginPath(); g.arc(x + 15, 112, 4, 0, 7); g.fill();
-  }
-  ageCanvas(c, { desat: 0.25, dark: 0.9, soot: 0.22, seed: 45, gold: 0.5 });
+export function eaveTexture2(base = '#392f29') {
+  const [c,g]=canvas(64,16);
+  g.fillStyle=base; g.fillRect(0,0,64,16);
   return tex(c);
 }
 

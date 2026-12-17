@@ -7,15 +7,14 @@
 // The rotation is baked into the data (and into the backdrop UV offset) instead of using
 // scene.environmentRotation, so env light, visible sky and the sun direction can never disagree.
 //
-// Visible sky: Poly Haven's tonemapped JPG of the same HDRI (top half, 4096×1024), linearised,
-// desaturated and gain-matched to the HDR so its horizon has the same radiance as the fog colour.
-// Below the horizon the dome shows the fog colour, so the garden's haze and the sky meet seamlessly.
+// Day and dusk share calibrated linear colours with the fog and water.
+// Other looks use the gain-matched upper hemisphere of the HDRI's JPG.
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 
 const BASE = (import.meta.env?.BASE_URL || './') + 'hdri/';
 export const HDRI = {
-  day: 'kloofendal_48d_partly_cloudy_puresky',
+  day: 'kloofendal_misty_morning_puresky',
   dusk: 'belfast_sunset_puresky',
   overcast: 'kloofendal_overcast_puresky',
   night: 'qwantani_night_puresky',
@@ -96,6 +95,23 @@ function jpgStats(img) {
   return { horizon: band(58, 64), zenith: band(0, 8) };
 }
 
+// Only the sky carries the orange afterglow. Land shares its direction of light.
+export const DUSK_HORIZON = /* glsl */`
+  vec3 duskHorizon(vec3 ray, vec3 sun, vec3 mist) {
+    float facing = dot(ray.xz, normalize(sun.xz));
+    // A broad afterglow reaches the north-facing panorama (78° off the sun).
+    return mix(mist, vec3(0.65, 0.19, 0.044), 0.32 + 0.68 * smoothstep(-0.80, 0.74, facing));
+  }
+  // The opaque terrain can hide the bottom of either strip. Continue its
+  // colour across the ground at the same world radius.
+  vec3 duskLand(vec3 ray, vec3 sun, float radius) {
+    float farLayer = smoothstep(620.0, 1100.0, radius);
+    // Scene-linear values before AgX and the dusk shadow lift.
+    vec3 land = mix(vec3(0.061, 0.056, 0.067), vec3(0.114, 0.106, 0.120), farLayer);
+    return land * (1.0 + 0.075 * dot(ray.xz, normalize(sun.xz)));
+  }
+`;
+
 export function createSky(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const hdrLoader = new HDRLoader().setDataType(THREE.FloatType);
@@ -104,9 +120,10 @@ export function createSky(renderer) {
   function load(id) {
     return (cache[id] ||= Promise.all([
       hdrLoader.loadAsync(BASE + id + '_1k.hdr'),
-      texLoader.loadAsync(BASE + id + '_sky.jpg'),
+      id === HDRI.day || id === HDRI.dusk ? null : texLoader.loadAsync(BASE + id + '_sky.jpg'),
     ]).then(([hdr, jpg]) => {
       const raw = hdr.image.data.slice();
+      if (!jpg) return { hdr, raw };
       jpg.colorSpace = THREE.SRGBColorSpace; jpg.wrapS = THREE.RepeatWrapping; jpg.anisotropy = 4;
       jpg.minFilter = THREE.LinearMipmapLinearFilter; jpg.generateMipmaps = true;
       return { hdr, raw, jpg, jstats: jpgStats(jpg.image) };
@@ -114,6 +131,8 @@ export function createSky(renderer) {
   }
 
   const uniforms = {
+    uDrift: { value: 0 }, uZenith: { value: new THREE.Color() },
+    uDay: { value: false }, uDusk: { value: 0 },
     tSky: { value: null }, uOff: { value: 0 }, uGain: { value: new THREE.Color(1, 1, 1) }, uSat: { value: 0.75 },
     uFog: { value: new THREE.Color() }, uGround: { value: new THREE.Color() }, uHaze: { value: 0.5 },
     uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uMoon: { value: 0 }, uDisk: { value: 1 },
@@ -123,29 +142,70 @@ export function createSky(renderer) {
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms,
     vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w * 0.99999; }',
     fragmentShader: /* glsl */`
-      uniform sampler2D tSky; uniform float uOff, uSat, uHaze, uMoon, uDisk, uStars, uReady;
+      uniform sampler2D tSky; uniform bool uDay; uniform float uDusk, uOff, uSat, uHaze, uMoon, uDisk, uStars, uReady;
+      uniform float uDrift; uniform vec3 uZenith;
       uniform vec3 uGain, uFog, uGround, uSun, uSunCol, uFallback; varying vec3 vDir;
       float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      ${DUSK_HORIZON}
+      float layerNoise(vec3 p) {
+        vec3 i = floor(p), f = fract(p);
+        f = f*f*(3.0-2.0*f);
+        vec2 a = i.xz + i.y * vec2(37.0, 17.0);
+        vec2 b = a + vec2(37.0, 17.0);
+        vec2 x = vec2(1,0), z = vec2(0,1);
+        return mix(mix(mix(h21(a), h21(a+x), f.x), mix(h21(a+z), h21(a+x+z), f.x), f.z),
+                   mix(mix(h21(b), h21(b+x), f.x), mix(h21(b+z), h21(b+x+z), f.x), f.z), f.y);
+      }
       void main(){
         vec3 d = normalize(vDir);
         vec3 c = uFallback;
-        if (uReady > 0.5) {
+        if (uReady > 0.5 && !uDay && uDusk == 0.0) {
           float u = atan(d.z, d.x) * 0.15915494 + 0.5 - uOff;
           float v = asin(clamp(max(d.y, 0.0), 0.0, 1.0)) * 0.63661977;    // 0 horizon … 1 zenith (top-half image)
-          vec3 s = texture2D(tSky, vec2(u, max(v, 0.004))).rgb * uGain;
+          vec2 uv = vec2(u, max(v, 0.004));
+          // atan jumps by one turn. Wrap only its derivatives, keeping repeat filtering across U=0.
+          vec2 dx = dFdx(uv), dy = dFdy(uv);
+          dx.x -= floor(dx.x + 0.5); dy.x -= floor(dy.x + 0.5);
+          vec3 s = textureGrad(tSky, uv, dx, dy).rgb;
+          s *= uGain;
           float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
           c = mix(vec3(l), s, uSat);
+          c = mix(c, uFog, exp(-max(d.y, 0.0) * 14.0) * uHaze);
+        } else if (uDay) {
+          // Rotate the sampling direction, so neither the seam nor the poles slide.
+          float a = cos(uDrift), b = sin(uDrift);
+          vec3 p = d;
+          p.xz = mat2(a, b, -b, a) * p.xz;
+          p *= vec3(6.5, 26.0, 6.5);
+          // Warp the coordinates once before summing three octaves of value noise.
+          vec3 warp = vec3(layerNoise(p * 0.79 + 7.1), layerNoise(p * 0.79 - 3.6),
+                           layerNoise(p * 0.79 + 19.4));
+          p += 0.42 * (2.0 * warp - 1.0);
+          float n = 0.56 * layerNoise(p) + 0.29 * layerNoise(2.03 * p + 13.2)
+                  + 0.15 * layerNoise(4.13 * p - 8.7);
+          float cloud = smoothstep(0.36, 0.64, n);
+          float low = 1.0 - smoothstep(0.055, 0.205, d.y);
+          vec3 base = mix(uZenith, uFog, low);
+          vec3 gap = base * vec3(0.965, 0.985, 1.015);
+          vec3 veil = base * 1.06 + vec3(0.012, 0.009, 0.005);
+          c = mix(gap, veil, cloud);
+        } else if (uDusk > 0.0) {
+          vec3 horizon = duskHorizon(d, uSun, uFog);
+          // Through warm grey before blue. No narrow fog crossfade above zero.
+          vec3 mid = mix(uFog, horizon, 0.35);
+          // Foreshorten the twilight gradient as the aerial view tilts down.
+          float elevation = d.y * mix(1.0, 5.0, smoothstep(15.0, 60.0, cameraPosition.y));
+          c = mix(horizon, mid, smoothstep(0.025, 0.27, elevation));
+          c = mix(c, uZenith, smoothstep(0.055, 0.48, elevation));
+          c = mix(c, uFog, uHaze * smoothstep(0.0, 0.20, -d.y));
         }
-        // aerial haze: the lowest few degrees of sky melt into the fog colour (bright, whitish horizon)
-        float hz = exp(-max(d.y, 0.0) * 14.0) * uHaze;
-        c = mix(c, uFog, clamp(hz, 0.0, 1.0));
         float sd = dot(d, normalize(uSun));
         if (uMoon > 0.5) {
           // a small moon (≈0.9°) with a faint halo, exactly in the moonlight direction
           float disk = smoothstep(0.99986, 0.99990, sd);
           c += uSunCol * (disk * 6.0 + pow(max(sd, 0.0), 400.0) * 0.08);
         } else if (uDisk > 0.5) {
-          c += uSunCol * (smoothstep(0.99990, 0.99994, sd) * 60.0 + pow(max(sd, 0.0), 300.0) * 0.5 + pow(max(sd, 0.0), 12.0) * 0.04);
+          c += uSunCol * (smoothstep(0.99990, 0.99994, sd) * 60.0 + pow(max(sd, 0.0), 600.0) * 0.30);
         }
         if (uStars > 0.0) {
           vec2 sp = d.xz / (d.y + 1.0) * 420.0; vec2 cell = floor(sp);
@@ -153,11 +213,14 @@ export function createSky(renderer) {
           c += vec3(0.9, 0.93, 1.0) * st * uStars * (0.3 + 0.7 * h21(cell + 3.0)) * smoothstep(0.02, 0.3, d.y);
         }
         // below the horizon: the haze over the plain outside the walls
-        c = mix(c, uGround, smoothstep(0.0, -0.03, d.y));
+        if (uDusk == 0.0) {
+          c = mix(c, uGround, (1.0 - smoothstep(-0.03, 0.0, d.y)));
+        }
         gl_FragColor = vec4(c, 1.0);
       }`,
   }));
-  mesh.renderOrder = -1; mesh.frustumCulled = false; mesh.name = 'sky';
+  // Draw after opaque geometry so early depth testing skips occluded cloud samples.
+  mesh.renderOrder = 10; mesh.frustumCulled = false; mesh.name = 'sky';
 
   let envRT = null, token = 0;
   const state = { horizon: new THREE.Color(0.5, 0.55, 0.6), zenith: new THREE.Color(0.3, 0.4, 0.5), ready: false };
@@ -175,17 +238,30 @@ export function createSky(renderer) {
     // gain-match the JPG to the calibrated HDR at the horizon (per channel keeps the HDR's tint)
     // optional per-time white balance (moonlit nights read blue, not the HDRI's green airglow)
     if (opts.tint) { const tc = new THREE.Color(opts.tint); st.horizon.multiply(tc); st.zenith.multiply(tc); }
-    const jh = a.jstats.horizon, hh = st.horizon, g = opts.skyGain ?? 1;
-    uniforms.uGain.value.setRGB(hh.r / Math.max(jh.r, 1e-4) * g, hh.g / Math.max(jh.g, 1e-4) * g, hh.b / Math.max(jh.b, 1e-4) * g);
-    uniforms.tSky.value = a.jpg;
+    const g = opts.skyGain ?? 1;
+    uniforms.uDay.value = opts.id === HDRI.day;
+    if (a.jpg) {
+      const jh = a.jstats.horizon, hh = st.horizon;
+      uniforms.uGain.value.setRGB(hh.r / Math.max(jh.r, 1e-4) * g, hh.g / Math.max(jh.g, 1e-4) * g, hh.b / Math.max(jh.b, 1e-4) * g);
+    }
+    uniforms.tSky.value = a.jpg ?? null;
     uniforms.uOff.value = st.shift / st.W;
     uniforms.uReady.value = 1;
     state.horizon.copy(st.horizon).multiplyScalar(g); state.zenith.copy(st.zenith).multiplyScalar(g); state.ready = true;
+    if (opts.id === HDRI.day) {
+      state.horizon.setRGB(0.48, 0.56, 0.66);
+      state.zenith.setRGB(0.33, 0.375, 0.44);
+    } else if (opts.id === HDRI.dusk) {
+      state.horizon.setRGB(0.205, 0.167, 0.133);
+      state.zenith.setRGB(0.068, 0.102, 0.165);
+    }
+    uniforms.uZenith.value.copy(state.zenith);
     onReady?.(envRT.texture, state);
   }
-  function setLook({ sunDir, sunCol, moon, disk = true, stars, sat, haze, fog, ground }) {
+  function setLook({ sunDir, sunCol, moon, disk = true, dusk = false, stars, sat, haze, fog, ground }) {
     uniforms.uSun.value.copy(sunDir); uniforms.uSunCol.value.copy(sunCol);
     uniforms.uMoon.value = moon ? 1 : 0; uniforms.uDisk.value = disk ? 1 : 0; uniforms.uStars.value = stars || 0;
+    uniforms.uDusk.value = dusk ? 1 : 0;
     uniforms.uSat.value = sat ?? 0.75; uniforms.uHaze.value = haze ?? 0.5;
     if (fog) uniforms.uFog.value.copy(fog);
     if (ground) uniforms.uGround.value.copy(ground);

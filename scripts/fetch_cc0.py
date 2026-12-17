@@ -37,6 +37,9 @@ TEX = {  # key -> role | (role, res)
   'site/rock_face_03': ('太湖石/山石 扫描岩面 rock face', '2k'),
   'site/lichen_rock': ('石面地衣斑 lichen rock', '1k'),
   'site/mossy_rock': ('石顶/北面苔藓 mossy rock', '1k'),
+  # R10 · 水体/驳岸/地表（water-shore-ground）
+  'site/rock_boulder_dry': ('驳岸平卧块石/叠石 dry boulder', '1k'),
+  'nature/forrest_ground_01': ('树冠下裸土落叶 forest floor', '1k'),
 }
 MAPS = {'Diffuse': 'diff', 'nor_gl': 'nor', 'Rough': 'rough', 'AO': 'ao'}  # rough+ao are packed into orm.jpg by pack_orm() below
 HDRI = {  # id -> (role, res)   (A · 天空 light-sky-post)。输出 <id>_<res>.hdr（PMREM 光照）+ <id>_sky.jpg（tonemapped 上半幅缩到 4096x1024 q84，可见天空）
@@ -44,6 +47,7 @@ HDRI = {  # id -> (role, res)   (A · 天空 light-sky-post)。输出 <id>_<res>
   'belfast_sunset_puresky': ('暮 sunset sky', '1k'),
   'kloofendal_overcast_puresky': ('雨/雪 overcast sky', '1k'),
   'qwantani_night_puresky': ('月夜/元宵 night sky', '1k'),
+  'kloofendal_misty_morning_puresky': ('昼 薄云遮日 misty overcast morning sky', '1k'),
 }
 def split(v, dflt='2k'): return (v, dflt) if isinstance(v, str) else (v[0], v[1])
 def api_id(key): return key.split('/')[-1]

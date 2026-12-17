@@ -8,7 +8,8 @@
  "settleMs": 1200,
  "fpsSampleMs": 2000,
  "fpsBudget": 30,
- "_coords": "x 向东，z 向南，y 向上；园界 x∈[-180,180] z∈[-150,150]；景点坐标见 web/src/layout.json。viewpoint 可用 {place, dist} 交给 __dgy.viewFor，或用 {pos:[x,y,z], target:[x,y,z]}。time 可写下标 (0 昼, 1 暮, 2 月夜) 或名称（若 __dgy.setTimeByName 存在，如 '元宵'）。",
+ "_coords": "x 向东，z 向南，y 向上；园界 x∈[-180,180] z∈[-150,150]；景点坐标见 web/src/layout.json。viewpoint 可用 {place, dist} 交给 __dgy.viewFor，或用 {pos:[x,y,z], target:[x,y,z]}。walk 为 true 时 pos 和 target 的 y 均相对落脚地面。time 可写下标 (0 昼, 1 暮, 2 元宵, 3 雪, 4 雨, 5 月夜) 或名称（若 __dgy.setTimeByName 存在，如 '元宵'）。",
+ "_exposure": "昼景按 __dgy.stats() 验收正门、正殿、沁芳亭和所有 w_* 步行机位。sRGB 亮度 p5 28–50，p50 105–135，p95 195–230，平均饱和度 0.17–0.24，取代 LOOK.md 的 p5≥40。雨景 p5≥8，p50 45–70。",
  "viewpoints": [
   {
    "id": "overview",
@@ -590,7 +591,18 @@
     30.6
    ],
    "spot": "luxue"
-  }
+  },
+  {"id": "w_gate_in", "label": "正门内望翠嶂", "spot": "walk", "walk": true, "pos": [0, 1.62, 141], "target": [0, 3, 100]},
+  {"id": "w_xiaoxiang_gate", "label": "潇湘馆门前", "spot": "walk", "walk": true, "pos": [-58, 1.62, 74], "target": [-58, 2.5, 56]},
+  {"id": "w_xiaoxiang_court", "label": "潇湘馆庭中", "spot": "walk", "walk": true, "pos": [-52, 1.62, 62], "target": [-64, 2.2, 56]},
+  {"id": "w_hengwu_gate", "label": "蘅芜苑门前", "spot": "walk", "walk": true, "pos": [-112, 1.62, -86], "target": [-112, 3, -104]},
+  {"id": "w_zhengdian", "label": "正殿台阶前", "spot": "walk", "walk": true, "pos": [10, 1.62, -96], "target": [10, 5, -116]},
+  {"id": "w_pond_bank", "label": "池岸望藕香榭", "spot": "walk", "walk": true, "pos": [14, 1.62, 0], "target": [-26, 2, -36]},
+  {"id": "w_pond_bank_walk", "label": "池岸望藕香榭", "spot": "walk", "walk": true, "pos": [14, 1.62, 0], "target": [-26, 2, -36]},
+  {"id": "w_willow", "label": "柳荫下望桥", "spot": "walk", "walk": true, "pos": [8, 1.62, 44], "target": [4, 2, 20]},
+  {"id": "w_road_tree", "label": "园路树下", "spot": "walk", "walk": true, "pos": [40, 1.62, 112], "target": [70, 2, 100]},
+  {"id": "w_yihong_court", "label": "怡红院庭中", "spot": "walk", "walk": true, "pos": [98, 1.62, 92], "target": [98, 3, 74]},
+  {"id": "w_daoxiang", "label": "稻香村前", "spot": "walk", "walk": true, "pos": [-122, 1.62, 44], "target": [-122, 2, 18]}
  ],
  "checklists": {
   "global": [
