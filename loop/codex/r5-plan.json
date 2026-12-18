@@ -1,0 +1,276 @@
+{
+ "baseline_run": "/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708",
+ "diagnosis": "基线：loop/runs/20261218-123708（提交 d4351c6，59 个视点，0 错误）。本轮评分 5.3→5.6。全园俯瞰和墙外是真实改善，脊端、连檐、院心色差、暮色倒影也修好了。差距按对观感的影响排序：\n\n1. 画面有两套「看法」。main.js:1729–1738 按相机高度把曝光乘到 1.52–1.94 倍，并切换调色曲线、雾距、草色和水色。俯瞰的 p50 和饱和度是靠这个开关达标的，代价是 8–55 m 的约 20 个景点机位发白（zhengmen p50 158，屋面 #aeaeae，而人眼高度同一屋面是 #7c7e7e）。人眼高度草地仍是 #242d1c–#393f26。参考片从航拍到近景是同一套曝光和颜色。\n2. 屋面在 20 m 以外瓦垄消失，变成带随机亮条的平板；近看筒瓦像镀锌管。参考 y05、y08 的灰瓦远看有细密垄线，近看有逐片色差和积尘。\n3. 水面俯瞰：溪流全黑，池面有斜条，ouxiang 没有倒影。\n4. 柳树改细后太稀，失去体量；暮色树冠是同一个无彩灰。\n5. 墙外民居是比园内厅堂还大的白盒，田块硬边，墙外树林发粉。\n6. 铺地色差成矩形块，蘅芜苑院心近白；假山是海绵噪声灰泥；墙根返潮带和牌坊雨痕仍看不清。\n7. 雪屋面发蓝；绿柱仍是青绿。\n\n对上轮分包的修正：验收只写了绝对数值，Codex 用高度开关凑到了数。这次 one-look-tone 包明确禁止任何随相机高度变化的曝光、曲线、雾距和颜色，并加一条「同一屋面在高低两个机位亮度差 ≤ 14」的验收。其余三个包在各自副本里看到的仍是带开关的画面，所以它们在相机高于 8 m 的机位只用同图内的相对指标，绝对颜色只在低于 8 m 的机位量。地表着色器仍是 16 个采样器满额，禁止再加。\n\nCodex 自定标准里仍没做到的：LOOK.md 的 p50 110–140 在人眼高度多数镜头没达到（w_road_tree 63、w_willow 91、w_pond_bank 99）；plan_v3 的 L1、L2、L3、L5、L6、L7 仍未落到 layout.json。\n\n未入包：方位修订、室内、人物重做。\n\n帧率：全局 51.3→37.3、最低 32，测量时负载 5.4–9.1，不能下结论。下一轮整合前要在负载 < 4 时对 cuizhang、w_gate_in、zhedai 做基线副本与合入版的 A/B。\n\n清理：本次评审的临时拼图目录 /private/tmp/claude-501/s/495321936818/scratchpad/r4crit/ 已删除，没有新增跑图，除 r4-critique.md 外没有写别的文件。会话临时目录里还留着整合者的 /private/tmp/claude-501/s/495321936818/scratchpad/dgy/backup-r4/ 和一个不是我建的 /private/tmp/claude-501/s/495321936818/scratchpad/compare/（合计 3.4 MB），我没有动；第 4 轮已提交为 d4351c6，backup-r4 可以由整合者删掉。可读版在 /Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/codex/r4-critique.md。",
+ "issues": [
+  {
+   "id": "C01",
+   "severity": "P0",
+   "where": "zhengmen、zhengdian、xiaoxiang、ouxiang 等约 20 个 place 机位；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/zhengmen.png、zhengdian.png、xiaoxiang.png",
+   "problem": "相机升到 8 m 以上画面整体发白：zhengmen p50 158、p5 66，屋面 #aeaeae（人眼高度同一屋面 #7c7e7e），广场 #c0bcb5，草地 #677455 像蒙了一层奶；xiaoxiang 竹林成灰白绿 #69745e。飞行模式里从 8 m 升到 23 m 曝光会接近翻倍。",
+   "violates": "LOOK.md 的 p50 110–140、灰瓦受光 #8c8c92；参考 y05 与 y11 从近景到航拍是同一套曝光，暗部一直在。上轮验收数字是靠这个开关达到的。",
+   "cause": "web/src/main.js:1729–1738：aerial=smoothstep(pos.y,8,23)，toneMappingExposure 乘 (1+0.52*dayAerial+0.42*midHeight)，scene.fog.far 乘 (1−0.94*aerial)；main.js:1276–1296 dayKnots 另有一列高空曲线；terrain.js:831–836、grass.js:330–332、water.js:399/508 按 uDayAerial 换颜色。"
+  },
+  {
+   "id": "C02",
+   "severity": "P0",
+   "where": "zhengdian_front、w_zhengdian、paifang、ouxiang、zhengmen；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/zhengdian_front.png、w_zhengdian.png",
+   "problem": "20 m 以外屋面瓦垄淡掉，成一块浅灰平板，上面有几道从脊到檐的随机亮条，像划过的铁皮屋顶。上轮同机位还能看到垄线。",
+   "violates": "上轮验收「远处屋面没有摩尔纹，也不是均匀平板」；参考 y05 远处灰瓦仍有细密均匀垄线和成片色差。",
+   "cause": "web/src/arch.js:158–217：detailK=smoothstep(8,18,pitchPx) 使每垄不足 8 像素时 rollVisibility 只剩 0.36；strip=awH(row) 让每一垄整条乘 ±15%（stripK*0.30），垄线淡掉后只剩这些整条亮暗。"
+  },
+  {
+   "id": "C03",
+   "severity": "P0",
+   "where": "overview、daoxiang、plan_top、ouxiang；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/overview.png、daoxiang.png、plan_top.png、ouxiang.png",
+   "problem": "溪流从上面看是一条近黑的带子；plan_top 池面有一道斜的深色宽条；ouxiang 水面是不透明奶青色，藕香榭和曲桥的倒影没了（上轮有）。",
+   "violates": "上轮验收「离岸处暗、湖心亮的过渡，能看到岸树倒影」；参考 y10、y11 水面从岸荫到天光连续过渡，建筑有柔和倒影。",
+   "cause": "web/src/water.js:485–488 俯瞰时离岸 2.85–3.85 m 以内压到 shoreTint vec3(0.004,0.008,0.005)，溪宽只有 4–6 m；water.js:499 lanes 幅度 0.98；water.js:452 把反射射线压平 86%；web/src/main.js:1514 相机高于 28 m 时倒影里隐藏植被和岸石。"
+  },
+  {
+   "id": "C04",
+   "severity": "P1",
+   "where": "w_pond_bank、w_willow、qinfangting_eye；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/w_pond_bank.png",
+   "problem": "柳丝改细后没有加密，w_pond_bank 前景柳冠框内柳叶像素只占 8%，是几根虚线，透出整片天；中景柳树也成了稀疏的线团。颜色 #515b3c 没问题。",
+   "violates": "参考 y08 垂柳是千丝成幕，有体量和自阴影；上轮目标「连续的细枝密叶」。",
+   "cause": "web/src/flora.js:1219–1300 willowTemplate 的垂条数量和每条叶卡宽度；flora.js:1089 strandMaterial 的 alpha 阈值 smoothstep(0.25,0.85) 在远处把细条削没。"
+  },
+  {
+   "id": "C05",
+   "severity": "P1",
+   "where": "paifang、zhengmen_eye、yihong_in、roof_close；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/paifang.png、roof_close.png",
+   "problem": "铺地的深色是几块砖连成的矩形片，像潮湿的迷彩格；蘅芜苑院心 #c9c4bc 接近白色，带灰色云纹，像大理石。",
+   "violates": "LOOK.md 院心硬铺装、全面做旧；参考 y05 每块石板各有色差，水渍和磨损不按砖缝走。",
+   "cause": "web/src/pbr.js:448–535 joints 分支：低频斑按砖格取整后成块；court 材质的底色乘子在浅色院子里过高。"
+  },
+  {
+   "id": "C06",
+   "severity": "P1",
+   "where": "overview、overview_n、zhengdian、plan_top；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/overview.png、zhengdian.png",
+   "problem": "墙外民居是成排的白墙灰顶大盒子（墙 #dcdbdd），个头比园内厅堂大；田块是硬边纯色拼图；墙外树林 #7b8569 比园内同图树冠 #5c6547 浅很多，贴墙就像蒙了粉。",
+   "violates": "参考 y11 远岸村落是低矮深色屋顶藏在树里，远林随距离逐渐变淡；上轮目标「墙外树冠不比园内树大」的同类要求。",
+   "cause": "web/src/backdrop.js:89–105 houseGeometry 墙色 #c4b9a6；backdrop.js:484–486 屋高乘 9、进深乘 8；backdrop.js:359–366 outerAir 从 90 m 起就去色；flora.js:2002–2008 墙外树冠固定成 vec3(0.074,0.099,0.047)；web/src/terrain.js:840–858 田块无边缘过渡。"
+  },
+  {
+   "id": "C07",
+   "severity": "P1",
+   "where": "w_willow、w_road_tree、rock_close、wall_base；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/w_road_tree.png",
+   "problem": "人眼高度草地是发暗的灰橄榄色 #242d1c–#393f26，亮度 32–70；同一片草在俯瞰里是 #586146。w_road_tree p50 只有 63。",
+   "violates": "LOOK.md p50 110–140；上轮草地目标 #4d5a36–#5e6b42 只在俯瞰达到。",
+   "cause": "web/src/terrain.js:262–268 地表基色偏暗；terrain.js:831–836 和 web/src/grass.js:325–332 只在 uDayAerial>0 时换成亮一档的颜色。"
+  },
+  {
+   "id": "C08",
+   "severity": "P1",
+   "where": "snow_longcui；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/snow_longcui.png",
+   "problem": "屋面雪 #adbac5 发蓝（R−B −24），地面雪是中性的 #acadae；垄线是等距蓝条，像彩钢瓦；檐口白边像塑料包条。",
+   "violates": "上轮验收「屋面雪上能看出垄线起伏，有雪檐厚度」只做到一半；LOOK.md 雪景色板。",
+   "cause": "web/src/snow.js:8 snowAlbedo vec3(0.776,0.807,0.839)；snow.js:127 冷暖偏移；屋面雪沿用瓦垄明暗全幅。"
+  },
+  {
+   "id": "C09",
+   "severity": "P1",
+   "where": "dusk；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/dusk.png",
+   "problem": "暮色里所有树冠是同一个无彩灰 #1f2021，像烧过的灰；墙外林带是一排硬边黑团，和后面柔和的远山脱节。",
+   "violates": "上轮目标「暗剪影」做过头；参考 y12 暮色俯瞰树冠是带绿的深色，随距离变淡。",
+   "cause": "web/src/flora.js:2015–2021 uCrownDusk 把树冠直接写成 vec3(0.0035,0.0037,0.004)+0.22*min(rgb,0.006)；web/src/backdrop.js:360 暮色雾从 175 m 才起。"
+  },
+  {
+   "id": "C10",
+   "severity": "P1",
+   "where": "rock_close、cuizhang、zhedai；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/rock_close.png、cuizhang.png",
+   "problem": "假山表面是均匀的海绵状噪声，像喷了砂浆的灰泥团，没有太湖石的孔洞、竖向沟槽和横向层理；颜色偏冷 #71756b。",
+   "violates": "参考 y08 驳岸石是暖灰赭色，有明确的块面和裂隙；yuanwen_spec 的「白石崚嶒、苔藓成斑」。",
+   "cause": "web/src/rocks.js 石面着色：本轮恢复的颗粒是各向同性高频噪声，没有孔洞和方向性；基色偏冷。"
+  },
+  {
+   "id": "C11",
+   "severity": "P1",
+   "where": "roof_close、xiaoxiang_in；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/roof_close.png",
+   "problem": "近看筒瓦顶是银灰色高光带，一根根像镀锌管，没有逐片接缝错位和色差；游廊柱仍是高饱和青绿色。",
+   "violates": "LOOK.md 灰瓦和绿柱色板；参考 y08 灰瓦有逐片深浅、积尘，绿柱是发暗的橄榄绿。",
+   "cause": "web/src/arch.js:103–111 clayShoulder 和 matteClay 的高光处理；arch.js:186–224 逐片 fired 只有 ±4%；arch.js:613 columnGreen 的 lacquerGreen 底色。"
+  },
+  {
+   "id": "C12",
+   "severity": "P2",
+   "where": "wall_base、paifang；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/wall_base.png、paifang.png",
+   "problem": "粉墙与虎皮石墙脚交界处的返潮暗带几乎看不出；牌坊柱身雨痕很淡。",
+   "violates": "上轮验收「墙根有暗带」「能指出不等宽的雨痕、柱脚泥污」。",
+   "cause": "web/src/pbr.js:425–429 返潮带只在 grime 分支、幅度被 side 压低；web/src/places/axis.js:554 起的雨痕系数。"
+  },
+  {
+   "id": "C13",
+   "severity": "P2",
+   "where": "night、yuanxiao；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/yuanxiao.png",
+   "problem": "相机静止且高于 28 m 的夜景，水面倒影停在缓存帧，灯笼倒影不更新。",
+   "violates": "R9 README「仍影响真实感的地方」里的倒影一项。",
+   "cause": "web/src/main.js:1500 animateMirror 只在 camH<28 时成立。"
+  },
+  {
+   "id": "C14",
+   "severity": "P2",
+   "where": "cuizhang、w_gate_in、zhedai；/Users/bin/Project/project/soft/tool/explore/project/DaGuanYuan/loop/runs/20261218-123708/manifest.json",
+   "problem": "全局帧率 51.3→37.3，最低 32；三角形和绘制调用没变。测量时负载 5.4–9.1，无法确认原因。",
+   "violates": "护栏 fps ≥ config.fpsBudget（30），余量只剩 2。",
+   "cause": "未确认。候选是 arch.js 瓦垄的多次 fwidth、pbr.js 铺地斑、water.js 新增的分支；需要空闲时 A/B。"
+  },
+  {
+   "id": "C15",
+   "severity": "P2",
+   "where": "全局；research/layout.json",
+   "problem": "plan_v3 的方位修订 L1、L2、L3、L5、L6、L7 仍未落到 layout.json；室内和人物未重做。",
+   "violates": "research/plan_v3.md 方位修订一节。",
+   "cause": "连续四轮未入包。"
+  }
+ ],
+ "packages": [
+  {
+   "id": "one-look-tone",
+   "title": "取消按相机高度切换曝光和颜色，草地、水面、田块在任何高度是同一套颜色；溪流不黑，俯瞰有倒影",
+   "issue_ids": [
+    "C01",
+    "C03",
+    "C07",
+    "C13"
+   ],
+   "owned_files": [
+    "web/src/main.js",
+    "web/src/terrain.js",
+    "web/src/grass.js",
+    "web/src/water.js"
+   ],
+   "codex_brief": "目标：整座园子只有一套曝光和一套颜色。现在相机一过 8 m，曝光最多乘 1.94，调色曲线、雾、草色、水色全换，俯瞰的数字是这样凑出来的，中高机位因此发白。这次把开关拿掉，把颜色在材质本身改对。\n\n参考帧：research/ref_video/ymy/y05.jpg（近景）、y10.jpg、y11.jpg（航拍，暗部仍在，水面有柔和倒影）。基线图：loop/runs/20261218-123708/ 下的 zhengmen.png、zhengmen_eye.png、overview.png、daoxiang.png、plan_top.png、ouxiang.png、w_road_tree.png。\n\n要改的：\n1. main.js:1729–1738。删除 toneMappingExposure 里的 (1 + 0.52*dayAerial + 0.42*midHeight)；曝光只由 weather.exp 和室内适应决定。scene.fog.far 不再乘 (1−0.94*aerial)。白天 weather.exp 保持 1.10，可在 ±5% 内调，不许更多（别的包按这个曝光验收）。\n2. main.js:1276–1296。dayKnots 的高空两列删掉或令其等于人眼两列，dayTone 不再随 uAerial 变。1320 行的 sk*=mix(1,0.94,uAerial) 和 1336 行的 (1−uAerial) 一并去掉。\n3. terrain.js:831–836、grass.js:254、330–332。草、土、苔的颜色不再按 uDayAerial 混合；把现在「高空」那一档作为起点，在所有高度使用，再把草地反照率调到：w_road_tree 草地中位 #46512f–#566138，overview 同一片草 #4d5a36–#5e6b42，两个机位逐通道差 ≤ 14。草叶和地表仍要看不出两种颜色。terrain.js:282–298 的三种区（草、树下土、苔）在所有高度都生效，人眼高度树脚要能看到土。\n4. water.js:399、403、448、452、467–468、485–488、499、508。水色、菲涅尔、岸荫宽度都不再依赖 uDayAerial。岸荫带宽取 min(1.2 m, 0.3×该处水面半宽)，vBank 不够用就在现有岸距场上算，不许加采样器；shoreTint 不低于 vec3(0.012,0.022,0.015)。lanes 幅度从 0.98 降到 ≤ 0.25。反射射线不再压平。\n5. main.js:1514。相机高于 28 m 时倒影里仍保留建筑和乔木（可以只保留建筑、桥、乔木远档，隐藏草和灌木来省开销），ouxiang 要能看到藕香榭和曲桥的倒影。\n6. terrain.js:840–858 墙外田块。相邻田块交界用 1.5–3 m 宽、被噪声扭过的过渡，不要直线硬边；相邻田块亮度差 ≤ 18；田块内部加 20–40 m 尺度 ±8% 的深浅，垄沟行在 250 m 内可见；整体往灰绿收，饱和度 ≤ 0.22。\n7. main.js:1500。相机高于 28 m 的夜景，倒影在时辰或灯光变化后重拍一次，之后每 2 秒重拍一次。\n8. 做完以后 overview 的 p50 会比现在低，这是允许的，不许用任何随高度、俯角或视点 id 变化的量去补。\n\n禁止：任何以 camera.position.y、俯角、视点名为输入的曝光、曲线、雾距、饱和度或颜色变化（uAerial、uDayAerial 两个 uniform 最好删除）；给地表着色器加采样器（已满 16 个）；改 TIMES 里暮、雪、雨、夜的参数；改 owned_files 以外的文件；git commit。\n\n帧率：改完在 uptime 1 分钟负载 < 4 时跑 node loop/run.mjs --only cuizhang,w_gate_in,zhedai,overview，和未改的基线副本交替各跑两次，把四组数写进回复。",
+   "main_js_hooks": "本包拥有 main.js，无需其他包接线。",
+   "cc0_assets": "",
+   "verify_views": [
+    "zhengmen",
+    "zhengmen_eye",
+    "zhengdian",
+    "zhengdian_front",
+    "xiaoxiang",
+    "ouxiang",
+    "yihong",
+    "overview",
+    "overview_n",
+    "plan_top",
+    "daoxiang",
+    "huajing",
+    "w_road_tree",
+    "w_willow",
+    "w_pond_bank",
+    "qinfangting_eye",
+    "dusk",
+    "night",
+    "yuanxiao",
+    "snow_longcui",
+    "rain_pond"
+   ],
+   "acceptance": "代码里搜不到以相机高度为输入的曝光、调色或颜色分支。同一屋面两个机位：zhengmen 屋面中位与 zhengmen_eye 屋面中位亮度差 ≤ 14；zhengdian 广场中位与 zhengdian_front 广场中位亮度差 ≤ 14。zhengmen、zhengdian、xiaoxiang、ouxiang、yihong：p5 ≤ 45，p50 95–135，画面里有接近黑的暗部。overview、overview_n、plan_top：饱和度 0.20–0.28，p50 90–125。草地：w_road_tree 中位 #46512f–#566138，overview #4d5a36–#5e6b42，逐通道差 ≤ 14；w_road_tree p50 ≥ 75。水：overview、daoxiang 溪流中位亮度 ≥ 45 且不低于湖心的 0.55 倍；plan_top 池面没有贯穿的斜条；ouxiang 能指出藕香榭和曲桥的倒影；w_pond_bank 开阔水面仍在 #4f6358–#66786c。overview 墙外相邻田块没有直线硬边。dusk、night、yuanxiao、雪、雨的 p50 相对基线变化 ≤ 8。控制台 0 错误，无 texture units 警告；node loop/guide.mjs 缺失 0、阻挡 0；三角形 ≤ 基线 1.05 倍；负载 < 4 时 fps ≥ 30。"
+  },
+  {
+   "id": "roof-tile",
+   "title": "中距离屋面保住垄线、去掉整条亮暗；近看筒瓦去金属感加逐片色差；雪屋面不发蓝；绿柱改暗橄榄绿",
+   "issue_ids": [
+    "C02",
+    "C08",
+    "C11"
+   ],
+   "owned_files": [
+    "web/src/arch.js",
+    "web/src/snow.js"
+   ],
+   "codex_brief": "目标：灰瓦屋面在 5 m、30 m、80 m 三个距离都像参考片的灰瓦。现在近看像镀锌管，20 m 外像带划痕的铁皮。\n\n参考帧：research/ref_video/ymy/y05.jpg（30–60 m 外的屋面仍有细密均匀垄线，整片有深浅斑）、y08.jpg（近景瓦面逐片深浅、脊下和檐口积尘发暗，绿柱是暗橄榄绿）。基线图：loop/runs/20261218-123708/ 下的 zhengdian_front.png、w_zhengdian.png、paifang.png、roof_close.png、ouxiang.png、snow_longcui.png、rain_zhengmen.png。\n\n要改的：\n1. arch.js:158–217 垄线随距离的处理。每垄 ≥ 3 像素时保留筒瓦亮、瓦沟暗的基频明暗（rollTone 的 cos 项），3–8 像素区间幅度不低于 0.20；只在 3 → 1.5 像素之间淡出，防摩尔纹；1.5 像素以下并入均值，均值要和有垄线时的平均亮度一致，不许变亮。\n2. arch.js:214–217 的 strip。不要让一垄从脊到檐整条同亮同暗：幅度降到 ≤ 0.06，并沿坡向用 2–4 m 的噪声调制。把省下的变化给成片的斑：1–3 m 尺度、占 20–30% 面积、亮度 −10% 到 −16% 的旧瓦片区，脊下 0.6 m 和檐口 0.5 m 各一条积尘或返潮的暗带（−8% 到 −12%），R−B 偏移不超过 +4。\n3. 加横向瓦层：每 0.28–0.32 m 一道搭接线，近看是 2 cm 暗缝，20–40 m 处成为 3–5% 的细横纹，再远淡出。相邻垄的搭接线错开。\n4. arch.js:103–111、186–224 近景。筒瓦顶不要出现连续的亮带：受光筒瓦顶中位 ≤ #9a9c9e，筒瓦顶与瓦沟亮度比 1.5–1.9，瓦沟不纯黑。逐片烧色差从 ±4% 提到 ±9%，约 6% 的瓦片略偏暖或偏深；每片端头有 1–2 mm 的暗接缝和轻微错位。高光保持哑光。\n5. snow.js:8、127。雪的反照率改成中性，屋面受光雪 R−B 在 −10 到 0，背阴雪 R−B ≥ −18，屋面雪亮度不低于同图地面雪。屋面雪盖住瓦沟：垄线只留 ≤ 6% 的柔和起伏，不是等距条纹。檐口雪檐做成 6–10 cm 厚、下缘不齐的圆唇，不要一条等宽白边。\n6. arch.js:613 columnGreen。绿柱改成做旧的暗橄榄绿，受光面中位 #3c5244–#4a6050，饱和度 ≤ 0.32，柱脚 0.4 m 发暗发灰，不反光。\n7. 雨景（rain_zhengmen）屋面也要能看到垄线，湿瓦只在掠射角有一点天光。\n\n注意：你的副本里 main.js 仍会在相机高于 8 m 时加曝光（另一个包在删），所以绝对颜色只在相机低于 8 m 的机位量：zhengmen_eye、w_zhengdian、zhengdian_front、paifang、yihong_in、qinfangting_eye、xiaoxiang_in。zhengdian、ouxiang、zhengmen 这些高机位只看结构：垄线是否可见、有没有整条亮暗、有没有摩尔纹。\n\n禁止：改 owned_files 以外的文件；新增贴图；恢复高出正脊的大吻或亮红连檐；三角形超过基线 1.05 倍；git commit。片元着色器里 fwidth 调用数不要比现在多，能合并就合并（上轮帧率掉了 14，瓦面着色是嫌疑之一）。",
+   "main_js_hooks": "无。",
+   "cc0_assets": "",
+   "verify_views": [
+    "zhengdian_front",
+    "w_zhengdian",
+    "paifang",
+    "zhengmen_eye",
+    "yihong_in",
+    "qinfangting_eye",
+    "xiaoxiang_in",
+    "roof_close",
+    "ouxiang",
+    "zhengdian",
+    "zhengmen",
+    "bamboo_close",
+    "snow_longcui",
+    "rain_zhengmen",
+    "rain_court",
+    "overview"
+   ],
+   "acceptance": "zhengdian_front、w_zhengdian、paifang：正殿屋面能数出垄线，没有从脊到檐的整条亮带或暗带，没有摩尔纹；屋面内能指出至少两处成片的深浅斑和檐口暗带。zhengmen_eye 受光屋面中位仍在 #74777a–#8c8c92，yihong_in 背阴屋面 #44474a–#55585b，R−B 在 −6 到 +4。zhengdian、ouxiang、zhengmen：屋面仍能看出垄线方向的细纹，不是平板。roof_close：筒瓦顶没有连续高光带，受光筒瓦顶中位 ≤ #9a9c9e，顶与沟亮度比 1.5–1.9，能数出逐片接缝，相邻瓦片有可见色差；绿柱受光面 #3c5244–#4a6050。snow_longcui：屋面雪 R−B 在 −10 到 0，亮度不低于地面雪，垄线是柔和起伏，檐口雪唇下缘不齐。rain_zhengmen：屋面有垄线。脊端和连檐保持本轮状态。控制台 0 错误；三角形 ≤ 基线 1.05 倍；负载 < 4 时 fps ≥ 30，roof_close 和 zhengdian_front 不低于基线同负载读数的 0.95 倍。"
+  },
+  {
+   "id": "paving-stone-rock",
+   "title": "铺地色差改成逐块加不按砖缝走的水渍，蘅芜苑院心压暗；假山做出孔洞沟槽层理并转暖；墙根返潮带和牌坊雨痕做到看得见",
+   "issue_ids": [
+    "C05",
+    "C10",
+    "C12"
+   ],
+   "owned_files": [
+    "web/src/pbr.js",
+    "web/src/rocks.js",
+    "web/src/places/axis.js"
+   ],
+   "codex_brief": "目标：石头类表面从「有噪声」做到「有成因」。铺地的深浅要像一块块不同的石板加上雨水留下的渍；假山要像太湖石；墙根和牌坊要看得出水走过的痕迹。\n\n参考帧：research/ref_video/ymy/y05.jpg（广场石板：每块各有深浅，接缝细，檐下和墙根发暗，中间走道略亮）、y08.jpg（岸石：暖灰赭色，块面分明，缝里有苔）、y02.jpg 和 y03.jpg（汉白玉的雨痕和积尘）。基线图：loop/runs/20261218-123708/ 下的 paifang.png、zhengmen_eye.png、yihong_in.png、roof_close.png、rock_close.png、cuizhang.png、wall_base.png。\n\n要改的：\n1. pbr.js:448–535 铺地。现在的深色是若干块砖连成的矩形片。改成三层：(a) 逐块随机色差，每块独立，幅度 ±5%，另有约 8% 的石板更深或偏暖（换过的石板）；(b) 连续的低频水渍，2–6 m 尺度，边界不跟砖缝，幅度 ±7%；(c) 位置相关：墙根和台基根 0.5 m 内 −10% 到 −14%，檐口滴水线下一条 0.3 m 宽的暗带，院子中轴走道 +4% 的磨亮。相邻几块同时变深成一片的情况不应再出现。缝里靠北墙和背阴处带一点苔绿。\n2. 蘅芜苑等浅色院心（roof_close 里的 court 材质）底色压下来：受光中位 #8f8b85–#a09c96，不要白底灰云的大理石感。\n3. rocks.js 假山。把均匀的海绵噪声幅度减半，换成有方向的结构：(a) 孔洞和凹坑，3–12 cm，深色，密度不均，集中在竖直面；(b) 陡面上的竖向溶蚀沟，宽窄不一、有断续，不是等宽竖线；(c) 2–4 道横向层理裂隙，略有起伏。顶面积尘偏浅偏暖，悬挑下面和洞内明显发暗，缝里有苔。基色从冷灰 #71756b 转到暖灰，受光面中位 #7a766a–#8a8474，R−B 在 +8 到 +18。\n4. pbr.js:425–429 墙根返潮带。粉墙底部 0.3–0.5 m 做出一条上缘起伏的暗带，亮度 −12% 到 −18%，略带灰绿；虎皮石墙脚最下面 0.25 m 发暗带苔，和草地交界处有接触阴影。\n5. places/axis.js:554 起的牌坊雨痕。每根柱的受光面要有 3–5 道不等宽、不等长、从柱头或额枋下沿起的雨痕，对比 8–14%；柱脚 0.3 m 泥污；受光面 p95 ≤ 222。\n6. 雨景湿铺地（rain_zhengmen、rain_court）要能看到砖缝，缝是积水的暗线。\n\n注意：你的副本里 main.js 仍会在相机高于 8 m 时加曝光（另一个包在删）。绝对颜色只在相机低于 8 m 的机位量（paifang、zhengmen_eye、yihong_in、w_zhengdian、wall_base、rock_close、cuizhang），roof_close（10.5 m）的读数按除以 1.04 估。\n\n禁止：改 owned_files 以外的文件；给铺地或地表着色器加采样器；新增贴图使 web/public/tex 超过 60 MB；恢复假山上的等宽竖线；让广场回到 p50 > 136；git commit。铺地着色器的噪声采样次数不要比现在多（上轮帧率掉了 14，铺地斑是嫌疑之一），能复用已有的噪声就复用。",
+   "main_js_hooks": "无。",
+   "cc0_assets": "",
+   "verify_views": [
+    "paifang",
+    "zhengmen_eye",
+    "yihong_in",
+    "w_zhengdian",
+    "zhengdian_front",
+    "roof_close",
+    "w_yihong_court",
+    "wall_base",
+    "rock_close",
+    "cuizhang",
+    "zhedai",
+    "w_pond_bank",
+    "rain_zhengmen",
+    "rain_court",
+    "snow_longcui"
+   ],
+   "acceptance": "paifang、zhengmen_eye、yihong_in：能数出砖缝；深浅以单块石板为单位，找不到三块以上连成矩形的同色深片；能指出不跟砖缝走的水渍、墙根暗带和檐下滴水线。paifang p50 ≤ 136，广场中位 #84817b–#8e8b85，p95/p5 1.4–1.6；yihong_in 院子亮度 p75−p25 ≥ 16。roof_close 院心中位 #8f8b85–#a09c96（读数除以 1.04 后）。paifang 每根柱能指出 3 道以上不等宽雨痕和柱脚泥污，受光面 p95 ≤ 222。wall_base：粉墙底部能指出一条上缘起伏的暗带，亮度比上方墙面低 12% 以上。rock_close、cuizhang：能指出孔洞、竖向沟槽、横向层理三种特征，没有等宽竖线，没有均匀的海绵颗粒；受光面中位 #7a766a–#8a8474，R−B +8 到 +18；洞内和悬挑下明显更暗。rain_zhengmen 湿铺地有反光，能看到砖缝。控制台 0 错误；web/public/tex ≤ 60 MB；三角形 ≤ 基线 1.05 倍；负载 < 4 时 fps ≥ 30，cuizhang 不低于基线同负载读数的 0.95 倍。"
+  },
+  {
+   "id": "flora-backdrop",
+   "title": "柳树加密恢复体量；暮色树冠留绿并分远近；墙外民居缩小压暗藏进树里，墙外树林不再发粉",
+   "issue_ids": [
+    "C04",
+    "C06",
+    "C09"
+   ],
+   "owned_files": [
+    "web/src/flora.js",
+    "web/src/backdrop.js"
+   ],
+   "codex_brief": "目标：柳要成幕，暮色的树要是树，墙外的村子要像远处的村子而不是模型盒子。\n\n参考帧：research/ref_video/ymy/y08.jpg（左侧垂柳：枝条密到成幕，有自阴影，透光处才见天）、y11.jpg（远岸：低矮深色屋顶半藏在树里，树林随距离逐渐变淡变灰）、y12.jpg（暮色俯瞰：树冠是带绿的深色）。基线图：loop/runs/20261218-123708/ 下的 w_pond_bank.png、w_willow.png、dusk.png、overview.png、overview_n.png、zhengdian.png、plan_top.png。\n\n要改的：\n1. flora.js:1219–1300 willowTemplate。垂条数量提到现在的 1.8–2.2 倍，每条的叶片宽度乘 1.3，垂条长短不一（最长到离地 0.6–1.2 m），外层稀、内层密。树冠内侧垂条压暗 25–35% 做出自阴影。颜色保持 #4a5230–#5a6238。flora.js:1089 的 alpha 阈值在远处放宽，垂条屏幕宽度不足 1.5 像素时用透明度补偿，不要断成虚线。\n2. 叶卡总量要守住：柳树加密的开销从别处省（远档柳用更少的卡、更宽的贴图条），三角形总量 ≤ 基线 1.10 倍。\n3. flora.js:2015–2021 暮色树冠。不要写死成无彩灰。保留叶子本身的色相，压到暗橄榄：园内树冠中位 #1c2318–#2a3122，G−B ≥ 5；朝西的一侧留一点暖色边光；近处树比远处树深，200 m 外逐渐融向远山的颜色。\n4. backdrop.js:359–366 和暮色墙外林带。暮色雾从 60 m 起就开始加，墙外林带中位亮度落在园内树冠和最近一层远山之间，边缘要和地面有过渡，不是硬边黑团。\n5. backdrop.js:89–105、469–487、537–560 民居。屋脊高 5–6.5 m，面阔 7–11 m，进深 5–6 m，必须小于怡红院正房。墙身改成青砖或夯土色 #8a8378–#9a9084，不用白墙；屋顶深灰 #4e5154–#5c5f61，逐户 ±8% 差异。一个村 15–30 户，朝向大体一致但有 ±12° 偏差，户间距不等，有院墙和 2–3 条不直的村道；每个院子里或屋后有 1–2 棵树，村边有成片的树把屋子遮住一半。\n6. 墙外树林（flora.js:2002–2008、backdrop.js outerAir）。贴墙 0–150 m 的树冠颜色要和园内同距离的树一致，不许因为在墙外就去色或变浅；去色和变淡只随到相机的距离走，150 m 外开始，600 m 外融进天色。\n7. 墙外林地的树冠大小、疏密继续保持不等，林缘要有散树过渡到田里。\n\n注意：你的副本里 main.js 仍会在相机高于 8 m 时加曝光（另一个包在删），墙外的田块颜色归 terrain.js（也在那个包里），你不要动。高机位的验收只用同一张图里的相对量。\n\n禁止：改 owned_files 以外的文件；参考帧、剧照拷进 web/；让 paifang、w_pond_bank 背景乔木的层次和孔洞回退；让 w_road_tree 树干重新鼓肚；overview 的 calls 超过 680；git commit。",
+   "main_js_hooks": "无。若民居夜间窗灯的 uWin 接口有变化，保持 backdrop.js 现有导出名不变，不需要 main.js 改动。",
+   "cc0_assets": "",
+   "verify_views": [
+    "w_pond_bank",
+    "w_willow",
+    "qinfangting_eye",
+    "zhedai",
+    "w_road_tree",
+    "dusk",
+    "overview",
+    "overview_n",
+    "plan_top",
+    "zhengdian",
+    "daoxiang",
+    "paifang",
+    "zhengdian_front",
+    "xiaoxiang_in",
+    "night",
+    "snow_longcui"
+   ],
+   "acceptance": "w_pond_bank：前景柳冠轮廓内柳叶像素占比 ≥ 30%（现在 8%），看上去是一幕垂条，没有断成虚线的细丝；柳冠中位仍在 #4a5230–#5a6238。w_willow：前景和中景柳树都有体量和内侧暗部；zhedai 近镜头没有粗褐绳。qinfangting_eye 中景柳不比上上轮（100627）稀。dusk：园内树冠中位 #1c2318–#2a3122，G−B ≥ 5，近树比远树深；墙外林带没有硬边黑团，亮度在园内树冠与最近一层远山之间。overview、overview_n：同一张图里，贴墙 150 m 内的墙外树冠中位与园内树冠中位亮度差 ≤ 12；民居墙身中位亮度不高于同图园墙的 0.8 倍，没有白盒；zhengdian 图里墙外民居的屋顶屏幕面积小于后楼屋顶的一半；每个村能指出被树遮住一半的屋子。plan_top：墙内外没有一条沿园墙的明暗分界。paifang、w_pond_bank 背景乔木不回退；w_road_tree 树干不鼓肚；xiaoxiang_in 竹叶暗部仍有绿。控制台 0 错误；三角形 ≤ 基线 1.10 倍；overview 的 calls ≤ 680；负载 < 4 时 fps ≥ 30，zhedai 和 w_willow 不低于基线同负载读数的 0.95 倍。"
+  }
+ ]
+}
