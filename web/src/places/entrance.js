@@ -1,4 +1,4 @@
-// 正门五间，筒瓦泥鳅脊。第十七回的气派在材质和进深，门窗木作不施朱粉。
+// 正门五间，筒瓦盖脊。第十七回的气派在材质和进深，门窗木作不施朱粉。
 import * as THREE from 'three';
 import { hall, MAT, latticeMat } from '../arch.js';
 import { reliefNormal, xifancaoTexture } from '../textures.js';
@@ -149,7 +149,7 @@ function screens(g) {
 }
 
 export function entrance(p, base) {
-  const g = hall({ w: 5 * bay, d: depth, h, bays: 5, platform, roofType: 'juanpeng', roofH: 2.92,
+  const g = hall({ w: 5 * bay, d: depth, h, bays: 5, platform, roofType: 'juanpeng', mainRidge: true, roofH: 2.92,
     colMat: MAT.columnPlain, beamMat: MAT.beamPlain, hangMat: MAT.hangLatticePlain, unpainted: true,
     openCenter: true, frontOpen: true, backWall: false, lanterns: false, platMat: MAT.marble,
     plaque: p.plaque, plaqueOpts: { width: 3.66, height: 1.36, y: top - 0.97, z: face + 0.35 } });

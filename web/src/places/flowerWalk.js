@@ -10,40 +10,33 @@ const up = new V(0, 1, 0);
 const mix = (a, b, t) => new V().lerpVectors(a, b, t);
 const rise = (p, h) => p.clone().addScaledVector(up, h);
 
-// A folded blade and a shallow five-petalled cup, both rooted at local zero.
-function detailGeometry(bloom) {
-  const positions = [], colors = [];
-  function triangle(a, b, c, shade) {
-    positions.push(...a, ...b, ...c);
-    for (let i = 0; i < 3; i++) colors.push(...shade);
+function flowerMap() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const g = canvas.getContext('2d');
+  g.translate(64,64);
+  g.fillStyle = '#fffaf4';
+  for (let i = 0; i < 5; i++) {
+    g.rotate(Math.PI*0.4);
+    g.beginPath();
+    g.ellipse(0,30,21,30,0,0,2*Math.PI);
+    g.fill();
   }
-  if (bloom) {
-    const polar = (a, r, h) => [Math.cos(a)*r, h, Math.sin(a)*r];
-    for (let i = 0; i < 5; i++) {
-      const a = i * Math.PI * .4;
-      const base = polar(a,.16,.07), l = polar(a-.65,.63,.31), r = polar(a+.65,.63,.31);
-      const u = polar(a-.29,.98,.4), v = polar(a+.29,.98,.4);
-      triangle(base,l,r,[.94,.86,.66]);
-      triangle(l,r,u,[1,1,1]);
-      triangle(u,r,v,[1,.98,.94]);
-      triangle([0,.45,0],polar(a-.64,.27,.12),polar(a+.64,.27,.12),[.85,.47,.035]);
-    }
-  } else {
-    for (const s of [-1,1]) {
-      const mid = [0,.48,.11], edge = [s*.28,.4,.03];
-      triangle([0,0,0],mid,edge,[.69,.76,.62]);
-      triangle(mid,edge,[0,1,-.23],[1,1,.96]);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  geometry.computeVertexNormals();
-  return geometry;
+  g.fillStyle = '#ffd064';
+  g.beginPath(); g.arc(0,0,12,0,2*Math.PI); g.fill();
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return map;
 }
 
 function foliage(parts, bloom) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .8 });
+  const loader = new THREE.TextureLoader();
+  const base = (import.meta.env?.BASE_URL || '/') + 'tex/nature/leafset009/';
+  const map = bloom ? flowerMap() : loader.load(base + 'color.jpg');
+  map.colorSpace = THREE.SRGBColorSpace;
+  const alphaMap = bloom ? null : loader.load(base + 'opacity.jpg');
+  const material = new THREE.MeshStandardMaterial({ map, alphaMap, alphaTest: 0.45,
+    side: THREE.DoubleSide, roughness: .8 });
   material.onBeforeCompile = shader => {
     shader.uniforms.uGrassSeason = floraUniforms.uGrassSeason;
     shader.vertexShader = shader.vertexShader
@@ -52,7 +45,15 @@ function foliage(parts, bloom) {
         (bloom ? '1.5' : '2.5') + ', uGrassSeason);');
   };
   material.customProgramCacheKey = () => 'trellis-' + bloom;
-  const mesh = new THREE.InstancedMesh(detailGeometry(bloom), material, parts.length);
+  const geo = bloom ? new THREE.PlaneGeometry(2,2).rotateX(-Math.PI/2)
+    : new THREE.PlaneGeometry(0.77,1.1).translate(0,0.53,0);
+  if (!bloom) {
+    // The scan is a 3 × 2 atlas. Attach the stem of the upper middle leaf to the vine.
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++)
+      uv.setXY(i, (1 + uv.getX(i))/3, 1 - uv.getY(i)*0.5);
+  }
+  const mesh = new THREE.InstancedMesh(geo, material, parts.length);
   parts.forEach(([matrix, color], i) => {
     mesh.setMatrixAt(i, matrix);
     mesh.setColorAt(i, color);
@@ -84,7 +85,7 @@ export function flowerWalk(roseCourt=null) {
     const q = new THREE.Quaternion().setFromUnitVectors(up,
       new V(random()-.5,random()-.64,random()-.5).normalize());
     q.multiply(new THREE.Quaternion().setFromAxisAngle(up,random()*6.28));
-    const color = new THREE.Color(flower || (random()<.55 ? '#557738' : '#799448'));
+    const color = new THREE.Color(flower || (random()<.55 ? '#c0c9a6' : '#e3e4be'));
     color.multiplyScalar(.74+random()*.43);
     (flower ? flowers : leaves).push([new THREE.Matrix4().compose(p,q,new V().setScalar(scale)),color]);
   }
@@ -94,7 +95,7 @@ export function flowerWalk(roseCourt=null) {
     group.add(new THREE.Mesh(new THREE.TubeGeometry(curve,n,climbing ? .018 : .009,5,false),MAT.wood));
     for (let i = climbing ? 6 : 0; i <= n; i++) {
       const p = curve.getPointAt(i/n);
-      for (let j=0;j<3;j++) spray(p,null,.105+random()*.105);
+      for (let j=0;j<3;j++) spray(p,null,.08+random()*.06);
       if (random() < (climbing ? .16 : .43)) {
         spray(rise(p,-.044),tint,.035+random()*.029);
         if (random()<.48) spray(rise(p,.034),tint,.036);

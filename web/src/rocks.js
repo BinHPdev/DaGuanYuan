@@ -635,7 +635,7 @@ export function rockMaterial() {
         float l2 = dot(rkT1(uRkMap,mix(3.4,1.37,bankK)).rgb,rkLum);
         float meanRock = max(0.02,dot(textureLod(uRkMap,vec2(0.5),14.0).rgb,rkLum));
         float contrast = (l1*0.62+l2*0.38)/meanRock-1.0;
-        float detailK = 1.0+mix(0.21,0.39,bankK)*contrast*inversesqrt(0.018+contrast*contrast);
+        float detailK = 1.0+mix(0.32,0.39,bankK)*contrast*inversesqrt(0.018+contrast*contrast);
         rkOrm = rkT(uRkOrm,scaleA);
         vec3 stoneBase = diffuseColor.rgb;
         // Jittered centres stay inside their cells. Neighbouring beds
@@ -651,6 +651,18 @@ export function rockMaterial() {
         float lipK = exposed*(1.0-smoothstep(0.009,0.048+0.15*aaBed,abs(offsetY)));
         float fissure = smoothstep(0.61,0.75,fract(17.7*bedKey));
         float strata = 1.0+lipK*mix(0.14,-0.24,fissure)*(0.4+0.6*warp);
+        // Use the geometric normal before grain perturbs the lighting.
+        float shadeFace = 0.0;
+        #if NUM_DIR_LIGHTS > 0
+          vec3 rockSun = transformDirectionByInverseViewMatrix(directionalLights[0].direction,viewMatrix);
+          shadeFace = 1.0-smoothstep(-0.42,0.0,dot(Nw,rockSun));
+        #endif
+        float seam = lipK*fissure;
+        float shelterK = max(max(smoothstep(0.56,0.88,Nw.y),shadeFace),seam);
+        // The albedo scan itself contains pale blotches. Retain its fine
+        // variations without boosting the bright tail on exposed faces.
+        float bareFace = (1.0-bankK)*(1.0-shelterK);
+        detailK = mix(detailK,1.0+0.11*clamp(contrast,-1.0,0.55),bareFace);
         float reliefK = detailK*(0.96+0.04*rkOrm.r)*strata;
 
         // Only SDF columns with a real uphill lip can feed a group. Keep
@@ -681,7 +693,7 @@ export function rockMaterial() {
         }
         float north = smoothstep(0.0,0.75,-Nw.z)*smoothstep(-0.7,0.3,Nw.y);
         float cav = smoothstep(0.48,0.94,vRkC+0.11*(grain-0.44)+0.04*(detailK-1.0));
-        float upRock = smoothstep(0.22,0.84,Nw.y);
+        float upRock = smoothstep(0.42,0.84,Nw.y);
         // A single 2 m noise cell breaks colonies across bedding planes.
         float mossN = 0.875*rk_n(rp*0.5+7.0)+0.22*(grain-0.44);
         float habitat = 0.72*upRock+0.55*north+0.62*vRkC;
@@ -698,10 +710,13 @@ export function rockMaterial() {
         float footprint = max(length(dFdx(rp)),length(dFdy(rp)));
         float lichLod = log2(max(8.0,footprint*0.32*1024.0));
         float crust = dot(textureLod(uRkLich,rkPlane()*0.32,lichLod).rgb,rkLum);
+        float colony = shelterK*(0.50+0.50*smoothstep(0.1,0.85,vRkH))
+                     * smoothstep(0.39,0.61,mossN);
         float lich = smoothstep(0.074,0.135,crust+0.034*(grain-0.44))*(1.0-cav)*(1.0-bankK);
+        lich *= 0.62*colony;
         vec3 weathered = mix(stoneBase*mix(vec3(0.96,1.0,1.025),vec3(1.0),bankK),mc,moss);
-        vec3 pale = dot(weathered,rkLum)*vec3(1.54,1.56,1.24);
-        vec3 surface = mix(weathered,pale,lich)*(1.0-0.37*streak);
+        vec3 pale = dot(weathered,rkLum)*vec3(1.33,1.35,1.14);
+        vec3 surface = mix(weathered,pale,lich)*(1.0-0.54*streak);
         // Retain the scan and ambient fill even on backlit concave faces.
         float cavityAO = 1.0-mix(0.80,0.50,bankK)*cav;
         diffuseColor.rgb = surface*reliefK*cavityAO;
@@ -709,7 +724,7 @@ export function rockMaterial() {
         float soaked = 1.0-smoothstep(0.24,0.26,rp.y+0.018*(grain-0.44));
         float submerged = 1.0-step(0.0,rp.y);
         float immersion = smoothstep(0.0,0.10,-rp.y);
-        float absorption = (1.0-0.45*soaked)*(1.0-submerged*(0.64+0.23*immersion));
+        float absorption = (1.0-0.35*soaked)*(1.0-submerged*(0.64+0.23*immersion));
         diffuseColor.rgb *= absorption*mix(vec3(1.0),vec3(0.93,0.97,0.81),submerged);
         float rockSnow = 0.0;
         // ROCK_SNOW_SURFACE`)
@@ -720,16 +735,18 @@ export function rockMaterial() {
         vec3 dryLight;
         if (bankK < 0.5) {
           float tintY = clamp(dot(surface,rkLum)/0.25,0.32,1.72);
-          float limitY = 0.191*absorption*reliefK*tintY;
+          float limitY = 0.153*absorption*reliefK*tintY;
           float ratio = litY/limitY;
           vec3 bounced = surface*reliefK*absorption*mix(0.14,0.061,cav);
           dryLight = (outgoingLight+bounced)*inversesqrt(2.45+ratio*ratio);
         } else {
-          float limitY = mix(0.167-0.015*cliffK,0.063,moss)*absorption*min(reliefK,1.10)*(1.0-0.28*soaked);
+          float limitY = mix(0.167-0.015*cliffK,0.063,moss)*absorption*min(reliefK,1.10);
           limitY *= 0.55+0.45*min(1.0,dot(diffuseColor.rgb,rkLum)/(0.162*absorption));
           float ratio = litY/limitY;
           dryLight = outgoingLight*inversesqrt(2.45+ratio*ratio);
         }
+        // Contact under each ledge follows the local height of the block.
+        dryLight *= 1.0-0.44*bankK*(1.0-smoothstep(0.06,0.31,vRkH));
         // Tint after specular and diffuse lighting, never lift a shadow.
         vec3 waterHue = vec3(0.01938,0.03689,0.02624);
         vec3 underwater = waterHue*min(1.0,dot(dryLight,rkLum)/dot(waterHue,rkLum));
@@ -755,22 +772,22 @@ export function rockMaterial() {
           vec3 p2 = vec3(vRkW.x * 0.8 - vRkW.z * 0.6, vRkW.y, vRkW.x * 0.6 + vRkW.z * 0.8) * 1.63 + 0.37;
           vec3 ux = texture2D(uRkNor, p2.zy).xyz * 2.0 - 1.0, uy = texture2D(uRkNor, p2.xz).xyz * 2.0 - 1.0, uz = texture2D(uRkNor, p2.xy).xyz * 2.0 - 1.0;
           acc += (vec3(0.0, ux.y, ux.x) * b.x + vec3(uy.x, 0.0, uy.y) * b.y + vec3(uz.x, uz.y, 0.0) * b.z) * 0.55;
-          vec3 wN = normalize(N + acc * mix(0.83,1.32,bankK));
+          vec3 wN = normalize(N + acc * mix(1.04,1.32,bankK));
           normal = normalize(normal + (viewMatrix * vec4(wN - N, 0.0)).xyz * (gl_FrontFacing ? 1.0 : -1.0));
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = clamp(0.82 + 0.16 * rkOrm.g, 0.85, 0.98);
-        roughnessFactor = mix(roughnessFactor, 0.45, soaked);`)
+        roughnessFactor = mix(roughnessFactor, 0.35, soaked);`)
       .replace('#include <lights_fragment_begin>', WET_APPLY + '\n#include <lights_fragment_begin>')
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         // Attenuate both sky and direct highlights after the physical BRDF.
-        float stoneSpec = mix(1.0,0.32,bankK)*(1.0-0.4*soaked);
+        float stoneSpec = mix(0.46,0.32,bankK)*(1.0-0.4*soaked);
         reflectedLight.directSpecular *= stoneSpec;
         reflectedLight.indirectSpecular *= stoneSpec;`)
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
       .replace('(gl_FrontFacing ? 1.0 : -1.0)', '1.0');
   };
-  m.customProgramCacheKey = () => 'rocks-v15';
+  m.customProgramCacheKey = () => 'rocks-v17';
   MATERIAL = m;
   return m;
 }

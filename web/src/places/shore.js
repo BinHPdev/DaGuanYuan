@@ -112,8 +112,8 @@ function wetAbutments(mat) {
     sh.fragmentShader=sh.fragmentShader.replace('#include <metalnessmap_fragment>',`
       float tide = 1.0-smoothstep(0.24,0.26,wpW.y);
       float belowWater = 1.0-step(0.0,wpW.y);
-      diffuseColor.rgb *= (1.0-0.45*tide-0.39*belowWater)*mix(vec3(1.0),vec3(0.58,0.87,0.70),belowWater);
-      roughnessFactor = mix(roughnessFactor,0.45+0.45*belowWater,tide);
+      diffuseColor.rgb *= (1.0-0.35*tide-0.39*belowWater)*mix(vec3(1.0),vec3(0.58,0.87,0.70),belowWater);
+      roughnessFactor = mix(roughnessFactor,0.35+0.55*belowWater,tide);
       #include <metalnessmap_fragment>`).replace('#include <aomap_fragment>',`
       #include <aomap_fragment>
       reflectedLight.directSpecular *= 1.0-0.8*tide;

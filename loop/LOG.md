@@ -213,3 +213,26 @@
   - xiaoxiang_in 竹叶前景偏灰青，透出的院墙过亮。
   - yihong p50 和 overview p5 未进 LOOK 区间。
   - 牌坊柱脚泥痕、yihong_in 右侧脊兽发白，这两项未解决。
+
+## R10 第 3 轮整合（2026-12-18，整合者 Opus）
+- 合入四包。副本在 /private/tmp/.../dgy/r3-<id>/，每包跑了 4 轮 Codex（gpt-6.3-astra），单据和回复存在 loop/codex/r3/<id>/。逐文件 cmp 确认：四个副本的基底与主树 HEAD 一致，四包改动互不重叠，都没有越出 owned_files。
+  - tone-sky-reflect：main.js、sky.js、backdrop.js、loop/run.mjs、loop/config.json。改动：薄云阴天天穹（新增 CC0 贴图 web/public/hdri/kloppenheim_03_puresky_sky.jpg，已登记 assets/CC0_SOURCES.md）；单调 Hermite 调色曲线；白天和黄昏水面的 shader patch；墙外林带和民居处理；灯笼重建；URL 参数 people=0；run.mjs 增加 load1/noisy 字段，并默认 people=0。
+  - flora-3：flora.js、plum.js、seasonalFlora.js、places/flowerWalk.js。树冠分近/中/远三档，冠内分层压暗，柳丝改连续叶串，红梅改五瓣小花，分叉处半径单调不增，竹叶去网点。
+  - roof-paving-stone：arch.js、pbr.js、textures.js、snow.js、places/axis.js、places/entrance.js。瓦面沟影、瓦当与滴水的齿线、三层正脊、广场分出御路/方砖/路缘、台明分层、莲瓣柱头、雪檐与雪帽。副作用：snow.js 的 bindRainShadows 在下雨时暂停太阳阴影重绘。
+  - ground-water：terrain.js、grass.js、water.js、rocks.js、details.js、dynamics.js、places/pondBridges.js、places/shore.js。去掉岸坡米灰色（根因是高光叠加 1.10 乘子）；删掉三港泡沫白弧线；倒影加横丝；草叶变细长，墙根长出杂草带；桥面改为木板。
+- 备份：/private/tmp/.../dgy/backup-r3/（24 个文件，相对路径不变）。layout.json 未改，两份 cmp 一致。
+- 整合问题与处理：
+  1. ground-water 把 water.js 的 fresnel 上限从 0.06 改到 0.22，main.js 的 `patch('min(fres,0.06)')` 因此匹配不上。整合者改为 `patch('min(fres,0.22)', 'min(fres, uGardenWater ? 0.085 : 0.22)')`，白天保留 0.22，黄昏保留 0.085。修改后 5 处 patch 全部命中。
+  2. 两包都压暗了水面，效果叠加后白天水面低于目标：w_pond_bank #4b5854、ouxiang #415345、overview #405647。修改单 loop/codex/r3/integrate/integrate-1.md 交 Codex 处理，只调 main.js 的 uDayWater 分支（base 系数、openSky 阈值、fr 下限）。修后 #576861 / #4e6255 / #4e6755，均在 LOOK 区间内。
+  3. 对比 HEAD 工作树和合并后的控制台输出，发现两类新增警告。逐包二分确认来源：(a) ground-water 给地面 shader 加了 uGroundCover，采样器数到 17，超过 GPU 上限 16，45 s 内约 1100 次 `Trying to use 17 texture units`；(b) flora-3 在 flora.js 灌木叶处调用 `cardMat(..., outer ? 'far' : 'near')`，字符串被当成材质参数展开，报 `'0'..'3' is not a property`。修改单 integrate-2.md 交 Codex 处理：把 ground cover 打包进 uCanopy.b（terrain.js、grass.js），并删除多余参数（flora.js）。修后两类警告均为 0，画面无可见变化。
+- 证据：基线 loop/runs/20261218-070130/；after 全量 loop/runs/20261218-100627/（59 视点，tag "R10 r3 after"，--diff 070130），errors 0，global 51.3，min 39.7（预算 30）。测时 load1 5–8，整轮 noisy:true，fps 只作参考。guide：missing、blocked、dry、conflicts 全部为空。
+- 主要读数（100627）：zhengmen_eye L 25/122/194；paifang 39/147/199；zhengdian_front 31/140/198；w_pond_bank 29/97/199；dusk 12/50/166，暮色池面 #6a6461；snow_longcui 118；三角形最多 5.55M（overview/plan_top）。
+- 抽看（Read）18 张：overview、w_pond_bank、zhengmen_eye、dusk、paifang、roof_close、w_road_tree、snow_longcui、rain_court、night、qinfangting_eye、yihong_in、zhedai、xiaoxiang_in、wall_base、plan_top、rock_close，以及合并后的 w_pond_bank 复看。均无破图。
+- 遗留（交下一轮规划）：
+  - paifang 和 zhengdian_front 的 p50 为 147/140，仍高于 ≤135。大片素铺装约 150–165，需要压 Hermite 曲线 0.5–0.65 段，或降低铺装反照率。
+  - 暮色池面是一整块灰紫色，几乎看不出倒影；暮色路面发白。
+  - plan_top 和 overview 墙外林带仍是成排的大鼓包；墙外民居在 overview 中完全看不见。
+  - w_pond_bank 背景树冠的 q25 和中位比目标亮约 3–4 级；paifang 背景树冠 q75 偏黄。
+  - 吻兽是浅灰卡通轮廓，嘴是黑方块，与正脊的深灰不一致。牌坊雨痕很淡。下雨时没有太阳阴影，湿铺装偏亮，缺拼缝。
+  - 林下土面积偏小，w_road_tree 树脚看不到土。倒影横丝偏弱。zhedai 倒影的横向条带有些像数字故障。
+  - 地面 shader 的采样器正好 16 个，没有余量，再加贴图必须先打包。

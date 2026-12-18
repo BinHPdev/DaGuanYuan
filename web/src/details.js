@@ -51,19 +51,36 @@ export function oldWoodMat() {
       const x=i/w, dx=x-.4, dy=(y-.36)*4.8;
       const knot=Math.exp(-72*(dx*dx+dy*dy));
       const u=x+.014*Math.sin(tau*y)+.004*Math.sin(3*tau*y)+dx*knot*2;
-      const grain=Math.sin(21*tau*u+2*Math.sin(5*tau*u));
-      const check=Math.max(0,Math.cos(tau*(u*13+.024*Math.sin(6*tau*y))))**32;
+      const grain=Math.sin(7*tau*u+0.8*Math.sin(2*tau*u));
+      const check=Math.max(0,Math.cos(tau*(u*4+.024*Math.sin(6*tau*y))))**32;
       const light=5*grain+4*Math.sin(4*tau*u)+fibre[Math.floor((u+1)*w)%w]
         -33*knot-20*check*(.5+.5*Math.sin(tau*(u*5+3*y)))+random()*6;
       const k=(j*w+i)*4;
-      pixels.data[k]=101+light; pixels.data[k+1]=85+light; pixels.data[k+2]=69+light;
+      pixels.data[k]=65+light; pixels.data[k+1]=59+light; pixels.data[k+2]=46+light;
       pixels.data[k+3]=255;
     }
   }
   ctx.putImageData(pixels,0,0);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
-  _woodMat = new THREE.MeshStandardMaterial({ map:t, bumpMap:t, bumpScale:.004, roughness:.84 });
+  _woodMat = new THREE.MeshStandardMaterial({ map:t, bumpMap:t, bumpScale:.0013, roughness:.91 });
+  _woodMat.onBeforeCompile = sh => {
+    sh.vertexShader = 'varying float vTimberY;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec4 timber = vec4(transformed,1.0);
+      #ifdef USE_INSTANCING
+        timber = instanceMatrix*timber;
+      #endif
+      vTimberY = (modelMatrix*timber).y;`);
+    sh.fragmentShader = 'varying float vTimberY;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      float stain = 1.0-smoothstep(0.22,0.32,vTimberY+0.11*(diffuseColor.r-0.09));
+      float algae = smoothstep(0.028,0.10,vTimberY)*(1.0-smoothstep(0.13,0.31,vTimberY));
+      diffuseColor.rgb *= mix(vec3(1.0),vec3(0.46,0.58,0.44),stain);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.022,0.037,0.012),algae*0.68);`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        reflectedLight.indirectSpecular *= 0.33;
+        reflectedLight.directSpecular *= 0.36;`);
+  };
+  _woodMat.customProgramCacheKey = () => 'old-wood-waterline';
   return _woodMat;
 }
 const BLOCK_GEO = new RoundedBoxGeometry(1, 1, 1, 2, 0.035);

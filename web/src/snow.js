@@ -1,10 +1,11 @@
+import { wetUniform } from './pbr.js';
 import { roofMap, roofGLSL, shadeUnderRoof } from './shelter.js';
 // 第四十九回 琉璃世界白雪红梅: snow settles on every upward-facing surface; flakes fall around the viewer.
 // A shared uniform drives all materials so switching season is instant.
 import * as THREE from 'three';
 
 // Same linear snow albedo on the frozen margin and the stones above it.
-export const snowAlbedoGLSL = 'vec3(0.80, 0.82, 0.85)';
+export const snowAlbedoGLSL = 'vec3(0.776, 0.807, 0.839)';
 export const snowUniform = { value: 0 };
 
 // Patch a material so that upward-facing fragments blend toward snow. amount scales coverage
@@ -12,6 +13,7 @@ export const snowUniform = { value: 0 };
 export function snowify(mat, amount = 1, allFaces = false) {
   if (!mat || mat.userData.snowPatched || !(mat.isMeshStandardMaterial || mat.isMeshLambertMaterial || mat.isMeshPhongMaterial)) return;
   const tile = !!mat.userData.roofTile;
+  const ridge = !!mat.userData.ridgeCap;
   mat.userData.snowPatched = true;
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey?.bind(mat);
   mat.onBeforeCompile = (sh, r) => {
@@ -35,19 +37,49 @@ export function snowify(mat, amount = 1, allFaces = false) {
           #endif
           vSnowW = (modelMatrix * sw).xyz;
         }`);
+    if (ridge) {
+      // UV band 5..6 tags continuous caps. Their shared vertices lift together.
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uSnow;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          if (uv.y>4.0) transformed.y += 0.068*uSnow*smoothstep(-0.06,0.90,vSnowUp);`);
+    }
     if (tile) {
       // The shift is baked per vertex for both the normal-mapped and solid skins.
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
           uniform float uSnow;
-          attribute vec3 snowShift;`)
+          attribute vec3 snowShift; varying vec3 vBed;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vBed = (modelViewMatrix * vec4(transformed+snowShift,1.0)).xyz;
           transformed += uSnow * snowShift;`);
-      // Apply after the normal map. The filled surface has one slope across each roll.
-      sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_fragment>', `
-        if (uSnow > 0.0 && vMapUv.y < 240.0) {
-          vec3 sheet = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-          normal = normalize(mix(normal, sheet, uSnow));
+      // Keep the dry rolls curved. Only a snow-covered slope follows the filled bed.
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vBed;')
+        .replace('#include <aomap_fragment>', `
+        if (vMapUv.y<240.0) {
+          float cavity = texture2D(aoMap,vAoMapUv).r;
+          reflectedLight.indirectDiffuse *= mix(cavity,1.0,snowWeight);
+        }`)
+        .replace('#include <lights_physical_fragment>', `
+        vec3 planeN = cross(dFdx(vBed),dFdy(vBed));
+        if (vMapUv.y<0.0) {
+          normal = normalize(vNormal)*faceDirection;
+        } else if (vMapUv.y<240.0 && dot(planeN,planeN)>1e-18) {
+          float distant = smoothstep(14.0,34.0,length(vViewPosition));
+          vec3 bed = normalize(planeN);
+          // Use the continuous roof plane for grazing light, so adjacent
+          // roll normals cannot alternate between lit and shadowed slopes.
+          #if NUM_DIR_LIGHTS > 0
+            vec3 sunView = directionalLights[0].direction;
+            float sunUp = dot(sunView,viewMatrix[1].xyz);
+            // Even the shallow eave faces away if its incidence falls below horizontal.
+            backSlope = 1.0-smoothstep(sunUp-0.22,sunUp,dot(bed,sunView));
+            backSlope *= smoothstep(3.0,7.0,directionalLights[0].color.g);
+          #endif
+          float flatten = mix(0.51,0.90,distant);
+          normal = normalize(mix(normal,bed,mix(flatten,0.96,backSlope)));
+          if (snowWeight>0.5) normal = normalize(mix(normal,bed,0.85));
         }
         #include <lights_physical_fragment>`);
     }
@@ -61,6 +93,7 @@ float snH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(snH(i), snH(i+vec2(1,0)), f.x), mix(snH(i+vec2(0,1)), snH(i+vec2(1,1)), f.x), f.y); }`)
       .replace(hook, `${hook}
+        ${tile ? 'float snowWeight = 0.0;' : ''}
         if (uSnow > 0.0) {
           float up = gl_FrontFacing ? vSnowUp : -vSnowUp;
           // Wind-driven drift on ordinary surfaces. Roof faces use the filled sheet below.
@@ -72,37 +105,61 @@ float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
           vec3 snowC = ${snowAlbedoGLSL} * (0.95 + 0.07 * n1 + 0.03 * n2);
           snowC = mix(snowC * vec3(0.95, 0.98, 1.04), snowC * vec3(1.03, 1.0, 0.96), smoothstep(0.9, 1.0, up) * n1);
           ${tile ? `if (vMapUv.y < 240.0) {
-            // A 12% pitch line on either flank. Integrate its footprint
-            // instead of dropping the entire pattern at 6 pixels per roll.
             float u = vMapUv.x*4.0;
-            float side = abs(abs(fract(u)-0.5)-0.25);
-            float pixel = max(0.002,fwidth(u));
-            float halfWidth = max(0.016,0.5*pixel);
-            float line = clamp((0.06+halfWidth-side)/(2.0*halfWidth),0.0,1.0)
-              - clamp((halfWidth-0.06-side)/(2.0*halfWidth),0.0,1.0);
-            line = mix(line,0.24,smoothstep(0.21,0.5,pixel));
-            float crown = -cos(6.2831853*u)*(1.0-smoothstep(0.25,0.85,pixel));
-            // Linear-light relief for roughly 4% modelling and 10% flank
-            // contrast on the overcast display curve.
-            snowC = ${snowAlbedoGLSL} * (0.95+0.07*n1+0.03*n2)
-              * (1.045+0.115*crown-0.31*line);
+            float pan = (0.5+0.5*cos(6.2831853*u))*(1.0-smoothstep(0.2,0.55,fwidth(u)));
+            snowC = ${snowAlbedoGLSL}*(0.95+0.07*n1+0.03*n2-0.024*pan);
             cover = uSnow*uSnowAll*uSnowAmt*(1.0-shelterK);
+            snowWeight = cover;
           } else {
             // Leave the vertical clay faces visible under the projecting snow.
             float cap = 1.0-smoothstep(0.80,1.0,abs(vMapUv.x));
             float rim = smoothstep(0.35,0.85,vMapUv.y-256.0);
             cover = uSnow*uSnowAmt*(1.0-shelterK)*max(cap*rim,smoothstep(0.5,0.85,up));
           }` : ''}
+          ${ridge ? 'cover = uSnow*uSnowAmt*(1.0-shelterK)*smoothstep(0.16,0.62,up);' : ''}
           ${rock ? "rockSnow = clamp(cover,0.0,1.0);" : ""}
           diffuseColor.rgb = mix(diffuseColor.rgb, snowC, clamp(cover, 0.0, 1.0));
         }`);
   };
-  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + (tile ? '|snowRoof' : '|snow3') + amount + (allFaces ? 'a' : '');
+  // Coverage and all-face flags are uniforms shared by the same shader source.
+  mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + (tile ? '|snowRoof' : ridge ? '|snowCap' : '|snow3');
   mat.needsUpdate = true;
+}
+
+// The overcast rain preset has only a weak directional fill. Keep the two
+// shadow samplers bound but give cached sun shadows zero weight in rain.
+// Skip both depth passes even when a camera jump invalidates the maps.
+const weatherScenes = new WeakSet();
+function bindRainShadows(scene) {
+  if (weatherScenes.has(scene)) return;
+  weatherScenes.add(scene);
+  const previous = scene.onBeforeRender;
+  const paused = new Map();
+  scene.onBeforeRender = function (...args) {
+    previous.apply(this, args);
+    if (wetUniform.value > 0) {
+      for (const light of this.children) {
+        if (!light.isDirectionalLight || !light.castShadow || light.intensity > 0.05) continue;
+        const shadow = light.shadow;
+        if (!shadow.map) continue; // allow initial allocation
+        if (!paused.has(shadow)) paused.set(shadow, [shadow.autoUpdate, shadow.intensity]);
+        shadow.intensity = 0;
+        shadow.autoUpdate = shadow.needsUpdate = false;
+      }
+    } else if (paused.size) {
+      for (const [shadow, [auto, intensity]] of paused) {
+        shadow.autoUpdate = auto;
+        shadow.intensity = intensity;
+        shadow.needsUpdate = true;
+      }
+      paused.clear();
+    }
+  };
 }
 
 // Walk the scene once and patch materials; callers can tag meshes with userData.snowAmt.
 export function snowifyScene(root) {
+  if (root.isScene) bindRainShadows(root);
   root.traverse((o) => {
     if (!o.isMesh || o.userData.noSnow) return;
     const mats = Array.isArray(o.material) ? o.material : [o.material];

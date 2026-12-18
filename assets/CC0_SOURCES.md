@@ -28,6 +28,7 @@
 - `web/public/hdri/kloofendal_overcast_puresky_1k.hdr` + `kloofendal_overcast_puresky_sky.jpg` — 雨/雪 overcast sky — https://polyhaven.com/a/kloofendal_overcast_puresky
 - `web/public/hdri/qwantani_night_puresky_1k.hdr` + `qwantani_night_puresky_sky.jpg` — 月夜/元宵 night sky — https://polyhaven.com/a/qwantani_night_puresky
 - `web/public/hdri/kloofendal_misty_morning_puresky_1k.hdr` + `kloofendal_misty_morning_puresky_sky.jpg` — 昼 薄云遮日 misty overcast morning sky（R1 sky-light-grade 替换昼用 partly cloudy）— https://polyhaven.com/a/kloofendal_misty_morning_puresky
+- `web/public/hdri/kloppenheim_03_puresky_sky.jpg` — 昼 可见天穹（高层卷层云+云隙蓝天；仅作可见天穹，光照仍用 kloofendal_misty_morning 1k HDR）。Poly Haven tonemapped JPG 8192×4096 取上半球缩至 4096×1024 q85 — https://polyhaven.com/a/kloppenheim_03_puresky （CC0）
 
 每套贴图打包为 diff.jpg（sRGB 反照率）、nor.jpg（OpenGL 法线）、orm.jpg（R=AO，G=粗糙度）。`group/id` 形式的目录（arch/、nature/、site/）对应 Poly Haven 上的 id。HDRI 为 1k .hdr 等距柱状全景（光照）+ tonemapped jpg 上半幅（可见天空）。
 

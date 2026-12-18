@@ -555,19 +555,30 @@ function tileField() {
     const lip = (0.010 / 0.30) * crs * Math.max(0, 1 - course / (0.025 / 0.30));
     H[y * W + x] = base + lip + N(x / 40, y / 40, 3, 25.6) * 1.6 + N(x / 24, y / 24, 2, 42.67) * 0.12;
     // cavity AO: gully bottom and the fillet next to each tube are darker, the tube crown lighter
-    const cav = u < 1 ? 0.88 + 0.12 * Math.sqrt(1 - u * u) : 0.72 + 0.12 * Math.min(1, (u - 1) / 0.4) + 0.06 * Math.cos(cx * Math.PI * 2);
-    AO[y * W + x] = cav;
+    // Broad first harmonic survives the mip chain without a sharp flashing fillet.
+    const crown = Math.cos(cx * 2 * Math.PI);
+    AO[y * W + x] = 0.81 + 0.19 * crown - 0.075 * Math.exp(-((u - 1.14) ** 2) * 17);
   }
   const map = fromPixels(W, Hh, (x, y) => {
     // The non-repeating row tint comes from tileWeather, not this four-row atlas.
-    const v = AO[y * W + x] * (0.95 + N(x / 32, y / 32, 2, 32) * 0.04) * 200;
+    const v = AO[y * W + x] * (0.95 + N(x / 32, y / 32, 2, 32) * 0.04) * 222;
     return [clamp255(v), clamp255(v), clamp255(v)];
   });
-  return (TILE_FIELD = { map, normalMap: normalFromHeight(H, W, Hh, 0.5) });
+  // Linear occlusion has its own mip chain. Keep the crowns unoccluded.
+  const aoMap = fromPixels(W, Hh, (x, y) => {
+    const occlusion = 255 * (0.56 + 0.44 * AO[y * W + x]);
+    return [occlusion, occlusion, occlusion];
+  }, false);
+  const normalMap = normalFromHeight(H, W, Hh, 0.18);
+  for (const t of [map, normalMap, aoMap]) {
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.anisotropy = 16;
+  }
+  return (TILE_FIELD = { map, normalMap, aoMap });
 }
-export function tilePBR(base = '#565c63') {
+export function tilePBR(base = '#66686a') {
   const f = tileField();
-  return { map: f.map, normalMap: f.normalMap, color: new THREE.Color(base) };
+  return { map: f.map, normalMap: f.normalMap, aoMap: f.aoMap, color: new THREE.Color(base) };
 }
 
 // Wood with vertical grain; lacquer=true gives weathered red/green paint over wood.

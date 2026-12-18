@@ -7,6 +7,34 @@ const vector = (p,y) => new THREE.Vector3(p.x,y,p.y);
 
 // All pieces use the normal scene material batching pass. The long axis of both
 // the old wood scan and the bamboo culm map is V.
+// Batch all decks together. Store board brightness and local distances in
+// the colour attribute, retained by the static architecture merge.
+const decks = new WeakMap();
+function deckMaterial(wood) {
+  if (decks.has(wood)) return decks.get(wood);
+  const mat = wood.clone(), compile = wood.onBeforeCompile;
+  mat.vertexColors = true;
+  mat.onBeforeCompile = (sh,renderer) => {
+    compile.call(mat,sh,renderer);
+    sh.vertexShader = 'varying vec3 vBoard;\n' + sh.vertexShader.replace('#include <color_vertex>', `
+      vBoard = color;
+      vColor = vec4(1.0);`);
+    sh.fragmentShader = 'varying vec3 vBoard;\n' + sh.fragmentShader.replace('#include <color_fragment>', `
+      float joint = min(vBoard.g,1.0-vBoard.g);
+      float endDist = min(vBoard.b,1.0-vBoard.b);
+      float endK = 1.0-smoothstep(0.0,0.065,endDist);
+      float aa = min(0.06,0.5*fwidth(joint));
+      float edgeK = smoothstep(0.006-aa,0.020+aa,joint);
+      diffuseColor.rgb *= vBoard.r * mix(0.17,1.0,edgeK);
+      diffuseColor.rgb *= mix(vec3(1.0),vec3(0.49,0.64,0.46),endK);
+      #include <color_fragment>
+    `);
+  };
+  mat.customProgramCacheKey = () => 'board-joints';
+  decks.set(wood,mat);
+  return mat;
+}
+
 function builder(g, wood) {
   let phase = 0;
   function member(a,b,width,depth,material = wood, round = false) {
@@ -15,7 +43,7 @@ function builder(g, wood) {
       ? new THREE.CylinderGeometry(width/2,width/2,length,8)
       : new THREE.BoxGeometry(width,length,depth);
     const uv = geo.attributes.uv;
-    for (let i=0;i<uv.count;i++) uv.setY(i,uv.getY(i)*length/1.39 + phase);
+    for (let i=0;i<uv.count;i++) uv.setY(i,uv.getY(i)*length/2.65 + phase);
     phase = (phase+0.381966) % 1;
     const part = new THREE.Mesh(geo,material);
     part.position.lerpVectors(a,b,0.5);
@@ -31,13 +59,13 @@ function builder(g, wood) {
   function plank(a,b,c,d,y,thickness,material=wood) {
     const v=[], uv=[], index=[];
     const length=(a.distanceTo(b)+c.distanceTo(d))/2;
-    const width=(a.distanceTo(c)+b.distanceTo(d))/2;
-    const bevel=Math.min(0.006/width,0.1);
-    const profile=[[0,-thickness],[0,-0.008],[bevel,0],[1-bevel,0],[1,-0.008],[1,-thickness]];
+    const width=Math.min(.24,(a.distanceTo(c)+b.distanceTo(d))/2);
+    const bevel=Math.min(0.003/width,0.1);
+    const profile=[[0,-thickness],[0,-0.004],[bevel,0],[1-bevel,0],[1,-0.004],[1,-thickness]];
     for(const [t,dy] of profile) {
       const p=mix(a,c,t), q=mix(b,d,t);
       v.push(p.x,y+dy,p.y,q.x,y+dy,q.y);
-      uv.push(phase + t*width/0.29,phase,phase+t*width/0.29,phase+length/1.39);
+      uv.push(phase + t*width/0.46,phase,phase+t*width/0.46,phase+length/2.65);
     }
     // +X along the grain, +Z across. The upper surface faces +Y.
     for(let i=0;i<12;i+=2) {
@@ -51,6 +79,12 @@ function builder(g, wood) {
     const geo=new THREE.BufferGeometry();
     geo.setAttribute('position',new THREE.Float32BufferAttribute(v,3));
     geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    if (material === wood) {
+      const data = [], light = 0.93+0.14*phase;
+      for (let i=0; i<v.length/3; i++) data.push(light,profile[(i>>1)%6][0],i%2);
+      geo.setAttribute('color',new THREE.Float32BufferAttribute(data,3));
+      material = deckMaterial(wood);
+    }
     geo.setIndex(index); geo.computeVertexNormals();
     g.add(new THREE.Mesh(geo,material));
     phase=(phase+0.618034)%1;
@@ -65,13 +99,31 @@ function builder(g, wood) {
       member(vector(p,beamTop-0.57),vector(mix(a,b,side ? 0.61:0.39),beamTop-0.145),0.092,0.092);
     }
   }
-  return {member,plank,trestle};
+  // Cut parallel boards across the run, trimming the ends on the mitres.
+  // Interpolating both rails independently would make the seams fan out.
+  function run(a,b,c,d,top,thickness) {
+    const axis=c.clone().sub(a).normalize();
+    const start=b.clone().sub(a).dot(axis);
+    const end=c.distanceTo(a), other=d.clone().sub(a).dot(axis);
+    const lo=Math.min(0,start), span=Math.max(end,other)-lo;
+    const n=Math.max(1,Math.round(span/.215));
+    function section(x) {
+      const side=(u,v,p,q)=> x<u ? mix(a,b,x/start)
+        : x>v ? mix(c,d,(x-end)/(other-end)) : mix(p,q,(x-u)/(v-u));
+      return [side(0,end,a,c),side(start,other,b,d)];
+    }
+    for(let i=0;i<n;i++){
+      const x=lo+i*span/n;
+      plank(...section(x+.0032),...section(x+span/n-.0032),top,thickness);
+    }
+  }
+  return {member,plank,trestle,run};
 }
 
 export function pondBridge(points,{w=1.8,y=0.5,wood,stone,rail,bamboo}) {
   const g=new THREE.Group(), top=y+0.1;
   g.userData.walkBridge={points,w,y:top,lamps:[]};
-  const {member,plank,trestle}=builder(g,wood);
+  const {member,run,trestle}=builder(g,wood);
   const centers=points.map(p=>new THREE.Vector2(...p));
   const directions=centers.slice(1).map((p,i)=>p.clone().sub(centers[i]).normalize());
   const normals=directions.map(d=>new THREE.Vector2(d.y,-d.x));
@@ -80,19 +132,12 @@ export function pondBridge(points,{w=1.8,y=0.5,wood,stone,rail,bamboo}) {
     return a.clone().add(b).multiplyScalar(w/2/(1+a.dot(b)));
   });
   const edge=(i,side)=>centers[i].clone().addScaledVector(offsets[i],side);
-  const thickness=bamboo ? 0.052 : 0.075;
+  const thickness=0.075;
   const girder=top-thickness-0.09;
   for(let i=0;i<directions.length;i++) {
     const start=edge(i,-1), end=edge(i+1,-1), other=edge(i,1), far=edge(i+1,1);
     const len=centers[i].distanceTo(centers[i+1]);
-    const pieces=Math.ceil(len/(bamboo ? 0.092 : 0.235));
-    const at=(side,t)=>mix(edge(i,side),edge(i+1,side),t);
-    // Both board ends are cut on the same bisector as the support below.
-    // No pair of horizontal decks occupies the same space at a corner.
-    for(let k=0;k<pieces;k++) {
-      const t0=k/pieces+0.002/len, t1=(k+1)/pieces-0.002/len;
-      plank(at(-1,t0),at(1,t0),at(-1,t1),at(1,t1),top,thickness,bamboo||wood);
-    }
+    run(start,other,end,far,top,thickness);
     for(const side of (bamboo ? [-0.93,-0.48,0,0.48,0.93] : [-0.93,0,0.93]))
       member(vector(edge(i,side),girder),vector(edge(i+1,side),girder),0.125,0.18);
     const spans=Math.ceil(len/2.85);
@@ -110,7 +155,7 @@ export function pondBridge(points,{w=1.8,y=0.5,wood,stone,rail,bamboo}) {
         if(k%2===0)g.userData.walkBridge.lamps.push([p.x,top+1.19,p.y]);
         member(vector(p,top-0.205),vector(p,top+0.9),0.105,0.105,material,!!bamboo);
         if (bamboo) {
-          // Split dry culm deck, round handrails bound in two places per joint.
+          // Keep the bound bamboo handrail above the timber deck.
           for (const h of [0.23,0.79]) for(const dh of [-0.053,0.053])
             member(vector(p,top+h+dh-0.012),vector(p,top+h+dh+0.012),0.126,0.126,wood,true);
         } else {
@@ -149,10 +194,10 @@ export function waistBridge(g,wood,stone) {
     trestle(pt(x,-1.14),pt(x,1.14),top-0.085);
     if(!i) continue;
     const a=x-2;
-    for(let k=0;k<7;k++) {
-      const lo=2*k/7-1, hi=2*(k+1)/7-1;
-      plank(pt(a+0.003,lo+0.003/half(a)),pt(x-0.003,lo+0.003/half(x)),
-        pt(a+0.003,hi-0.003/half(a)),pt(x-0.003,hi-0.003/half(x)),top,0.085);
+    // Crosswise boards retain a constant pitch through the narrow waist.
+    for(let k=0;k<10;k++) {
+      const l=a+k*.2+.0032, r=a+(k+1)*.2-.0032;
+      plank(pt(l,1),pt(l,-1),pt(r,1),pt(r,-1),top,.085);
     }
     member(vector(pt(a,-1),top+0.69),vector(pt(x,-1),top+0.69),0.076,0.076,wood,true);
   }
@@ -178,7 +223,7 @@ export function waistBridge(g,wood,stone) {
 // The skew at the two ends meets a straight, level stone sill.
 export function foldedBridge(points,w,top,grade,wood,{redRail:red,stone,gold}) {
   const g=new THREE.Group();
-  const {member,plank}=builder(g,wood);
+  const {member,run}=builder(g,wood);
   const centers=points.map(p=>new THREE.Vector2(...p));
   const normals=centers.slice(1).map((p,i)=>{
     const d=p.clone().sub(centers[i]).normalize();
@@ -194,12 +239,8 @@ export function foldedBridge(points,w,top,grade,wood,{redRail:red,stone,gold}) {
   const upright=(p,h,H,d,mat=red,round=false)=>member(vector(p,top+h),vector(p,top+H),d,d,mat,round);
   for(let i=0;i<normals.length;i++){
     const at=(v,t)=>mix(edge(i,v),edge(i+1,v),t);
-    const count=Math.ceil(centers[i].distanceTo(centers[i+1])/.215);
     const r=w/2;
-    for(let k=0;k<count;k++){
-      const a=(k+.008)/count,b=(k+.992)/count;
-      plank(at(-r,a),at(r,a),at(-r,b),at(r,b),top,.085);
-    }
+    run(edge(i,-r),edge(i,r),edge(i+1,-r),edge(i+1,r),top,.085);
     for(const v of [-r+.14,0,r-.14])
       member(vector(edge(i,v),top-.235),vector(edge(i+1,v),top-.235),.2,.30);
     for(const side of [-1,1]){

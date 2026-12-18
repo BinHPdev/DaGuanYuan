@@ -19,10 +19,80 @@ import {
 } from './_kit.js';
 
 
+const ashlar = triplanarPBR(new THREE.MeshStandardMaterial(), 'marble_rock_02',
+  { key: 'ashlar', tint: '#c9c5bb', normalScale: 0.24, rough: 0.9 });
+
+// Actual blocks share one material batch. Keep the walking surface at its original elevation.
+function course(g, x, y, z, span, height, depth, n, alongZ = false, stagger = false) {
+  const pitch = span / n;
+  for (let i = 0; i < n + Number(stagger); i++) {
+    const a = Math.max(0, i - (stagger ? 0.5 : 0)) * pitch;
+    const b = Math.min(span, (i + (stagger ? 0.5 : 1)) * pitch);
+    const offset = (a + b - span) / 2;
+    const block = new THREE.Mesh(new THREE.BoxGeometry(b - a - 0.006, height, depth), ashlar);
+    if (alongZ) block.rotation.y = -Math.PI / 2;
+    block.position.set(x + (alongZ ? 0 : offset), y, z + (alongZ ? offset : 0));
+    g.add(block);
+  }
+}
+
+function palaceCourt(p, g) {
+  const paving = (key, tint) => triplanarPBR(new THREE.MeshStandardMaterial(), 'concrete_floor_worn_001',
+    { key, tint, scale: 0.42, joints: true, normalScale: 0.22 });
+  const brick = paving('square', '#b9b7b0'), road = paving('road', '#cac7bd'), kerb = paving('kerb', '#928f88');
+  // The palace court ends at z=23. The narrower paved forecourt continues through the arch.
+  function strip(left, right, start, end, mat) {
+    // Only the approach beyond the palace flat needs terrain subdivisions.
+    const cols = end <= 23 ? 1 : Math.ceil(right-left);
+    const rows = end <= 23 ? 1 : Math.ceil((end-start)*2);
+    const geo = new THREE.PlaneGeometry(right-left,end-start,cols,rows).rotateX(-Math.PI/2);
+    const {position, uv} = geo.attributes;
+    for (let i=0; i<position.count; i++) {
+      const x = position.getX(i)+(left+right)/2, z = position.getZ(i)+(start+end)/2;
+      const y = heightAt(p.x+x,p.z+z)-levels.zhengdian;
+      position.setXYZ(i,x,y+0.055,z);
+      uv.setXY(i,x,z);
+    }
+    geo.computeVertexNormals();
+    g.add(new THREE.Mesh(geo,mat));
+  }
+  strip(-26,26,-7,20,brick);
+  for (const [start,end,w] of [[20,23,26],[23,44,16]]) {
+    strip(-w,-2.44,start,end,brick);
+    strip(-2.44,-2.1,start,end,kerb);
+    strip(-2.1,2.1,start,end,road);
+    strip(2.1,2.44,start,end,kerb);
+    strip(2.44,w,start,end,brick);
+  }
+  // Recess the backing behind the joints so they cannot see through the terrace.
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(33.94,court.top-0.09,13.34),MAT.stone);
+  backing.position.set(0,(court.top-0.09)/2,13.3);
+  g.add(backing);
+  const capH = 0.16, h = (court.top-capH)/3;
+  for (let i=0; i<3; i++) {
+    const y = (i+0.5)*h;
+    for (const side of [-1,1]) {
+      course(g,0,y,13.3+side*6.45,34,h,0.5,22,false,i===1);
+      course(g,side*16.75,y,13.3,12.4,h,0.5,8,true,i===1);
+    }
+  }
+  for (const side of [-1,1]) {
+    course(g,0,court.top-capH/2,13.3+side*6.45,34,capH,0.5,24);
+    course(g,side*16.75,court.top-capH/2,13.3,12.4,capH,0.5,9,true);
+  }
+  const deck = A.pavement(33,12.4,MAT.paving);
+  deck.position.set(0,court.top-0.04,13.3);
+  g.add(deck);
+}
+
 function flight(g, spec, x, width, sign = 1) {
   for (let i = 0; i < spec.count; i++) {
     const z = spec.end + (i + 0.5) * spec.tread;
     const h = stepHeight(spec, z);
+    if (spec === court) {
+      course(g,x,h/2,sign*z,width,h,spec.tread,4,false,i%2===1);
+      continue;
+    }
     const step = new THREE.Mesh(new THREE.BoxGeometry(width, h, spec.tread), MAT.marble);
     step.position.set(x, h / 2, sign * z);
     g.add(step);
@@ -420,8 +490,7 @@ B.zhengdian = (p, g) => {
   // 第十七回：崇阁巍峨，层楼高起，面面琳宫合抱，迢迢复道萦纡，青松拂檐，玉栏绕砌，金辉兽面，彩焕螭头。
   // 第十八回：正殿匾"顾恩思义"及联；正楼曰大观楼，东面飞楼曰缀锦阁，西面斜楼曰含芳阁；月台。
   // 月台 (marble terrace) in front of the main hall
-  const terrace = new THREE.Mesh(new THREE.BoxGeometry(34, court.top, 13.4), MAT.marble);
-  terrace.position.set(0, court.top / 2, 13.3); g.add(terrace);
+  palaceCourt(p, g);
   for (const sx of [-1, 1]) {
     for (const path of [[[13.6, 20], [17, 20], [17, 6.6], [13.6, 6.6]], [[2.6, 20], [8.4, 20]]]) {
       const bal = A.balustrade(path.map(([x, z]) => [sx * x, z]));
@@ -472,13 +541,12 @@ B.zhengdian = (p, g) => {
   addFlora(p, 'pine', -36, -4, 8, 6);
   addFlora(p, 'pine', 36, -4, 8, 6);
   addFlora(p, 'pine', 0, -32, 8, 14);
-  { const pv = A.pavement(52, 30, MAT.paving, 3); pv.position.set(0, 0.04, 8); g.add(pv); }
   label(p, 24);
 };
 
 // ---- 玉石牌坊 ------------------------------------------------------------------------------
 // 第十七回「只見正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就」。形制依北京大观园实景
-// (research/refs_web/realsee/shengqinbieshu)：四柱三间冲天式，无屋顶；方柱出头戴云罐，柱前后夹
+// (research/refs_web/realsee/shengqinbieshu)：四柱三间冲天式，无屋顶；方柱出头戴莲瓣，柱前后夹
 // 卷云戗石（抱鼓）；明间大额枋上是字牌和上枋，次间低一级；额为白石刻字填金。
 // 次额「芳岸」「玉津」与背面「國恩家慶」「雲影」「波光」借自北京实景园（1987 年剧组所建），非原著。
 let _pfMats = null;
@@ -486,10 +554,10 @@ function paifangMaterials() {
   if (_pfMats) return _pfMats;
   // Both plain blocks and carved panels share the same stone and rain streaks.
   const stone = (bumpMap = null) => triplanarPBR(
-    new THREE.MeshStandardMaterial({ bumpMap, bumpScale: 1.25 }), 'marble_rock_02',
-    { scale: 0.45, tint: '#b8b3a8', rough: 0.88, normalScale: 0.31, key: 'pf' }
+    new THREE.MeshStandardMaterial({ bumpMap, bumpScale: 0.011 }), 'marble_rock_02',
+    { scale: 0.45, tint: '#c9c5bb', rough: 0.88, normalScale: 0.31, key: 'pf' }
   );
-  // carved faces (额枋、花板、戗石): relief drawn into a canvas used as albedo shading + bump
+  // carved faces (额枋、花板): relief drawn into a canvas used as albedo shading + bump
   const carve = (w, h, draw) => {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const x = c.getContext('2d');
@@ -513,20 +581,8 @@ function paifangMaterials() {
       x.stroke();
     }
   });
-  // 戗石 side faces: a big rolled scroll near the foot, cloud tails running up the slope
-  const scrollBump = carve(256, 384, (x, w, h) => {
-    x.strokeStyle = '#cfcfcf'; x.lineWidth = 10; x.lineCap = 'round';
-    const sx = w * 0.42, sy = h * 0.76;
-    x.beginPath();
-    for (let a = 0; a < Math.PI * 5; a += 0.08) { const r = 64 * (1 - a / (Math.PI * 5.4)); x.lineTo(sx + Math.cos(a) * r, sy - Math.sin(a) * r); }
-    x.stroke();
-    for (let k = 0; k < 3; k++) {
-      x.beginPath(); x.moveTo(sx + 30 - k * 14, sy - 80 - k * 70);
-      x.bezierCurveTo(sx - 10 - k * 14, sy - 120 - k * 70, sx + 40 - k * 14, sy - 150 - k * 70, sx + 6 - k * 18, sy - 170 - k * 70);
-      x.stroke();
-    }
-  });
-  _pfMats = { plain: stone(), beam: stone(beamBump), scroll: stone(scrollBump) };
+  // Keep the silhouette of the braces, with the same dressed finish as the posts.
+  _pfMats = { plain: stone(), beam: stone(beamBump) };
   return _pfMats;
 }
 // White-stone inscription board: characters cut in and filled with gold, read right to left.
@@ -556,23 +612,46 @@ function stoneGoldPlaque(text, w, h) {
   return m;
 }
 function paifangGeometry() {
-  const plain = [], beam = [], scroll = [];
+  const plain = [], beam = [];
   const boxAt = (list, w, h, d, x, y, z) => { const b = new THREE.BoxGeometry(w, h, d); b.translate(x, y, z); list.push(b); return b; };
   const PW = 0.66;                                   // 方柱 0.66 m
   const cols = [[-5.05, 5.7], [-2.05, 7.1], [2.05, 7.1], [5.05, 5.7]]; // [x, shaft height]
   for (const [cx, hgt] of cols) {
     boxAt(plain, PW, hgt, PW, cx, hgt / 2, 0);
-    boxAt(plain, PW + 0.5, 0.3, PW + 0.5, cx, 0.15, 0);     // 柱础 / 夹杆石座
-    // 云罐: bellied lathe pot with a cloud collar
-    const prof = [[0, 0], [0.36, 0], [0.38, 0.08], [0.3, 0.14], [0.36, 0.3], [0.4, 0.5], [0.34, 0.7], [0.22, 0.8], [0.26, 0.86], [0.12, 0.98], [0, 1.02]].map(([r, y]) => new THREE.Vector2(r, y));
-    const pot = new THREE.LatheGeometry(prof, 12); pot.translate(cx, hgt, 0); plain.push(pot.toNonIndexed ? pot : pot);
-    const collar = new THREE.CylinderGeometry(0.5, 0.5, 0.12, 8); collar.translate(cx, hgt + 0.1, 0); plain.push(collar);
+    boxAt(plain, PW + 0.5, 0.38, PW + 0.5, cx, 0.11, 0);     // 柱础 / 夹杆石座
+    // 仰覆莲共用腰线。每瓣两点托住圆唇、一点收进瓣沟，上下错半瓣。
+    boxAt(plain,0.88,0.11,0.88,cx,hgt+0.055,0);
+    const lotus = new THREE.BufferGeometry();
+    const vertices = [], lotusUV = [], indices = [];
+    const n = 24;
+    for (let i=0;i<n;i++) {
+      const lower = i%3===0 ? 0 : 1, upper = i%3===1 ? 0 : 1;
+      const profile = [
+        [0.19,0.11], [0.34+0.10*lower,0.20-0.067*lower],
+        [0.32+0.10*lower,0.265], [0.30,0.35],
+        [0.32+0.10*upper,0.435], [0.34+0.10*upper,0.50+0.067*upper],
+        [0.09,0.54],
+      ];
+      for (const [j,[r,y]] of profile.entries()) {
+        const angle = (i+(j>3 ? 0.5 : 0))*2*Math.PI/n;
+        vertices.push(cx+r*Math.sin(angle),hgt+y,r*Math.cos(angle));
+        lotusUV.push(i/n,j/6);
+        if (j===0) continue;
+        const a = i*7+j, b = ((i+1)%n)*7+j;
+        indices.push(a-1,b-1,a,a,b-1,b);
+      }
+    }
+    lotus.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    lotus.setAttribute('uv',new THREE.Float32BufferAttribute(lotusUV,2));
+    lotus.setIndex(indices);
+    lotus.computeVertexNormals();
+    plain.push(lotus,new THREE.SphereGeometry(0.15,8,6).translate(cx,hgt+0.65,0));
     // 戗石 front and back: a tall wedge whose face rolls into a scroll at the foot
     const sh = new THREE.Shape();
     const L = hgt > 6 ? 1.9 : 1.6, Ht = hgt > 6 ? 3.1 : 2.6;
-    sh.moveTo(0, 0); sh.lineTo(L, 0); sh.lineTo(L, 0.32);
+    sh.moveTo(0, -0.06); sh.lineTo(L, -0.24); sh.lineTo(L, 0.32);
     sh.bezierCurveTo(L + 0.05, 0.85, L * 0.55, 0.75, L * 0.55, 1.1);
-    sh.bezierCurveTo(L * 0.5, 1.6, 0.25, Ht * 0.7, 0.12, Ht); sh.lineTo(0, Ht); sh.lineTo(0, 0);
+    sh.bezierCurveTo(L * 0.5, 1.6, 0.25, Ht * 0.7, 0.12, Ht); sh.lineTo(0, Ht); sh.closePath();
     const ex = new THREE.ExtrudeGeometry(sh, { depth: 0.46, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1, curveSegments: 10 });
     // shape (u,v) metres → texture 0..1
     const uv = ex.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (L + 0.1), uv.getY(i) / Ht);
@@ -581,7 +660,7 @@ function paifangGeometry() {
       g.translate(0, 0, -0.23);                 // centre the slab on the column axis
       g.rotateY(s > 0 ? -Math.PI / 2 : Math.PI / 2); // shape u runs along ±z
       g.translate(cx, 0, s * PW / 2);
-      scroll.push(g);
+      plain.push(g);
     }
   }
   // 明间: 大额枋 · 字牌 · 上枋 (出头 past the columns)
@@ -607,12 +686,14 @@ function paifangGeometry() {
     boxAt(plain, span + 1.0, 0.08, 0.56, cx + s * 0.35, 5.12, 0);
   }
   const merge = (l) => mergeGeometries(l.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); return g; }));
-  return { plain: merge(plain), beam: merge(beam), scroll: merge(scroll) };
+  return { plain: merge(plain), beam: merge(beam) };
 }
 
 B.paifang = (p, g) => {
+  // The palace flattening overlaps the gateway. Seat the bases on the finished paving.
+  levels.paifang = heightAt(p.x,p.z)+0.045;
   const M = paifangMaterials(), G = paifangGeometry();
-  for (const k of ['plain', 'beam', 'scroll']) {
+  for (const k of ['plain', 'beam']) {
     const m = new THREE.Mesh(G[k], M[k]); m.userData.keepSeparate = true; m.userData.shadow = true; g.add(m);
   }
   // 额: white stone, carved and gilded. 元妃命将'天仙寶境'换作'省親別墅'（第十八回）

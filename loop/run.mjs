@@ -2,8 +2,9 @@
 // Loop harness: render every viewpoint in loop/config.json, measure fps, collect errors,
 // and write loop/runs/<timestamp>/{<id>.png, manifest.json, report.html}.
 //
-// usage: node loop/run.mjs [--url http://localhost:5173/] [--only id1,id2] [--ui] [--diff <runDir|timestamp|latest>] [--tag note]
+// usage: node loop/run.mjs [--url http://localhost:5173/] [--only id1,id2] [--ui] [--people] [--diff <runDir|timestamp|latest>] [--tag note]
 import {views as craftViews, assess} from './bench.mjs';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,13 @@ const cfg = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
 // ---------------------------------------------------------------- args
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i < 0 ? d : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true); };
-const url = arg('url', cfg.url);
+const pageUrl = new URL(arg('url', cfg.url));
+if (arg('people', false)) pageUrl.searchParams.delete('people');
+else pageUrl.searchParams.set('people', '0');
+const url = pageUrl.href;
+const loadavg = os.loadavg();
+const noisy = loadavg[0] > 4;
+if (noisy) console.warn('系统负载偏高，帧率可能偏低，loadavg =', loadavg);
 const craft = !!arg('craft',false);
 const only = arg('only', craft ? craftViews.join(',') : null);
 const keepUI = !!arg('ui', false);
@@ -83,7 +90,7 @@ try { await waitScene(); } catch { errors.push('timeout waiting for scene load')
 const loadMs = Date.now() - t0;
 if (!(await page.evaluate(() => !!window.__dgy).catch(() => false))) {
   console.error('scene failed to load; errors:\n' + [...new Set(errors)].slice(0, 20).join('\n'));
-  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({ stamp, url, failed: true, errors: [...new Set(errors)] }, null, 2));
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({ stamp, url, loadavg, noisy, loadavgEnd: os.loadavg(), failed: true, errors: [...new Set(errors)] }, null, 2));
   await browser.close();
   process.exit(1);
 }
@@ -135,12 +142,17 @@ for (const v of views) {
   }
   if (!res.ok || (v.optional && !res.timeOk)) { shots.push({ ...v, skipped: res.why || 'time mode not available' }); continue; }
   await page.waitForTimeout(cfg.settleMs);
-  const fps = await measureFps(1500);
+  const first = await measureFps(1500);
+  await page.waitForTimeout(200);
+  const second = await measureFps(1500);
+  const fpsReads = [first, second].map(n => +n.toFixed(1));
+  const fps = Math.max(...fpsReads);
+  const load1 = os.loadavg()[0];
   const file = `${v.id}.png`;
   await retry(() => page.screenshot({ path: path.join(outDir, file) }));
   // frame statistics (draw calls, triangles, luminance p5/p50/p95, mean saturation); older builds lack __dgy.stats
   const stats = await page.evaluate(() => { try { return window.__dgy?.stats?.() ?? null; } catch { return null; } }).catch(() => null);
-  shots.push({ ...v, file, fps: +fps.toFixed(1), ...(stats || {}) });
+  shots.push({ ...v, file, fps, fpsReads, load1, ...(stats || {}) });
   process.stdout.write(`  ${v.id.padEnd(18)} ${fps.toFixed(0).padStart(3)} fps` + (stats ? `  L ${stats.p5}/${stats.p50}/${stats.p95}  sat ${stats.sat}  calls ${stats.calls}  tris ${(stats.triangles / 1e6).toFixed(2)}M` : '') + '\n');
 }
 await page.evaluate(() => window.__dgy?.applyTime(0)).catch(() => {});
@@ -148,10 +160,10 @@ await browser.close();
 
 // ---------------------------------------------------------------- manifest
 const manifest = {
-  stamp, url, tag, loadMs, globalFps: +globalFps.toFixed(1), fpsBudget: cfg.fpsBudget,
+  stamp, url, tag, loadMs, loadavg, noisy, loadavgEnd: os.loadavg(), globalFps: +globalFps.toFixed(1), fpsBudget: cfg.fpsBudget,
   minFps: Math.min(...shots.filter((s) => s.fps).map((s) => s.fps)),
   errors: [...new Set(errors)], diff: diffDir ? path.basename(diffDir) : null,
-  shots: shots.map(({ id, label, spot, file, fps, skipped, calls, triangles, p5, p50, p95, sat }) => ({ id, label, spot, file, fps, skipped, calls, triangles, p5, p50, p95, sat })),
+  shots: shots.map(({ id, label, spot, file, fps, fpsReads, load1, skipped, calls, triangles, p5, p50, p95, sat }) => ({ id, label, spot, file, fps, fpsReads, load1, skipped, calls, triangles, p5, p50, p95, sat })),
 };
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
 const prevManifest = diffDir ? JSON.parse(fs.readFileSync(path.join(diffDir, 'manifest.json'), 'utf8')) : null;

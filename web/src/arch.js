@@ -105,13 +105,36 @@ function tileWeather(mat) {
   mat.userData.roofTile = true;
   mat.defines = { ...mat.defines, WET_RMIN: '0.92', WET_SHEEN_K: '0.0' };
   return shade(mat, 'tile', {}, {
-    specular: '0.035',
-    finish: `if(vMapUv.y>240.0) {
+    specular: '0.02',
+    finish: `if(vMapUv.y<240.0 && diffuseColor.g<0.32) {
+      // Neutralise sky bounce after direct + environment lighting. Keep night black.
+      float luma = dot(outgoingLight,vec3(0.22,0.71,0.07));
+      // Measure incident light independently of the pan pigment. Compress
+      // daylight in shade around 0.035 linear, preserving black at night.
+      float daylight = 0.0;
+      #if NUM_DIR_LIGHTS > 0
+        daylight = smoothstep(3.0,7.0,directionalLights[0].color.g);
+      #endif
+      float incident = reflectedLight.directDiffuse.g/max(diffuseColor.g,0.001);
+      float shade = max(backSlope,daylight*(1.0-smoothstep(0.08,0.65,incident)));
+      float lifted = 0.048*luma/(0.0065+luma);
+      float value = mix(luma,lifted,shade);
+      value *= 1.0-rootAO*mix(0.56,0.24,shade);
+      float shadeK = 1.0-smoothstep(0.035,0.15,luma);
+      vec3 clay = mix(outgoingLight,vec3(luma),0.60+0.32*shadeK);
+      vec3 tint = mix(vec3(0.98,1.0,1.024),vec3(1.055,1.0,0.95),shadeK);
+      clay *= tint;
+      outgoingLight = clay * (value / max(1e-7,dot(clay,vec3(0.22,0.71,0.07))));
+    } else if(vMapUv.y>240.0) {
       float peak=max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b);
       float excess=max(0.0,peak-0.105);
       outgoingLight *= (0.105+0.055*excess/(0.055+excess))/max(0.105,peak);
     }`,
-    map: `{
+    map: `
+    float backSlope = 0.0;
+    float panK = 0.0;
+    float rootAO = 0.0;
+    {
       float grit = awN(wpW.xz*36.0 + wpW.y);
       float cloud = awN(wpW.xz*0.31 + wpW.y*0.04);
       float closeK = 1.0-smoothstep(10.0,23.0,length(vViewPosition));
@@ -121,13 +144,14 @@ function tileWeather(mat) {
         if (p.x>2.0) {
           float edge = smoothstep(3.80,3.98,p.x);
           float ao = smoothstep(-0.65,0.0,p.y);
-          diffuseColor.rgb = vec3(0.039,0.045,0.050)*(0.94+0.12*grit-0.30*edge-0.14*ao);
+          diffuseColor.rgb = vec3(0.085,0.091,0.095)*(0.94+0.12*grit-0.30*edge-0.14*ao);
         } else {
           float r=length(p);
           float petal=0.39+0.10*cos(6.0*atan(p.y,p.x+0.00001));
           float line=min(abs(r-petal),min(abs(r-0.70),abs(r-0.14)));
           float relief=1.0-smoothstep(0.02,0.065+fwidth(r),line);
-          diffuseColor.rgb=vec3(0.108,0.115,0.119)*(0.86+0.17*grit+0.12*cloud
+          float bead = smoothstep(0.68,0.82,r)*(1.0-smoothstep(0.93,1.03,r));
+          diffuseColor.rgb=vec3(0.067,0.072,0.075)*(0.88+0.10*grit+0.08*cloud+0.95*bead
             +0.18*relief*closeK);
         }
       } else {
@@ -137,41 +161,39 @@ function tileWeather(mat) {
         vec2 tile = vec2(vMapUv.x,course-64.0*hall)*4.0;
         float row = floor(tile.x);
         float offset = abs(fract(tile.x)-0.5);
-        float pan = smoothstep(0.222,0.31,offset);
+        tile.y += 0.38*(awH(vec2(row,7.1))-0.5);
         float fired = awH(vec2(row, floor(tile.y)));
         // Three to four rolls per runnel, with slower changes down the slope.
         float band = awN(vec2(tile.x*0.29,tile.y*0.049));
-        float rain = mix(-0.10,0.10,smoothstep(0.23,0.77,band));
-        // 正殿远景复用约 3.2 m 的云斑。在线性光下扩大反差，保留近景原色。
-        float farHall = hall * smoothstep(16.0, 32.0, length(vViewPosition));
-        float firing = mix(-0.06, 0.06, smoothstep(0.21, 0.79, cloud));
-        float blockTone = 2.0 * smoothstep(0.28, 0.72, cloud) - 1.0;
-
-        // 复用雨痕打断檐边水渍。每一瓦程沿坡长 0.30 m，暖灰积尘留在带外。
         float runM = tile.y * 0.30;
-        float widthM = 1.0 + 0.5 * cloud;
-        float edgeBand = 1.0 - smoothstep(widthM - 0.22, widthM + 0.10, runM);
-        float stain = smoothstep(0.24, 0.49, 1.0 - 0.72 * band - 0.28 * cloud);
-        float pale = smoothstep(0.69, 0.85, cloud) * (1.0 - edgeBand);
-        // 积尘区单独调亮，避免与云斑的高光叠加。
-        firing = mix(firing, 0.14 * blockTone * (1.0 - pale), farHall);
+        float fade = 1.0-smoothstep(0.28,0.62,fwidth(tile.x));
+        // Both meshes use ±0.25 pitch for the spring lines of a cover tile.
+        // Fade subpixel edges into the existing mip-filtered clay atlas.
+        float footprint = fwidth(tile.x);
+        float blur = clamp(0.45*footprint,0.008,0.10);
+        panK = smoothstep(0.25-blur,0.25+blur,offset)
+             * (1.0-smoothstep(0.09,0.32,footprint));
+        rootAO = panK*(1.0-smoothstep(0.29,0.39,offset));
+        diffuseColor.rgb *= 1.0-0.40*panK;
+        float farHall = hall*smoothstep(16.0,32.0,length(vViewPosition));
+        float rain = (band-0.5)*mix(0.16,0.09,farHall);
+        float firing = 0.12*(smoothstep(0.21,0.79,cloud)-0.5);
+        float edgeBand = 1.0-smoothstep(0.08,1.2,runM);
         float strip = awH(vec2(row,19.3));
-        // Dust stays in the pans. Apply the same rain wash to dust and clay.
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.110,0.096,0.078),pan*0.22);
-        diffuseColor.rgb *= (0.92+0.16*strip)*(0.95+0.10*fired)*(1.0+(rain+firing)*(1.0+0.5*hall));
+        diffuseColor.rgb *= (1.0+fade*(0.12*strip+0.08*fired-0.10))*(1.0+rain+firing-0.075*edgeBand);
         // Filter both sides of an 18 mm joint in course space.
         float aa = clamp(fwidth(tile.y)*0.5,0.003,0.17);
         float lap = fract(tile.y+0.25)-0.25;
         float joint = smoothstep(-0.06-aa,-0.06+aa,lap)-smoothstep(-aa,aa,lap);
         float lime = smoothstep(-aa,aa,lap)-smoothstep(0.085-aa,0.085+aa,lap);
-        diffuseColor.rgb *= 1.0-0.61*joint+0.20*lime;
+        diffuseColor.rgb *= 1.0+(-0.25*joint+0.06*lime)*(1.0-smoothstep(0.12,0.52,fwidth(tile.y)));
         // One soft 2–6 cm deposit per 12 cm cell, at most 19.64% coverage.
         vec2 patchUV = wpW.xz/0.12;
         vec2 cell = floor(patchUV);
         vec2 center = 0.25+0.5*vec2(awH(cell),awH(cell+7.3));
         float radius = mix(0.010,0.030,awH(cell+21.7));
         float dust = 1.0-smoothstep(0.35*radius,radius,length(fract(patchUV)-center)*0.12);
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.076,0.068,0.058),0.24*dust*closeK);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.076,0.068,0.058),0.12*dust*closeK);
         // Recover the downhill bearing from the UVs. Roll side normals alternate
         // left/right even on one sunlit slope and would stripe the moss.
         vec2 uphill = dFdx(vMapUv.x)*dFdy(wpW.xz)-dFdy(vMapUv.x)*dFdx(wpW.xz);
@@ -183,17 +205,15 @@ function tileWeather(mat) {
         float spots = awN(wpW.xz*8.6)*(0.45+0.55*grit);
         float moss = damp*flank*smoothstep(0.44,0.62,spots);
         vec3 olive = diffuseColor.g*vec3(0.72,0.77,0.65);
-        diffuseColor.rgb = mix(diffuseColor.rgb,olive,moss);
-
-        diffuseColor.rgb *= 1.0 + farHall * pale * vec3(0.24, 0.14, 0.02);
-        diffuseColor.rgb *= 1.0 - farHall * edgeBand * stain * vec3(0.28, 0.24, 0.35);
+        diffuseColor.rgb = mix(diffuseColor.rgb,olive,moss*fade);
       }
       awRough=0.96+0.06*(grit-0.5);
     }`,
     normal: `
     #ifdef USE_NORMALMAP_TANGENTSPACE
       if(vMapUv.y >= 128.0) {
-        float t = fract(vMapUv.y*4.0+0.25)-0.25;
+        float phase = 0.38*(awH(vec2(floor(vMapUv.x*4.0),7.1))-0.5);
+        float t = fract(vMapUv.y*4.0+phase+0.25)-0.25;
         float edge = max(0.009,fwidth(vMapUv.y)*1.2);
         // 10 mm rise, then a 25 mm run back to the tile surface.
         float slope = 0.40*(1.0-smoothstep(0.0,0.083,abs(t))) -
@@ -217,41 +237,59 @@ function tileWeather(mat) {
           vec2 grain=wpW.xz+wpW.y*vec2(0.37,-0.29);
           float strength=0.10*(1.0-smoothstep(0.006,0.02,length(fwidth(grain))));
           vec2 chips=vec2(awN(grain*26.0),awN(grain*26.0+5.3))-0.5;
-          normal=normalize(tbn*vec3(vec2(0.0,slope)+chips*strength,1.0));
+          normal=normalize(tbn*vec3(vec2(0.0,slope*0.42*(1.0-smoothstep(7.0,15.0,length(vViewPosition))))+chips*strength,1.0));
         }
       }
     #endif`,
   });
 }
 
-// 灰塑 ridges (正脊 / 垂脊 / 戗脊): lime-plastered, chalky grey with soot, lime runs and weathered tops.
+// 灰塑 ridges (正脊 / 垂脊 / 戗脊): fine grey plaster with a light dusting on top.
 function ridgeWeather(mat, tone = 0) {
+  mat.userData.ridgeCap = tone !== 2;
   mat.defines = { ...(mat.defines || {}), WET_RMIN: '0.88', WET_SHEEN_K: '0.0' };
-  return shade(mat, 'rg' + tone, {}, {
+  return shade(mat, 'rg', {}, {
     uv: true,
     common: 'varying vec2 silkUV;',
     specular: '0.045',
-    finish: `float peak = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
-      float hot = max(0.0, peak - 0.15);
-      outgoingLight *= (0.15 + 0.11 * hot / (0.11 + hot)) / max(0.15, peak);`,
-    map: `{
-      // Only hip caps carry metres along the curve in this UV band.
+    finish: `if (diffuseColor.g<0.29) {
+      // Keep the relief legible beyond the highlight shoulder.
+      float peak = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+      float hot = max(0.0,peak-0.065);
+      outgoingLight *= (0.065+0.044*hot/(0.044+hot))/max(0.065,peak);
+      outgoingLight *= courseTone;
+      if (silkUV.y < -9.0) {
+        // The recessed mouth shares the same plaster, with occlusion inside.
+        #if NUM_DIR_LIGHTS > 0
+          outgoingLight = mix(outgoingLight,vec3(0.043,0.047,0.050),
+            0.90*smoothstep(3.0,7.0,directionalLights[0].color.g));
+        #endif
+        if (silkUV.y < -11.0) outgoingLight *= 0.17;
+      }
+    }`,
+    map: `float courseTone = 1.0;
+    {
+      // Ridge and hip caps carry metres along the curve in this UV band.
       if (silkUV.y > 4.0) {
         float lap = silkUV.x / 0.32;
         float aa = max(0.01, fwidth(lap));
         float joint = 1.0-smoothstep(0.012,0.035+aa,abs(fract(lap+0.5)-0.5));
         diffuseColor.rgb *= 1.0-0.35*joint*(1.0-smoothstep(0.1,0.6,aa));
       }
-      float hz = wpW.x + wpW.z;
-      float g1 = awF(vec2(hz * 1.3, wpW.y * 2.0)), g2 = awF(vec2(hz * 6.0, wpW.y * 9.0));
-      diffuseColor.rgb *= 0.8 + 0.35 * g1;
-      float lime = smoothstep(0.55, 0.8, awF(vec2(hz * 4.0, wpW.y * 0.8 + 3.0)));       // lime runs
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.116, 0.105), lime * 0.19);
-      float soot = smoothstep(0.4, 0.75, g2) * 0.3;
-      diffuseColor.rgb *= 1.0 - soot;
-      float topF = smoothstep(0.6, 0.95, wnW.y);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.082, 0.085, 0.087) * (0.8 + 0.4 * g2), topF * 0.32); // dusty top, no lacquer sheen
-      awRough = clamp(0.88 + 0.1 * g2 + topF * 0.05, 0.0, 1.0);
+      vec2 grainUV = (wpW.xz + wpW.y*vec2(0.73,-0.67))*52.0;
+      float grain = (awN(grainUV)-0.5)*(1.0-smoothstep(0.5,1.4,length(fwidth(grainUV))));
+      diffuseColor.rgb *= 1.0 + 0.12*grain;
+      diffuseColor.rgb += vec3(0.016,0.015,0.013)*smoothstep(0.55,0.95,wnW.y);
+      // Negative UVs mark the brick bands. Darken their lower arrises.
+      if (silkUV.y < -0.5 && silkUV.y > -9.0) {
+        float band = ceil(-silkUV.y*0.5);
+        float y = silkUV.y+2.0*band;
+        courseTone = band<1.5 ? 0.33 : band<2.5 ? 0.62 : 0.86;
+        float pixel = max(0.01,fwidth(y));
+        float seam = (1.0-smoothstep(0.09,0.19+pixel,y))*min(1.0,0.25/pixel);
+        courseTone *= 1.0-0.73*seam*(1.0-abs(wnW.y));
+      }
+      awRough = 0.92 + 0.05*grain;
     }`,
   });
 }
@@ -269,9 +307,14 @@ const redShoulder = `if(diffuseColor.r>2.0*diffuseColor.g) {
 // grain normal and roughness. Column wear is strongest in the lowest 30 cm.
 const woodScan = texSet('arch/wood_peeling_paint_weathered');
 function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
-  const greenColumn = key==='greenColumn';
-  return shade(mat, 'lq' + foot + paint + (greenColumn?'green':''), { uWd: { value: woodScan.map }, uWdN: { value: woodScan.normal } }, {
-    specular: paint ? '0.09' : null, finish: paint ? redShoulder : null,
+  const greenColumn = key==='greenColumn', rail = key==='r';
+  return shade(mat, 'lq' + foot + paint + (greenColumn?'green':rail?'rail':''), { uWd: { value: woodScan.map }, uWdN: { value: woodScan.normal } }, {
+    specular: rail ? '0.035' : paint ? '0.09' : null,
+    finish: rail ? `if(diffuseColor.r>2.1*diffuseColor.g) {
+      float hot=max(0.0,outgoingLight.r-0.155);
+      outgoingLight *= (0.155+0.056*hot/(0.056+hot))/max(0.155,outgoingLight.r);
+      outgoingLight.gb += outgoingLight.r*vec2(0.032,0.038);
+    }` : paint ? redShoulder : null,
     common: `uniform sampler2D uWd, uWdN;
       vec3 awTpW(){ vec3 b = pow(abs(normalize(wnW)), vec3(4.0)); return b / (b.x + b.y + b.z); }`,
     map: `vec3 awTp = awTpW();
@@ -282,11 +325,16 @@ function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
       // Recover metres per UV from the surface gradients, even after static batching.
       float metres = length(vec2(dFdx(wpW.y),dFdy(wpW.y))) / max(length(vec2(dFdx(vMapUv.y),dFdy(vMapUv.y))),0.00001);
       float foot = ${foot ? '1.0-smoothstep(0.06,0.30,vMapUv.y*metres)' : '0.0'};
+      ${rail ? `// Pond bridge posts use phased longitudinal UVs at 1.39 m per repeat.
+      // Anchor those to the low bridge decks, leaving regular box UVs alone.
+      float phased = 1.0-smoothstep(0.01,0.04,abs(metres-1.39));
+      foot = mix(foot,1.0-smoothstep(0.80,1.06,wpW.y),phased)
+           *smoothstep(0.31,0.50,metres)*(1.0-awTp.y);` : ''}
       float sun = smoothstep(0.38,0.92,dot(wnW,normalize(vec3(0.5,0.3,0.8))));
       float fb = awN(vec2((wpW.x+wpW.z)*5.0,wpW.y*3.0));
       vec3 paint = diffuseColor.rgb;
       vec3 faded = paint.r>paint.g ? vec3(0.116,0.015,0.011) : vec3(0.022,0.060,0.046);
-      paint = mix(paint,faded,${paint ? '0.16' : '0.0'}*max(foot,sun)*fb);
+      paint = mix(paint,faded,${rail ? '0.30*sun*(0.65+0.35*fb)' : paint ? '0.16*max(foot,sun)*fb' : '0.0'});
       // The old ground absorbs some diffuse light under the lacquer.
       paint *= ${paint ? '0.68*(0.965+0.07*fb)' : '0.92+0.16*fb'};
       ${greenColumn ? `float exposed=sun*(1.0-smoothstep(8.0,20.0,length(vViewPosition)));
@@ -299,7 +347,21 @@ function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
       float crack = (1.0 - smoothstep(0.0, 0.014, cr)) * (0.3 + 0.7 * foot) * ${paint ? '1.0' : '0.4'};
       diffuseColor.rgb *= 1.0 - crack * 0.6;
       float top = awTp.y * step(0.0, wnW.y);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.06, 0.04), top * ${paint ? '0.035' : '0.12'});
+      ${rail ? `// On a rotated handrail U runs across the 78 mm section.
+      vec2 dy = vec2(dFdx(wpW.y),dFdy(wpW.y));
+      vec2 du = vec2(dFdx(vMapUv.x),dFdy(vMapUv.x));
+      vec2 dv = vec2(dFdx(vMapUv.y),dFdy(vMapUv.y));
+      // Solve dy = heightU*du + heightV*dv even on oblique spans.
+      vec2 perp = vec2(dv.y,-dv.x);
+      float det = dot(du,perp);
+      float heightU = abs(det)>1e-10 ? dot(dy,perp)/det : 0.0;
+      float alongU = smoothstep(0.045,0.07,abs(heightU));
+      float below = mix((1.0-vMapUv.y)*metres,
+        (heightU>0.0 ? 1.0-vMapUv.x : vMapUv.x)*abs(heightU),alongU);
+      float rim = (1.0-smoothstep(0.006,0.029,below))
+          *max(alongU,1.0-smoothstep(0.12,0.32,metres))*(1.0-awTp.y);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.323,0.275,0.246),0.25*max(top,rim));` :
+      `diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.06, 0.04), top * ${paint ? '0.035' : '0.12'});`}
       awRough = clamp(${greenColumn ? '0.16*exposed+' : ''}mix(0.5, 0.78, awN(wpW.xz * 3.0 + wpW.y * 2.0)) + bare * 0.15 + foot * 0.12 + top * 0.15, 0.0, 1.0);
     }`,
     normal: `{
@@ -448,7 +510,7 @@ function gauzeShade(mat) {
 // Build the two common Taihu libraries alongside the synchronous paint/wood canvases.
 export const stonesReady = preloadVariants(() => new Worker(new URL('./rocks.js', import.meta.url), { type: 'module' }));
 const materialStart = performance.now();
-const tileF = T.tilePBR('#5e676e');
+const tileF = T.tilePBR('#66686a');
 const lacquerRed = T.woodPBR('#642622', { lacquer: true }), lacquerGreen = T.woodPBR('#24433a', { lacquer: true, seed: 8 });
 const woodPlain = T.woodPBR('#5e4330', { seed: 11 }), woodDark = T.woodPBR('#4e3828', { seed: 12 });
 const pendingLattice = new WeakMap();
@@ -512,7 +574,7 @@ export const MAT = {
   tileGreen: greyTile(),
   tileGold: greyTile(),
   thatch: std({ color: '#d3cfc7', roughness: 1, map: T.thatchTexture(), side: THREE.DoubleSide }),
-  ridge: ridgeWeather(std({ color: '#494f54', roughness: 0.9 })),            // 灰塑 ridge body
+  ridge: ridgeWeather(std({ color: '#55595c', roughness: 0.9 })),            // 灰塑 ridge body
   eaveTile: ridgeWeather(std({ color: '#64686a', roughness: 0.88 }), 2),     // 檐口 筒瓦/勾头/滴水 (fired clay)
   eaveTileGreen: std({ color: '#64686a', roughness: 0.9 }),
   column: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { foot: 1 }),
@@ -542,10 +604,10 @@ export const MAT = {
   stone: triplanarPBR(std({}), 'concrete_floor_worn_001', { scale: 0.4, tint: '#cbc5b6', grime: true, edge: true }),
   // 汉白玉仅取扫描法线和粗糙度，水平面在世界坐标中错缝铺砌。
   marble: triplanarPBR(std({}), 'marble_rock_02', {
-    scale: 0.4, tint: '#b8b3a8', normalScale: 0.31, rough: 0.88, edge: true, key: 'm',
+    scale: 0.4, tint: '#c9c5bb', normalScale: 0.31, rough: 0.88, edge: true, key: 'm',
   }),
   wood: lacquerWeather(std({ ...woodPlain }), { paint: 0, key: 'w' }),
-  redRail: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { key: 'r' }),
+  redRail: lacquerWeather(std({ ...lacquerRed, roughness: 0.77 }), { key: 'r', foot: 1 }),
   bamboo: std({ color: '#8a9a50' }),
   gold: std({ color: '#8c7444', metalness: 0.25, roughness: 0.6 }),
   dark: std({ color: '#2a2622' }),
@@ -562,9 +624,9 @@ export const MAT = {
   dougong: painted(T.dougongTexture('#3e5c88'), {}, 'd'),
   dougongTop: painted(T.dougongTexture('#3a7468', 52), {}, 'd'),
   kanqiang: triplanarPBR(std({}), 'brick_wall_08', { scale: 0.55, tint: '#bfc2c5', key: 'k' }), // 槛墙: grey brick (86 版)
-  paving: triplanarPBR(std({}), 'large_grey_tiles', { scale: 0.42, tint: '#d8d8d4', joints: true, key: 'pv' }),
+  paving: triplanarPBR(std({}), 'large_grey_tiles', { scale: 0.42, normalScale: 0.18, tint: '#b9b7b0', joints: true, key: 'pv' }),
   pebble: triplanarPBR(std({}), 'multicolored_pebble_floor', { scale: 0.7 }),
-  ridgeDark: ridgeWeather(std({ color: '#3b3e41', roughness: 0.9 }), 1),  // 吻兽 / 当沟 / 脊帽: dark grey 灰塑, matte
+  ridgeDark: ridgeWeather(std({ color: '#55595c', roughness: 0.9 }), 1),  // 吻兽 / 当沟 / 脊帽: dark grey 灰塑, matte
   latticePlain: latticeFor('bubujin', '#5e4330'),
   doorPlain: doorFor('#5e4330', '#cfc6b0'),
   hangLatticePlain: std({ map: T.hangingLatticeTexture('#5e4330'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
@@ -756,7 +818,7 @@ export function roof(w, d, H, type, mat = MAT.tile, opts = {}) {
     grp.add(at(ridge, 0, H, 0));
   } else {
     // Each level replaces the entire skin, including on short garden walls.
-    const small = faces[0].pitch === SMALL_PITCH;
+    const small = faces[0].pitch <= SMALL_PITCH;
     const skin = roofRange(
       [
         geo,
@@ -779,15 +841,23 @@ export function roof(w, d, H, type, mat = MAT.tile, opts = {}) {
     grp.add(roofRange([eaveFrame(faces, yAt, false), eaveFrame(faces, yAt, true)], timberEnds));
   }
   if (detail && type === 'xieshan') grp.add(gable(a, b, H, yAt));
-  if (mat !== MAT.thatch && (type === 'xieshan' || type === 'yingshan' || type === 'wudian')) {
+  if (mat !== MAT.thatch && (type === 'xieshan' || type === 'yingshan' || type === 'wudian' || opts.mainRidge)) {
     const rl = type === 'wudian' ? Math.max(0.5, w - d) : type === 'xieshan' ? w - 1.1 * (d / 2) : w;
-    const rh = Math.min(0.6, 0.25 + d * 0.02);
-    grp.add(at(box(rl, rh, 0.42, MAT.ridge), 0, H + rh / 2 - 0.05, 0));
-    // Rounded 筒瓦 cap along the main ridge.
-    const cap = new THREE.Mesh(RIDGE_CAP.clone().scale(rl, 1, 1), MAT.ridgeDark);
-    grp.add(at(cap, 0, H + rh - 0.1, 0));
-    grp.add(at(box(rl, 0.06, 0.46, MAT.ridgeDark), 0, H + rh * 0.35, 0)); // 当沟 band
-    for (const sx of [-1, 1]) grp.add(wen(rh * 2.4, sx, (sx * rl) / 2, H - 0.05));
+    // 当沟、两道外挑混砖和半圆盖瓦。小墙帽保留较低的轮廓。
+    const k = detail ? 1 : 0.62;
+    const bands = detail ? [[-0.04,0.20,0.34],[0.16,0.12,0.39],[0.28,0.12,0.44]]
+                         : [[-0.04,0.37,0.43]];
+    for (const [j,[bottom,height,width]] of bands.entries()) {
+      const band = box(rl,height*k,width*k,MAT.ridge);
+      const uv = band.geometry.attributes.uv;
+      if (detail) for (let i=0;i<uv.count;i++) uv.setY(i,uv.getY(i)-2*(j+1));
+      grp.add(at(band,0,H+(bottom+height/2)*k,0));
+    }
+    const cap = RIDGE_CAP.clone().scale(rl,(detail ? 0.88 : 0.62)*k,(detail ? 0.88 : 0.80)*k);
+    const uv = cap.attributes.uv;
+    for (let i=0;i<uv.count;i++) uv.setXY(i,rl*uv.getY(i),5+uv.getX(i));
+    grp.add(at(new THREE.Mesh(cap,MAT.ridgeDark),0,H+(detail ? 0.40 : 0.33)*k,0));
+    if (detail) for (const sx of [-1,1]) grp.add(wen(1.12,sx,sx*(rl/2+0.25),H+0.11));
   }
   if (detail && (type === 'xieshan' || type === 'wudian')) {
     const inner = type === 'xieshan' ? a - 0.55 * b : Math.max(0, a - b);
@@ -914,12 +984,12 @@ function ridgeTube(f, r) {
     .clone()
     .sub(points.at(-2))
     .setY(0)
-    .setLength(r * 0.55);
+    .setLength(r * 1.15);
   points.push(
     last
       .clone()
       .add(tip)
-      .add(new THREE.Vector3(0, r * 1.55, 0))
+      .add(new THREE.Vector3(0, r * 2.05, 0))
   );
   const path = new THREE.CatmullRomCurve3(points);
   const length = path.getLength();
@@ -942,29 +1012,52 @@ function ridgeTube(f, r) {
 const WEN_GEO = (() => {
   const sh = new THREE.Shape();
   sh.moveTo(0, 0);
-  sh.lineTo(0.55, 0);
-  sh.lineTo(0.6, 0.12);
-  sh.lineTo(0.35, 0.18);
-  sh.lineTo(0.62, 0.32); // open jaw facing the ridge
-  sh.quadraticCurveTo(0.7, 0.62, 0.45, 0.78);
-  sh.lineTo(0.5, 0.95);
-  sh.quadraticCurveTo(0.1, 1.05, -0.05, 0.86); // head and curled tail
-  sh.quadraticCurveTo(-0.28, 0.72, -0.18, 0.5);
-  sh.quadraticCurveTo(-0.05, 0.62, 0.02, 0.5);
+  sh.lineTo(0.72, 0);
+  sh.quadraticCurveTo(0.91, 0.02, 0.88, 0.18);
+  sh.lineTo(0.73, 0.13);
+  sh.lineTo(0.17, 0.16);
+  sh.lineTo(0.14, 0.43);
+  sh.lineTo(0.57, 0.49);
+  sh.lineTo(0.63, 0.36);
+  sh.lineTo(0.78, 0.52);
+  sh.quadraticCurveTo(0.68, 0.78, 0.36, 0.85);
+  sh.lineTo(0.30, 0.99);
+  sh.lineTo(0.04, 0.98);
+  // Curl back toward the sword, leaving sky between the tip and the neck.
+  sh.bezierCurveTo(-0.27, 1.30, -0.62, 0.92, -0.37, 0.72);
+  sh.quadraticCurveTo(-0.22, 0.63, -0.21, 0.86);
+  sh.bezierCurveTo(-0.46, 0.78, -0.30, 1.14, -0.14, 0.88);
+  sh.quadraticCurveTo(-0.02, 0.70, -0.12, 0.42);
   sh.lineTo(0, 0);
-  const eye = new THREE.Path();
-  eye.absarc(0.4, 0.55, 0.05, 0, Math.PI * 2, true);
-  sh.holes.push(eye);
-  const g = new THREE.ExtrudeGeometry(sh, { depth: 0.3, bevelEnabled: false, curveSegments: 3 });
-  g.translate(0, 0, -0.15);
+
+  // Inset cheeks sit just outside the 44 cm ridge, behind the lips.
+  const mouth = new THREE.Shape();
+  mouth.moveTo(0.12,0.14);
+  mouth.lineTo(0.59,0.12);
+  mouth.lineTo(0.54,0.51);
+  mouth.lineTo(0.11,0.45);
+  const plaster = (shape,depth,tag) => {
+    const part = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 6 });
+    const uv = part.attributes.uv;
+    for (let i=0;i<uv.count;i++) uv.setY(i,tag);
+    return part.translate(0,0,-depth/2);
+  };
+  const g = mergeGeometries([plaster(sh,0.32,-10),plaster(mouth,0.28,-12)]);
   return g;
 })();
 function wen(h, sx, x, y) {
   const g = new THREE.Group();
-  const m = new THREE.Mesh(WEN_GEO, MAT.ridge);
-  m.scale.set(-sx * h, h, 1); // jaw faces the ridge centre
+  const m = new THREE.Mesh(WEN_GEO, MAT.ridgeDark);
+  m.scale.set(h, h, 1.65);
+  if (sx > 0) m.rotation.y = Math.PI; // preserve winding after static batching
   g.add(m);
-  g.add(at(cyl(0.035, h * 0.35, MAT.ridge, 5), -sx * h * 0.05, h * 1.08, 0)); // 剑把
+  const grip = new THREE.Group();
+  grip.add(at(cyl(0.046,0.37,MAT.ridgeDark,8),0,0.16,0));
+  grip.add(at(box(0.31,0.055,0.135,MAT.ridgeDark),0,0.055,0));
+  grip.add(at(cyl(0.079,0.07,MAT.ridgeDark,8),0,0.36,0));
+  grip.rotation.z = -sx*0.32;
+  grip.position.set(-sx*0.12,h*0.96,0);
+  g.add(grip);
   g.position.set(x, y, 0);
   return g;
 }
@@ -1205,7 +1298,7 @@ function tileSkin(faces, yAt, type, segments, ends) {
     uv = [],
     idx = [];
   const snowShift = [];
-  const snowOverhang = 0.024; // Just behind the projecting clay faces.
+  const snowOverhang = 0.08;
   const pitch = faces[0].pitch,
     radius = pitch / 4;
   const radial = [],
@@ -1251,7 +1344,7 @@ function tileSkin(faces, yAt, type, segments, ends) {
       for (let i = 0; i <= n; i++) xs.push(lo + ((hi - lo) * i) / n);
     }
     const rows = [0],
-      step = segments === 3 ? 0.86 : pitch === SMALL_PITCH ? 0.68 : 0.59;
+      step = segments === 3 ? 0.86 : segments === 4 || pitch <= SMALL_PITCH ? 0.74 : 0.65;
     // Split in arc length, including the steeper ends of the swept corners.
     for (let v = 0; v < depth - 1e-7;) {
       let next = Math.min(depth, v + (near ? step : 0.44));
@@ -1394,28 +1487,40 @@ function tileSkin(faces, yAt, type, segments, ends) {
         if (t >= 2) idx.push(cap, cap + t, cap + t - 1);
       }
     }
-    if (!near || !ends) continue;
-    // Close the overhang against the fascia. This strip is folded flat until
-    // snowfall and shares the projecting ends' draw range in both close LODs.
-    const lipSteps = Math.ceil((right - left) / 0.19);
+    // Folded snow lip on every skin, including the undecorated wall caps.
+    const rounded = segments >= 4;
+    const lipSteps = Math.ceil((right - left) / (rounded ? 0.24 : 0.65));
+    const profile = rounded
+      ? [[snowOverhang,radius+0.009],[snowOverhang+0.018,radius-0.008],[0.088,-0.012],[0,-0.016]]
+      : [[snowOverhang,radius+0.009],[0,0]];
     for (let j = 0; j <= lipSteps; j++) {
       const u = left + ((right - left) * j) / lipSteps;
       const [x, z] = point(u, 0);
       const y = sample(u, 0);
       const k = pos.length / 3;
-      pos.push(x, y, z, x, y, z);
       const tileU = (u / pitch + 0.5) / 4;
-      uv.push(tileU, 0.01, tileU, 0);
-      radial.push(k, nx, 0, nz, k + 1, nx, 0, nz);
-      const [lo, hi] = bounds(-snowOverhang);
-      const [ex, ez] = point(THREE.MathUtils.clamp(u, lo, hi), -snowOverhang);
-      snowShift[3 * k] = ex - x;
-      snowShift[3 * k + 1] = radius + 0.009;
-      snowShift[3 * k + 2] = ez - z;
-      if (j) endIndices.push(k - 2, k - 1, k, k, k - 1, k + 1);
+      // All rings coincide in dry weather.
+      for (const [out, rise] of profile) {
+        const [lo, hi] = bounds(-out);
+        const [ex, ez] = point(THREE.MathUtils.clamp(u,lo,hi),-out);
+        const v = pos.length/3;
+        pos.push(x,y,z);
+        // A negative V tags the folded snow edge. Interpolate its curved normals.
+        uv.push(tileU,-1.0+0.01*(v-k));
+        const angle = rounded ? Math.PI*(v-k)/(profile.length-1) : Math.PI/2;
+        radial.push(v,nx*Math.sin(angle),Math.cos(angle),nz*Math.sin(angle));
+        snowShift[3*v] = ex-x;
+        snowShift[3*v+1] = rise;
+        snowShift[3*v+2] = ez-z;
+        if (j && v>k) {
+          const prev = v-profile.length;
+          idx.push(prev-1,prev,v-1,v-1,prev,v);
+        }
+      }
     }
-    const drum = pitch * 0.3;
-    const [outerL, outerR] = bounds(-0.035);
+    if (!ends) continue;
+    const drum = Math.min(0.069,0.36*pitch);
+    const [outerL, outerR] = bounds(-0.078);
     const first = Math.max(left, outerL) + drum + marginL,
       lastU = Math.min(right, outerR) - drum - marginR;
     for (let i = Math.ceil(first / pitch); i * pitch <= lastU; i++) {
@@ -1439,25 +1544,21 @@ function tileSkin(faces, yAt, type, segments, ends) {
         return start;
       };
       const back = ring(drum, 0),
-        front = ring(drum, 0.026);
-      const rim = ring(drum, 0.026),
-        field = ring(drum * 0.84, 0.03);
-      const center = vertex(0, 0, 0.026);
+        front = ring(drum, 0.078);
+      const rim = ring(drum, 0.078);
+      const center = vertex(0, 0, 0.078);
       for (let k = 0; k < count; k++) {
         const j = (k + 1) % count;
         endIndices.push(back + k, back + j, front + k, back + j, front + j, front + k);
-        endIndices.push(
-          rim + k, rim + j, field + k,
-          rim + j, field + j, field + k,
-          field + k, field + j, center
-        );
+        // One ten-sided fan. The shader supplies both concentric beads.
+        endIndices.push(rim + k, rim + j, center);
       }
       if (u + pitch > lastU) continue;
       const drop = sample(u + pitch / 2, 0) - y;
-      // 如意滴水以垄距为单位。尖端垂下半垄，向外挑出 0.38 垄。
+      // 如意滴水以垄距为单位。尖端垂下 74 mm。
       const plate = (x, h, rim) => {
-        const out = 0.012 + pitch * (0.76 * h - 0.10 * x * x);
-        const k = vertex(pitch * (0.5 + x), drop - pitch * h, out);
+        const out = 0.058 + 0.064 * h - 0.04 * x * x;
+        const k = vertex(pitch * (0.5 + 0.55 * x), drop - 0.148 * h, out);
         uv[2 * k] = 3 + rim;
         uv[2 * k + 1] = 256 - h / 0.3;
         return k;
@@ -1503,11 +1604,11 @@ const timberEnds = shade(
     common: 'varying vec2 silkUV;',
     specular: '0.025',
     finish: `if(diffuseColor.r>1.5*diffuseColor.g) {
-    float hot=max(0.0,outgoingLight.r-0.052);
-    outgoingLight*=(0.052+0.035*hot/(0.035+hot))/max(0.052,outgoingLight.r);
+    float hot=max(0.0,outgoingLight.r-0.14);
+    outgoingLight*=(0.14+0.07*hot/(0.07+hot))/max(0.14,outgoingLight.r);
   }`,
     map: `{
-    // Cap UVs are unit-disc coordinates. All other vertices have UV (2,2).
+    // Cap UVs are unit-disc coordinates.
     float radius=length(silkUV);
     float aa=max(fwidth(radius),0.012);
     float ring=1.0-smoothstep(0.035,0.035+aa,abs(radius-0.78));
@@ -1522,8 +1623,8 @@ function eaveFrame(faces, yAt, near) {
     idx = [],
     colors = [],
     normals = [];
-  const clay = new THREE.Color('#383c40'),
-    red = new THREE.Color('#40231e');
+  const clay = new THREE.Color('#55595c'),
+    red = new THREE.Color('#7a2a22');
   const wood = new THREE.Color('#3e2420'),
     green = new THREE.Color('#2f5a50'),
     celadon = new THREE.Color('#38504e');
@@ -1536,12 +1637,12 @@ function eaveFrame(faces, yAt, near) {
       colors.push(c.r * shade, c.g * shade, c.b * shade);
       return pos.length / 3 - 1;
     }
-    const n = Math.max(1, Math.ceil((h - l) / rafterSpacing));
-    // Keep the fascia closed, with a narrow red reveal behind the clay.
-    const seam = -faces[0].pitch * 0.22;
+    const n = Math.max(1, Math.ceil((h - l) / (near ? rafterSpacing : 0.48)));
+    // 连檐 sits forward of the backing board but behind the drips.
+    const seam = -0.054;
     for (const [top, bottom, c, v] of [
-      [0, -0.112, clay, 0],
-      [seam, seam - 0.007, red, -0.002],
+      [0, -0.142, clay, 0],
+      [seam, seam - 0.056, red, -0.052],
     ]) {
       for (let i = 0; i <= n; i++) {
         const u = l + ((h - l) * i) / n;
@@ -1914,7 +2015,7 @@ function stairCheeks(g, width, height, depth, n, stone, twoSided) {
 // A timber-frame hall. w = width (along x), d = depth, h = column height.
 export function hall({
   w = 12, d = 7, h = 3.6, bays = 3, roofType = 'xieshan', roofMat = MAT.tile, pitch = HALL_PITCH,
-  strongWeathering = false,
+  strongWeathering = false, mainRidge = false,
   colMat = MAT.column, beamMat = MAT.beamRich, latticeMat = MAT.lattice, wallMat = MAT.wall,
   platform = 0.6, platMat = MAT.stone, frontOpen = false, backWall = true, sideWalls = true,
   corridor = 0, roofH, plaque, plaqueOpts, couplet, dougong = false, lanterns = 'red', steps = true,
@@ -2059,7 +2160,7 @@ export function hall({
   if (roofType !== 'none') {
     const r = roof(W + oh * 2, D + oh * 2, rH, roofType, roofMat, {
       pitch,
-      strongWeathering,
+      strongWeathering, mainRidge,
       overhang: oh,
       detail: !rustic && roofType !== 'thatch',
     });

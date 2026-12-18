@@ -3,6 +3,7 @@
 // and fireflies on moonlit nights.
 // initDynamics is called once after the world is built; updateDynamics every frame.
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { floraUniforms, floraInfo } from './flora.js';
 import { flowAt } from './water.js';
 import { MAT } from './arch.js';
@@ -486,7 +487,7 @@ function koi(L) {
     const a = Math.random() * 6.28, sp = rand(0.25, 0.45);
     return { x, z, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, len: rand(0.3, 0.5), school: i % 6, y: rand(-0.55, -0.3), rise: rand(5, 25), up: 0, wan: Math.random() * 100 };
   });
-  const ringMat = new THREE.MeshStandardMaterial({ color: '#b9c4c2', roughness: 0.2, transparent: true, opacity: 0.2, depthWrite: false }); // lit, so it does not glow at night
+  const ringMat = new THREE.MeshStandardMaterial({ color: '#92a79d', roughness: 0.56, transparent: true, opacity: 0.075, depthWrite: false }); // lit, so it does not glow at night
   // where a fish mouths the surface: two thin, faint concentric wavelets, well under a metre across
   const ringGeo = mergeGeoms([new THREE.RingGeometry(0.93, 1, 40), new THREE.RingGeometry(0.6, 0.65, 32)].map((g) => g.rotateX(-Math.PI / 2)));
   const rings = Array.from({ length: 6 }, () => {
@@ -552,7 +553,7 @@ function koi(L) {
         r.userData.t += dt;
         const k = r.userData.t / 2.2;
         r.scale.setScalar(0.08 + k * 0.42);
-        r.material.opacity = 0.2 * (1 - k) * (1 - k);
+        r.material.opacity = 0.075 * (1 - k) * (1 - k);
         if (k >= 1) r.visible = false;
       }
     },
@@ -668,7 +669,19 @@ function chickens(L) {
     [new THREE.ConeGeometry(0.07, 0.2, 5).rotateX(-Math.PI / 2 - 0.9).translate(0, 0.36, -0.17), t],
     [new THREE.CylinderGeometry(0.012, 0.012, 0.15, 4).translate(-0.05, 0.08, 0), '#d8a23a'],
     [new THREE.CylinderGeometry(0.012, 0.012, 0.15, 4).translate(0.05, 0.08, 0), '#d8a23a'],
-  ]));
+  ])).map(raw => {
+    raw.deleteAttribute('normal');
+    const geo = mergeVertices(raw, 1e-5);
+    geo.computeVertexNormals();
+    const {position,color} = geo.attributes;
+    // Warm breast to darker rump, baked into feather vertices only.
+    for (let i=0; i<position.count; i++) {
+      if (position.getY(i)<0.14 || position.getY(i)>0.49 || position.getZ(i)>0.20) continue;
+      const k = THREE.MathUtils.smoothstep(position.getY(i)+0.44*position.getZ(i),0.12,0.45);
+      color.setXYZ(i,color.getX(i)*(.63+.50*k),color.getY(i)*(.61+.46*k),color.getZ(i)*(.58+.43*k));
+    }
+    return geo;
+  });
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const N = 12;
   const meshes = geos.map((g) => { const m = new THREE.InstancedMesh(g, mat, N); m.count = 0; m.frustumCulled = false; m.castShadow = true; C.scene.add(m); return m; });

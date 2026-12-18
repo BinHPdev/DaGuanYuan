@@ -1,4 +1,4 @@
-// 草地：只在视野内的地块铺两圈草叶（GPU 实例化，顶点着色器里摆风）。
+// 草地：只在视野内的地块铺三层草叶（GPU 实例化，顶点着色器里摆风）。
 // 每根草叶在世界里的位置是固定的（按世界坐标生成），走动时不会"游动"。
 // 哪里长草由三张贴图决定：
 //   ground  —— 地形网格的颜色 + 高度（直接取 terrain 几何的顶点数据）
@@ -8,17 +8,39 @@ import * as THREE from 'three';
 import L from './layout.json';
 import { pathField } from './paths.js';
 import { floraUniforms } from './flora.js';
-import { bakeGroundShade, groundUniforms, PAVE, MOSS, WELL_GLSL, SHOULDER_GLSL } from './terrain.js';
+import { bakeGroundShade, packGroundCover, groundUniforms, PAVE, MOSS, WELL_GLSL, SHOULDER_GLSL } from './terrain.js';
 import { snowUniform } from './snow.js';
 import { wetUniform } from './pbr.js';
 
 const TILE = 76;          // 野花方块边长（米），以相机为中心
 const FADE = [22, 34];    // 野花在这个距离区间内逐渐变小消失
-// Each 2 m square contains 16 independently jittered tussocks.
+// Coarser cells keep the visible origin table within 13 x 13 entries.
 const GRIDS = [
-  { count: 15500, fade: [8, 8.8], mode: 'near' },
-  { count: 2000, fade: [10, 12], mode: 'mid' },
+  { count: 14500, fade: [8, 10], mode: 'near', step: 2, blades: 5 },
+  { count: 5800, fade: [18, 20], mode: 'mid', step: 4, blades: 5 },
+  { count: 3000, fade: [32, 34], mode: 'far', step: 6 },
 ];
+
+function tuftCard() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 192; canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  let seed = 91;
+  const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let i=0; i<36; i++) {
+    const x = 28+136*rand(), lean = (rand()-.5)*48;
+    const tip = 3+rand()*45+Math.abs(x-96)*.21;
+    ctx.fillStyle = i%9===3 ? '#efe1c1' : '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(x-5,96);
+    ctx.quadraticCurveTo(x-2,tip+14,x+lean,tip);
+    ctx.quadraticCurveTo(x+5,tip+22,x+5,96);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 const N_FLOWER = 12000;
 
 function gridTextures(terrain) {
@@ -71,7 +93,7 @@ function occlusionTexture(renderer, occluders, W, D) {
 
 // position.z carries the blade index, x is the signed distance from the midrib.
 function clumpGeometry(blades) {
-  const rows = [[0, 0.84], [0.5, 1]];
+  const rows = [[0, 1], [0.48, 0.74]];
   const pos = [], idx = [];
   for (let b = 0; b < blades; b++) {
     for (const [t, w] of rows) {
@@ -94,14 +116,14 @@ function flowerGeometry() {
 }
 
 function instanced({ pos, idx }, n, seed) {
-  const g = new THREE.InstancedBufferGeometry();
+  const g = seed == null ? new THREE.BufferGeometry() : new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
   g.setIndex(idx);
-  g.instanceCount = n;
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
   // Blades use gl_InstanceID. Only flowers need random attributes.
   if (seed == null) return g;
+  g.instanceCount = n;
   let s = seed;
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   const off = new Float32Array(n * 2), rnd = new Float32Array(n * 4);
@@ -121,6 +143,7 @@ const COMMON = /* glsl */`
   #ifdef GRASS_CELLS
   uniform vec2 uCells[169];
   uniform int uPerCell;
+  uniform float uStep;
   vec4 tuftRandom(vec3 key) {
     vec4 p = fract(key.xyzx * vec4(.1031, .1030, .0973, .1099));
     p += dot(p, p.wzxy + 33.33);
@@ -144,8 +167,9 @@ const COMMON = /* glsl */`
 function grassMaterial(u, mode) {
   const flower = mode === 'flower';
   const mid = mode === 'mid';
-  // Blades end at 12 m, inside the clear zone of every weather preset.
-  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, fog: flower });
+  const far = mode === 'far';
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, fog: flower || far });
+  if (far) { mat.map = tuftCard(); mat.alphaTest = 0.39; }
   if (!flower) mat.defines = { GRASS_CELLS: 1 };
   // grass blades are never wet-aware (no fog-coloured sheen in rain): they only darken via uGWet
   mat.onBeforeCompile = (sh) => {
@@ -154,17 +178,20 @@ function grassMaterial(u, mode) {
       .replace('#include <common>', '#include <common>\n' + COMMON + '\nvec3 gWorld;')
       .replace('#include <begin_vertex>', /* glsl */`
         #ifdef GRASS_CELLS
-        // Interleave the 16 groups so changing the visible cell count
-        // only adds/removes scattered tufts, never moves existing roots.
+        // Reverse base-four digits so every prefix fills neighbouring quadrants
+        // before refining them. Extra roots occupy the gaps of the first lattice.
         vec2 cell = uCells[gl_InstanceID / uPerCell];
         int id = gl_InstanceID % uPerCell;
-        int groupId = id % 16;
-        vec4 cluster = tuftRandom(vec3(cell, float(groupId) + 743.0));
         vec4 aRnd = tuftRandom(vec3(cell, float(id) + 1.0));
-        vec2 centerXZ = cell + (vec2(groupId % 4, groupId / 4) + 0.5) * 0.5;
-        centerXZ += (cluster.xy - 0.5) * 0.22;
-        float theta = aRnd.w * 6.283185;
-        vec2 gP = centerXZ + vec2(cos(theta), sin(theta)) * sqrt(aRnd.z) * (0.15 + 0.25 * sqrt(cluster.z));
+        int key = id ^ int(tuftRandom(vec3(cell,19.0)).x*1024.0);
+        vec2 grid = vec2(0.);
+        float pitch = 1.;
+        for (int level=0; level<5; ++level) {
+          pitch *= 0.5;
+          grid += pitch*vec2(float(key & 1),float((key >> 1) & 1));
+          key >>= 2;
+        }
+        vec2 gP = cell + uStep*(grid + (0.21+0.58*aRnd.xy)*pitch);
         #else
         vec2 gP = aOff * uTile;
         gP += uTile * floor((cameraPosition.xz - gP) / uTile + 0.5);
@@ -172,21 +199,41 @@ function grassMaterial(u, mode) {
 
         vec4 g0 = texture2D(uGround, gridUV(gP));
         vec2 ouv = vec2((gP.x + 0.5 * uGrid.x) / uGrid.x, (0.5 * uGrid.y - gP.y) / uGrid.y);
-        float gy = g0.a;
+        // PlaneGeometry splits each quad along the anti-diagonal. Bilinear
+        // height can bury short blades on uneven ground.
+        vec2 gridPos = clamp(gridUV(gP)*uGrid.zw-0.5,vec2(0.),uGrid.zw-1.001);
+        vec2 f = fract(gridPos);
+        ivec2 corner = ivec2(floor(gridPos));
+        float flip = step(1.,f.x+f.y);
+        vec2 weights = abs(f-flip);
+        float gy = texelFetch(uGround,corner+ivec2(int(flip)),0).a*(1.-weights.x-weights.y)
+                 + texelFetch(uGround,corner+ivec2(1,0),0).a*weights.x
+                 + texelFetch(uGround,corner+ivec2(0,1),0).a*weights.y;
         float dist = distance(vec3(gP.x, gy, gP.y), cameraPosition);
         float keep = 1.0 - smoothstep(uFade0, uFade1, dist);
-        ${mid ? 'keep *= smoothstep(8.0, 8.8, dist);' : ''}
+        #ifdef GRASS_CELLS
+        ${mid ? 'keep *= smoothstep(8.0, 10.0, dist);' : far ? 'keep *= smoothstep(18.0, 20.0, dist);' : ''}
+        keep = step(fract(aRnd.x + 0.37*aRnd.w)+0.00001, keep);
+        #endif
         // Cull the entire clump before sampling the path, mask and canopy.
         vec3 center = (viewMatrix * vec4(gP.x, gy, gP.y, 1.0)).xyz;
         vec2 span = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
         if (keep <= 0.0 || any(greaterThan((abs(center.xy) - 1.0) * span, vec2(1.0 - center.z)))) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-        keep *= step(uBounds.x, gP.x) * step(gP.x, uBounds.y) * step(uBounds.z, gP.y) * step(gP.y, uBounds.w);
+        vec2 edgeD = max(uBounds.xz-gP,gP-uBounds.yw);
+        float boundary = max(edgeD.x,edgeD.y);
+        float wall = abs(boundary);
+        float lane = abs(gP.x-4.*sin(gP.y*.013));
+        float gate = step(uBounds.w-1.,gP.y)*(1.-smoothstep(1.6,3.,lane));
+        keep *= (1.-smoothstep(9.,12.,boundary))*(1.-gate);
+        float weed = smoothstep(.39,.46,wall)*(1.-smoothstep(.81,.97,wall));
+        float mossStrip = (1.-weed)*(1.-smoothstep(1.05,1.75,wall));
+        keep *= 1.-.78*mossStrip;
         vec4 m0 = texture2D(uMask, gridUV(gP));
         vec4 o0 = texture2D(uOcc, ouv);
         float verge = texture2D(uPath, gP / uGrid.xy + 0.5).r * 4.0 - 2.0;
         // Individual tufts return sporadically through the trodden shoulder.
         float wear = wornShoulder(gP,verge);
-        keep *= step(0.96*wear,aRnd.z)*(1.0-0.65*wear)*smoothstep(0.0,0.15,verge);
+        keep *= step(0.66*wear,aRnd.z)*(1.0-0.38*wear)*smoothstep(0.0,0.095,verge);
         keep *= 1.0 - step(0.5, texture2D(uPaveT, (gP + 0.5 * uGrid.xy) / uGrid.xy).r) * (1.0 - smoothstep(0.36, 0.44, m0.y)); // paved yards (same rectangles and water fade as terrain.js)
         float bankK = smoothstep(0.3, 0.75, m0.y);            // wet bank toward water: sedge-like, taller and darker
         keep *= 1.0 - smoothstep(0.92, 1.0, m0.y) * 0.48;
@@ -194,13 +241,19 @@ function grassMaterial(u, mode) {
         // Filtered occupancy is fractional on the outer 25 cm of a stone or slab.
         // Restore unpremultiplied height, then taper both the blade and its lateral reach.
         float obstacle = smoothstep(0.025, 0.48, o0.g) * smoothstep(0.01, 0.065, o0.r / max(0.001, o0.g) - gy);
+        // The top-down pass sees the 1.4 m roof. The masonry is only
+        // 0.76 m wide. Admit weeds below the eaves, away from the gate.
+        float eaves = weed*step(0.41,wall)*step(4.,o0.r/max(.001,o0.g));
+        obstacle *= 1.-eaves;
         keep *= (1.0 - obstacle) * (1.0 - wellWear(gP));
         if (keep <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         // Ground cover: grass grows in tussocks and drifts, thins out under tree canopies
         vec2 shelter = texture2D(uCanopy, (gP + 0.5 * uGrid.xy) / uGrid.xy).rg;
-        float can = smoothstep(0.045,0.41,max(m0.x,max(shelter.r,shelter.g))
-                  +0.32*(gNoise(gP/9.0+7.0)-0.5)+0.19*(m0.w-0.5));
-        keep *= 1.0 - smoothstep(0.12, 0.92, can) * 0.49;
+        float woodland = m0.x*(1.-weed)*(1.-bankK);
+        float can = max(woodland,(1.-weed)*shelter.g);
+        // Thin whole clumps independently of their size so litter shows through.
+        keep *= step(0.94*smoothstep(0.0,0.92,woodland),aRnd.w);
+        keep *= 1.0-0.21*shelter.g*(1.-weed)*(1.-smoothstep(0.15,0.65,m0.z));
         float patchN = gNoise(gP * 0.35) * 0.65 + gNoise(gP * 1.3) * 0.35;
         ${flower ? `
         float fl = 0.08 + smoothstep(0.55, 0.75, gNoise(gP * 0.21 + 7.0));   // flowers come in drifts
@@ -212,15 +265,16 @@ function grassMaterial(u, mode) {
         float bi = position.z;
         float bh1 = gHash(aRnd.xy * 91.7 + bi * 1.37), bh2 = gHash(aRnd.zw * 53.1 + bi * 2.91), bh3 = gHash(aRnd.yz * 17.3 + bi * 4.13);
         float edge = max(bankK, smoothstep(0.015, 0.21, o0.g));
-        float gh = 0.08 + 0.17 * sqrt(0.18 * patchN + 0.22 * cluster.w + 0.6 * bh1);
+        float gh = mix(${mid ? '0.18,0.28' : '0.095,0.19'}, 0.15*patchN + 0.85*bh1);
         gh *= mix(0.65, 1.0, smoothstep(0.05, 0.6, verge));
         // Grass is worn down beneath the peach trees and around the flower grave.
         float clearing = min(distance(gP, vec2(147.1, -109.25)), distance(gP, vec2(166.3, -96.0)));
         gh *= mix(0.12, 1.0, smoothstep(0.8, 3.9, clearing + patchN * 0.55));
-        gh = min(0.25, gh * (1.0 + edge * 0.26));
+        gh = min(${mid ? "0.29" : "0.20"}, gh * (1.0 + edge * 0.26 + 0.55*m0.z));
+        gh = mix(gh,0.17+0.18*bh1,weed);
         gh *= (1.0 - 0.75 * uGSnow) * (uGrassSeason > 2.5 ? 0.52 : 1.0);   // buried in snow
-        gh *= keep;
-        float gw = (0.008 + 0.004 * sqrt(bh2)) * keep;
+        gh *= keep*(1.0-0.62*woodland);
+        float gw = (${mid ? '0.020 + 0.010' : '0.012 + 0.008'} * sqrt(bh2)) * keep;
         `}
         ${flower ? `
         float ang = aRnd.x * 6.2831;
@@ -242,6 +296,13 @@ function grassMaterial(u, mode) {
         vec3 petal = aRnd.y < 0.45 ? vec3(0.92, 0.9, 0.82) : (aRnd.y < 0.75 ? vec3(0.95, 0.78, 0.22) : vec3(0.62, 0.5, 0.86));
         vGCol = t > 0.92 ? vec3(0.95, 0.72, 0.15) : (t > 0.85 ? petal : base * 0.55);
         ` : `
+        float t = position.y;
+        ${far ? `
+        vec3 right = normalize(vec3(viewMatrix[0][0],0.0,viewMatrix[2][0])+vec3(0.00001,0.,0.));
+        gWorld = vec3(gP.x,gy-0.025,gP.y)
+          + right * position.x * mix(1.28,1.94,aRnd.y) * keep
+          + vec3(0.,t*mix(0.25,0.43,aRnd.w)*keep*(1.0-0.62*woodland),0.);
+        ` : `
         // blades fan out from the clump centre and arch over (倒伏): rise, then the tip droops outward
         float ang = aRnd.x * 6.2831 + bi * 2.399 + (bh3 - 0.5) * 0.9;
         vec2 dir = vec2(cos(ang), sin(ang));
@@ -250,23 +311,27 @@ function grassMaterial(u, mode) {
         float sway = (0.25 + 0.75 * gust) * (0.12 + 0.05 * sin(uTime * 2.4 + aRnd.y * 6.0 + bi)) * uWind;
         float flop = 0.55 + 0.62 * bh3;                              // how far this blade has fallen over
         float bent = step(0.7, bh3);
-        flop = mix(flop, 1.25 + 0.48 * bh2, bent);
-        float t = position.y;
-        float a = t * flop * 1.45;                                  // the blade's angle from vertical grows along it
-        float rise = gh * (1.0 - cos(a)) / max(flop * 1.45, 1e-3);
-        float up = gh * sin(a) / max(flop * 1.45, 1e-3);
+        flop = mix(flop, 1.79 + 0.52 * bh2, bent);
+        flop = mix(flop,0.42+0.28*bh3,weed);
+        float a = t * flop * 1.12;                                  // the blade's angle from vertical grows along it
+        float rise = gh * (1.0 - cos(a)) / max(flop * 1.12, 1e-3);
+        float up = gh * sin(a) / max(flop * 1.12, 1e-3);
         gWorld = vec3(gP.x, gy, gP.y)
-          + out3 * (0.055 * bh2 * keep + rise)
+          + out3 * (${mid ? "0.14" : "0.064"} * sqrt(bh2) * keep + rise)
           + vec3(0.0, up, 0.0)
           + side * position.x * gw * min(1.0, 3.0 * keep)
           + vec3(0.6, 0.0, 0.35) * sway * t * t * gh * 2.0;
+        `}
         vec3 blade = mix(vec3(0.078, 0.107, 0.037), vec3(0.109, 0.144, 0.048), patchN);
-        blade = mix(1.5 * blade, g0.rgb, 0.56 + 0.44 * smoothstep(5.0, 11.0, dist));
+        blade = mix(blade, g0.rgb, 0.52);
         blade = mix(blade,vec3(0.043,0.075,0.025),can*0.88);
         blade *= 0.88+0.24*smoothstep(0.26,0.74,gNoise(gP/4.4+2.8));
-        float dry = uGrassSeason > 2.5 ? 0.65 : (uGrassSeason > 1.5 ? 0.23 : 0.0);
-        vGCol = mix(blade, vec3(0.13, 0.113, 0.052), dry);
-        vGCol *= (0.48 + 0.55 * smoothstep(0.0, 0.82, t)) * (0.92 + 0.16 * bh1) * (1.0 - 0.22 * bankK);
+        float dry = ${far ? '0.0' : 'step(gHash(aRnd.wx*67.3+bi*5.71),0.11)'};
+        float tipK = smoothstep(0.0,0.82,t);
+        vec3 straw = mix(vec3(.112,.089,.040),vec3(.254,.202,.091),tipK);
+        blade = mix(blade,vec3(.133,.143,.046)*(.76+.44*patchN),.74*weed);
+        blade *= (0.48+0.55*tipK)*(0.92+0.16*bh1);
+        vGCol = mix(blade,straw,dry)*(1.0-0.22*bankK);
         vGCol *= 1.0 - 0.22 * uGWet;   // rain: darker, no sheen
         vGCol = mix(vGCol, vec3(0.8, 0.82, 0.86), uGSnow * smoothstep(0.2, 1.0, t) * 0.8);`}
         vGCol *= 1.0 - 0.26 * can;
@@ -275,7 +340,7 @@ function grassMaterial(u, mode) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vGCol;')
       .replace('#include <color_fragment>', 'diffuseColor.rgb *= vGCol;');
   };
-  mat.customProgramCacheKey = () => 'dgy-grass-v2-' + mode;
+  mat.customProgramCacheKey = () => 'dgy-grass-v4-' + mode;
   return mat;
 }
 
@@ -283,7 +348,10 @@ function grassMaterial(u, mode) {
 // over every rectangle for each blade vertex).
 function paveTexture(W, D) {
   const R = 2, nx = W * R, nz = D * R, d = new Uint8Array(nx * nz);
-  for (const [cx, cz, hw, hd] of [...PAVE, MOSS]) {   // + 潇湘馆's moss yard: no grass blades there
+  // The entrance apron is a separate plane, only 4 cm above terrain.
+  const gate = L.places.find(p=>p.id==='zhengmen');
+  const apron = [gate.x,gate.z+10.5,15.6,7.5];
+  for (const [cx, cz, hw, hd] of [...PAVE, MOSS, apron]) {
     const i0 = Math.max(0, Math.ceil((cx - hw + W / 2) * R - 0.5)), i1 = Math.min(nx - 1, Math.floor((cx + hw + W / 2) * R - 0.5));
     const j0 = Math.max(0, Math.ceil((cz - hd + D / 2) * R - 0.5)), j1 = Math.min(nz - 1, Math.floor((cz + hd + D / 2) * R - 0.5));
     for (let j = j0; j <= j1; j++) d.fill(255, j * nx + i0, j * nx + i1 + 1);
@@ -296,13 +364,21 @@ function paveTexture(W, D) {
 export function buildGrass(renderer, terrain, occluders) {
   bakeGroundShade(terrain.geometry);
   const gt = gridTextures(terrain);
-  const occ = occlusionTexture(renderer, occluders, gt.W, gt.D);
+  // At construction the far lotus batches contain the whole beds, before
+  // camera LOD compaction. Include them in the existing water cover pass.
+  const leaves = [];
+  terrain.parent?.traverse(o => {
+    if (o.userData.lotus && o.name.endsWith('-far') && o.count) leaves.push(o);
+  });
+  const banks = terrain.children.filter(o => o.name === 'bankRevetment' && o.count);
+  const occ = occlusionTexture(renderer, [...occluders, ...banks, ...leaves], gt.W, gt.D);
+  packGroundCover(renderer, occ);
   const u = {
     uGround: { value: gt.ground }, uMask: { value: gt.mask }, uOcc: { value: occ },
     uGrid: { value: new THREE.Vector4(gt.W, gt.D, gt.nx, gt.nz) },
     uTile: { value: TILE }, uFade0: { value: FADE[0] }, uFade1: { value: FADE[1] },
     uPath: pathField, uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
-    uBounds: { value: new THREE.Vector4(L.bounds.x[0] + 1.5, L.bounds.x[1] - 1.5, L.bounds.z[0] + 1.5, L.bounds.z[1] - 1.5) },
+    uBounds: { value: new THREE.Vector4(...L.bounds.x, ...L.bounds.z) },
   };
   const group = new THREE.Group(); group.name = 'grass';
   const flowers = new THREE.Mesh(instanced(flowerGeometry(), N_FLOWER, 91), grassMaterial(u, 'flower'));
@@ -311,11 +387,11 @@ export function buildGrass(renderer, terrain, occluders) {
   let sun;
   const frustum = new THREE.Frustum(), vp = new THREE.Matrix4(), point = new THREE.Vector3();
   const add = (mesh, reach, cells) => {
-    const geo = mesh.geometry, count = geo.instanceCount;
+    const geo = mesh.geometry, count = cells ? mesh.count : geo.instanceCount;
     mesh.frustumCulled = false;
     mesh.userData.noSnow = true;
     mesh.onBeforeRender = (renderer, scene, camera, geometry, material) => {
-      geo.instanceCount = 0;
+      if (cells) mesh.count = 0; else geo.instanceCount = 0;
       if (material !== mesh.material) return;
       // Track the scene's day/night fill without per-fragment lights.
       sun ||= scene.children.find(light => light.isDirectionalLight);
@@ -336,33 +412,33 @@ export function buildGrass(renderer, terrain, occluders) {
         if (!visible) return;
       }
       if (!cells) { geo.instanceCount = count; return; }
-      // Compact visible cells before drawing. The 12 m radius spans at
-      // most 13 x 13 cells. No geometry uploads on camera movement.
+      const size = cells.uStep.value, margin = size*0.82+0.5;
+      const inner = size === 2 ? 0 : size === 4 ? 8 : 18;
       frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       let n = 0;
-      for (let i = Math.floor((x-reach)/2); i <= Math.floor((x+reach)/2); i++)
-        for (let j = Math.floor((z-reach)/2); j <= Math.floor((z+reach)/2); j++) {
-          const cx = 2*i+1, cz = 2*j+1;
+      for (let i = Math.floor((x-reach)/size); i <= Math.floor((x+reach)/size); i++)
+        for (let j = Math.floor((z-reach)/size); j <= Math.floor((z+reach)/size); j++) {
+          const cx = size*(i+.5), cz = size*(j+.5);
           const ix = Math.round((cx/W+0.5)*(nx-1)), iz = Math.round((cz/D+0.5)*(nz-1));
           if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) continue;
           point.set(cx, ground.image.data[(iz*nx+ix)*4+3], cz);
           const d = point.distanceTo(camera.position);
-          if (d > reach+1.9 || (reach === 12 && d < 6.1)) continue;
-          if (frustum.planes.some(plane => plane.distanceToPoint(point) < -1.9)) continue;
-          cells.uCells.value[2*n] = 2*i;
-          cells.uCells.value[2*n+1] = 2*j;
+          if (d > reach+margin || d < inner-margin) continue;
+          if (frustum.planes.some(plane => plane.distanceToPoint(point) < -margin)) continue;
+          cells.uCells.value[2*n] = size*i;
+          cells.uCells.value[2*n+1] = size*j;
           n++;
         }
       cells.uPerCell.value = Math.min(960, Math.floor(count / Math.max(n, 1)));
-      geo.instanceCount = n * cells.uPerCell.value;
+      mesh.count = n * cells.uPerCell.value;
     };
     group.add(mesh);
   };
-  for (const { count, fade, mode } of GRIDS) {
-    const geo = instanced(clumpGeometry(8), count);
-    const cells = { uCells: { value: new Float32Array(169 * 2) }, uPerCell: { value: 1 } };
+  for (const { count, fade, mode, step, blades } of GRIDS) {
+    const geo = blades ? instanced(clumpGeometry(blades), count) : new THREE.PlaneGeometry().translate(0,.5,0);
+    const cells = { uStep: { value: step }, uCells: { value: new Float32Array(169 * 2) }, uPerCell: { value: 1 } };
     const mat = grassMaterial({ ...u, ...cells, uFade0: { value: fade[0] }, uFade1: { value: fade[1] } }, mode);
-    add(new THREE.Mesh(geo, mat), fade[1], cells);
+    add(new THREE.InstancedMesh(geo, mat, count), fade[1], cells);
   }
   add(flowers, FADE[1]);
   group.userData.occlusion = { texture: occ, size: new THREE.Vector2(gt.W,gt.D) };

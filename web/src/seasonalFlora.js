@@ -13,8 +13,8 @@ const fall = {
 const spring = [1, 1, 1];
 function palette(type, season) {
   if (['generic', 'huai', 'yu', 'courtHuai', 'wutong', 'mulberry', 'outer'].includes(type)) {
-    if (season === 'spring') return [1.30, 1.19, 1.24];
-    if (season === 'summer') return [1.22, 1.16, 1.21];
+    if (season === 'spring') return [1.34, 1.19, 1.06];
+    if (season === 'summer') return [1.27, 1.16, 1.04];
   }
   if (season === 'spring') return spring;
   if (type === 'vines' && (season === 'winter' || season === 'autumn')) return [0.8, 1.08, 0.9]; // 愈冷逾苍翠
@@ -101,7 +101,8 @@ export function bindPhenology(group, { spec, leafMap, winterWillow, bareWood, se
     const base = mat.color.clone(), map = mat.map;
     updates.push(s => {
       if (type === 'willow') mat.map = s === 'winter' ? winterWillow(lod === 'far') : map;
-      if (type === 'plum' && s === 'winter') mat.color.copy(base);
+      // Bloom colours are baked into the atlas. Bypass the winter foliage palette.
+      if (type === 'plum' && part === 'flower' && (s === 'spring' || s === 'winter')) mat.color.copy(base);
       else mat.color.setRGB(...palette(type, s)).multiply(base);
     });
   });

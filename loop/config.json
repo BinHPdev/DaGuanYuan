@@ -593,9 +593,9 @@
    "spot": "luxue"
   },
   {"id": "w_gate_in", "label": "正门内望翠嶂", "spot": "walk", "walk": true, "pos": [0, 1.62, 141], "target": [0, 3, 100]},
-  {"id": "w_xiaoxiang_gate", "label": "潇湘馆门前", "spot": "walk", "walk": true, "pos": [-58, 1.62, 74], "target": [-58, 2.5, 56]},
+  {"id": "w_xiaoxiang_gate", "label": "潇湘馆门前", "spot": "walk", "walk": true, "pos": [-58, 1.62, 76.5], "target": [-58, 2.5, 56]},
   {"id": "w_xiaoxiang_court", "label": "潇湘馆庭中", "spot": "walk", "walk": true, "pos": [-52, 1.62, 62], "target": [-64, 2.2, 56]},
-  {"id": "w_hengwu_gate", "label": "蘅芜苑门前", "spot": "walk", "walk": true, "pos": [-112, 1.62, -86], "target": [-112, 3, -104]},
+  {"id": "w_hengwu_gate", "label": "蘅芜苑门前", "spot": "walk", "walk": true, "pos": [-112, 1.62, -83.5], "target": [-112, 3, -104]},
   {"id": "w_zhengdian", "label": "正殿台阶前", "spot": "walk", "walk": true, "pos": [10, 1.62, -96], "target": [10, 5, -116]},
   {"id": "w_pond_bank", "label": "池岸望藕香榭", "spot": "walk", "walk": true, "pos": [14, 1.62, 0], "target": [-26, 2, -36]},
   {"id": "w_pond_bank_walk", "label": "池岸望藕香榭", "spot": "walk", "walk": true, "pos": [14, 1.62, 0], "target": [-26, 2, -36]},

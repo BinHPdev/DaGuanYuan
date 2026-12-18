@@ -46,17 +46,11 @@ function stripMaterial(shared, { kind, dark, h0, amp, fine, soft }) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide, fog: false, transparent: true, depthWrite: false,
     uniforms: { ...shared, uDark: { value: dark } },
-    // The 38° overview looks entirely below the horizon. Compress the
-    // silhouettes onto the distant plain, retaining full-scale noise coordinates.
     vertexShader: `
-      uniform bool uCityDay;
       varying vec3 vW;
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
         vW = w.xyz;
-        float aerial = uCityDay ? smoothstep(40.0, 145.0, cameraPosition.y) : 0.0;
-        w.xz *= mix(1.0, ${kind === 0 ? '0.80' : '0.351'}, aerial);
-        w.y *= mix(1.0, ${kind === 0 ? '0.46' : '0.10'}, aerial);
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */`
@@ -65,44 +59,25 @@ function stripMaterial(shared, { kind, dark, h0, amp, fine, soft }) {
       ${NOISE_GLSL}
       void main(){
         vec2 q = vW.xz;
-        float h;
-        #if ${kind} == 0
-          // tree line: broad masses, groves that stand taller, individual crowns, leafy fringe
-          float grove = smoothstep(0.55, 0.85, bn(q / 140.0));
-          h = ${h0.toFixed(1)} + bfbm(q / 60.0) * ${amp.toFixed(1)} + grove * 4.0 + pow(bn(q / 7.0), 1.5) * ${fine.toFixed(1)};
-          h += (bn(q * 0.9 + vW.y * 0.6) - 0.5) * 1.6;               // ragged leaf edge
-        #else
-          // Western Hills: higher to the west / north-west, lower to the south-east
-          vec2 d = normalize(q);
-          float w = clamp(-d.x * 0.62 - d.y * 0.55 + 0.25, 0.0, 1.0);
-          h = ${h0.toFixed(1)} + (bfbm(q / 470.0) + bfbm(q / 115.0) * 0.23) * ${amp.toFixed(1)} * (0.55 + 0.65 * w);
-        #endif
-        // The 38° dusk panorama has just 1.45° of sky above the horizon.
-        #if ${kind} == 1
-          if (uCityDusk) h *= mix(1.0, 0.49, smoothstep(12.0, 60.0, cameraPosition.y));
-        #else
-          // At 60 m eye height the plain hides the strip below ground (~2 px/m).
-          if (uCityDusk) h = mix(h, 15.5 + 5.0 * smoothstep(19.0, 38.0, h),
-                                 smoothstep(12.0, 60.0, cameraPosition.y));
-        #endif
-        float a = 1.0 - smoothstep(h - ${soft.toFixed(1)}, h + ${soft.toFixed(1)}, vW.y);
         vec3 rd = normalize(vW - cameraPosition);
-        float aerial = uCityDay ? smoothstep(15.0, 90.0, cameraPosition.y) : 0.0;
-        if (!uCityDusk) a *= 1.0 - smoothstep(0.035, 0.13, -rd.y) * (1.0 - aerial);
-        a *= 1.0 - smoothstep(170.0, 245.0, cameraPosition.y);
-        float depth = 0.0524 * length(q);
-        float baseFade = smoothstep(-2.0, mix(7.0, 0.6 * h, aerial), vW.y);
-        if (uCityDay || uCityDusk) baseFade = mix(smoothstep(-depth, -0.65 * depth, vW.y), baseFade, aerial);
-        a *= baseFade;
+        // sin(1.5°). Scale the skyline by distance so off-centre views never hit a flat cut.
+        if (cameraPosition.y < 12.0 && rd.y > 0.02617695) discard;
+        float range = length(q - cameraPosition.xz);
+        float h = ${h0.toFixed(1)} + bfbm(q / ${kind ? '390.0' : '95.0'}) * ${amp.toFixed(1)}
+                + bn(q / 9.0) * ${fine.toFixed(1)};
+        h *= mix(range / length(q), 1.0, smoothstep(12.0, 25.0, cameraPosition.y));
+        float a = 1.0 - smoothstep(h - ${soft.toFixed(1)}, h + ${soft.toFixed(1)}, vW.y);
+        a *= 1.0 - smoothstep(0.0, 0.035, -rd.y);
         if (a < 0.01) discard;
-        float shade = mix(0.91, 1.0, smoothstep(h - 12.0, h, vW.y));
+        float shade = mix(0.96, 1.0, smoothstep(h - 12.0, h, vW.y));
         vec3 color;
         if (uCityDusk) {
-          color = duskLand(rd, uSun, length(q));
+          ${kind ? 'color = duskHorizon(rd, uSun, uFog) * shade;' : `
+            if (a < 0.5) discard;
+            a = 1.0;
+            color = vec3(0.030, 0.025, 0.024) * shade;`}
         } else if (uCityDay) {
-          vec3 forest = vec3(0.029, 0.055, 0.032);
-          float haze = 0.55 + 0.25 * smoothstep(600.0, 1500.0, distance(vW, cameraPosition));
-          color = mix(forest, uFog, haze) * 0.85 * shade;
+          color = uFog * shade * ${kind ? '0.98' : '0.94'};
         } else {
           color = mix(uFog * uTint * uDark * shade, uFog, 1.0 - exp(-length(vW - cameraPosition) * uDens));
         }
@@ -117,7 +92,7 @@ function stripMaterial(shared, { kind, dark, h0, amp, fine, soft }) {
 // darker ridge. One InstancedMesh draws every house. `aLit` per instance: a lamp-lit paper window at
 // night (main.js drives uWin).
 function houseGeometry() {
-  const wall = 0.56; // eave height as a fraction of the total height
+  const wall = 0.48; // eave height as a fraction of the total height
   const body = new THREE.BoxGeometry(1, wall, 1, 1, 2, 1).translate(0, wall / 2, 0).toNonIndexed();
   const o = 0.07, og = 0.04; // eave overhang, gable overhang
   const ry = wall - 0.03, top = 1;
@@ -132,7 +107,7 @@ function houseGeometry() {
   roof.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   roof.computeVertexNormals();
   const ridge = new THREE.BoxGeometry(1 + 2 * og + 0.02, 0.07, 0.07).translate(0, top, 0).toNonIndexed();
-  const PL = new THREE.Color('#8a8a86').toArray(), TL = new THREE.Color('#5a5e60').toArray();
+  const PL = new THREE.Color('#8f8a82').toArray(), TL = new THREE.Color('#55595c').toArray();
   const BR = [0.10, 0.10, 0.09], RG = [0.025, 0.026, 0.03];
   const paint = (g, f) => { const n = g.attributes.position.count, c = new Float32Array(n * 3), P = g.attributes.position.array; for (let i = 0; i < n; i++) c.set(f(P[i * 3 + 1], i), i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); };
   paint(body, (y) => (y < wall * 0.3 ? BR : PL));
@@ -233,27 +208,44 @@ function hazeify(mat, shared, opts = {}) {
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvec3 anchor = (modelMatrix * instanceMatrix[3]).xyz; vHaze = vec2(outerMist(anchor), wallDistance(anchor)); vBW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
     let fs = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW; flat varying vec2 vHaze; uniform float uDens; uniform vec3 uFogB; uniform bool uCityDay, uCityDusk;')
       .replace('#include <fog_fragment>', `
-        if (!uCityDay) {
+        if (uCityDusk) {
+          // Opaque silhouettes share one optical path. Do not stack the garden fog on top.
+          float d = distance(cameraPosition, vBW);
+          float haze = smoothstep(125.0, 620.0, d);
+          vec3 local = max(gl_FragColor.rgb, vec3(0.0));
+          float energy = dot(local, vec3(0.2126, 0.7152, 0.0722));
+          vec3 silhouette = vec3(0.0025, 0.0026, 0.0028) + local * (0.23 / (1.0 + 34.0 * energy));
+          gl_FragColor = vec4(mix(silhouette, uFogB * vec3(0.146, 0.150, 0.180), haze), 1.0);
+        } else if (!uCityDay) {
           #include <fog_fragment>
           float kb = 1.0 - exp(-max(length(vBW - cameraPosition) - 300.0, 0.0) * uDens * 0.12);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogB, kb);
-        }
-        if (uCityDay || uCityDusk) {
+        } else {
           // One fade per instance. Screen-door coverage preserves depth on overlapping foliage.
           float coverage = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
           if (coverage < vHaze.x) discard;
-          // Thin atmospheric scattering over the outer lanes, strongest in the evening.
-          float air = (uCityDusk ? 0.36 : 0.10) * smoothstep(60.0, 315.0, vHaze.y);
+          // Daytime scattering over the outer lanes.
+          float air = 0.10 * smoothstep(60.0, 315.0, vHaze.y);
           ${opts.canopy ? `if (uCityDay) {
             float lowView = 1.0 - smoothstep(12.0, 25.0, cameraPosition.y);
             air = 0.055 * smoothstep(80.0, 315.0, vHaze.y)
                 + lowView * 0.16 * smoothstep(90.0, 345.0, distance(cameraPosition, vBW));
           }` : ''}
           float vMist = mix(air, 1.0, vHaze.x);
+          ${opts.win ? `vMist = min(0.009, air * 0.055 + 0.005 * vHaze.x);` : ''}
           gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogB, vMist);
         }`);
     if (opts.canopy) {
-      vs = vs.replace('#include <common>', '#include <common>\nvarying float vEdge;')
+      vs = vs.replace('#include <common>', `#include <common>
+          varying float vEdge;
+          uniform bool uCityDay, uCityDusk;
+          ${NOISE_GLSL}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          if (uCityDay || uCityDusk) {
+            vec3 worldLeaf = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+            float clump = bn(worldLeaf.xz * 0.31 + worldLeaf.y * vec2(0.17, -0.23));
+            transformed += normal * (0.26 * clamp((clump - 0.5) * 3.2, -1.0, 1.0));
+          }`)
         .replace('#include <project_vertex>', `#include <project_vertex>
           vEdge = dot(normalize(transformedNormal), normalize(-mvPosition.xyz));`);
       fs = fs.replace('#include <common>', '#include <common>\nvarying float vEdge;\n' + NOISE_GLSL)
@@ -261,16 +253,18 @@ function hazeify(mat, shared, opts = {}) {
           float edge = abs(vEdge);
           vec2 leafUV = vBW.xz + vBW.y * vec2(0.63, -0.81);
           float leafClump = bn(leafUV * 0.82);
-          if (vHaze.y < 80.0 && edge < 0.42) {
+          if (!uCityDusk && edge < 0.42) {
             float fringe = 0.55 * leafClump + 0.45 * bn(leafUV * 4.8);
             if (fringe < 0.58 - edge) discard;
           }
           if (uCityDay) {
             // Retain the Lambert light direction but limit the brightest sun-facing lobes.
             vec3 canopyLight = outgoingLight / max(diffuseColor.rgb, vec3(0.001));
-            float seam = 0.55 + 0.45 * smoothstep(0.0, 0.48, edge);
+            float seam = 0.42 + 0.58 * smoothstep(0.0, 0.58, edge);
             vec3 light = min(canopyLight * vec3(0.61, 0.66, 0.82), vec3(1.65, 1.79, 2.05));
             outgoingLight = diffuseColor.rgb * light * seam * mix(0.85, 1.15, leafClump);
+          } else if (uCityDusk) {
+            outgoingLight *= 0.48;
           }
           #include <opaque_fragment>`);
     }
@@ -301,7 +295,7 @@ function hazeify(mat, shared, opts = {}) {
       fs = fs.replace('#include <common>', '#include <common>\nvarying float vTreeDistance;')
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           float nearTree = min(vTreeDistance, distance(cameraPosition, vBW));
-          if (nearTree < 10.0) {
+          if (!uCityDusk && nearTree < 10.0) {
             float threshold = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
             if (smoothstep(5.0, 10.0, nearTree) <= threshold) discard;
           }`);
@@ -309,23 +303,26 @@ function hazeify(mat, shared, opts = {}) {
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = (vMapUv + vec2(mod(aTile, 2.0), floor(aTile / 2.0))) * 0.5;');
     }
     if (opts.win) {
-      // Day only: constrain outgoing radiance before AgX, bypass the two additive
-      // haze contributions. Keep a little slope lighting and per-house variation.
+      // Local +/-Z distinguishes the two pitched faces. Project the actual
+      // sun onto each instance's depth axis, independently of roof height.
+      sh.uniforms.uRoofSun = shared.uSun;
       fs = fs.replace('#include <opaque_fragment>', `
-          vec3 litHouse = outgoingLight;
           if (uCityDay) {
-            float lightK = clamp(dot(litHouse, vec3(0.21,0.72,0.07)), 0.0, 0.48);
-            vec3 paint = diffuseColor.rgb * (abs(vLN.y) > 0.5 ? vec3(0.57,0.58,0.62) : vec3(0.61,0.62,0.62));
-            float eave = abs(vLN.y) < 0.5 ? 1.0 - 0.38 * smoothstep(0.32, 0.55, vLP.y) : 1.0;
-            float tile = abs(vLN.y) > 0.5 ? 0.84 + 0.16 * smoothstep(0.54, 0.98, vLP.y) : 1.0;
-            outgoingLight = paint * (0.69 + 1.23 * lightK) * eave * tile
-              + uFogB * (0.045 * smoothstep(300.0, 850.0, distance(cameraPosition, vBW)));
+            float lightK = clamp(dot(outgoingLight, vec3(0.21,0.72,0.07)), 0.0, 0.48);
+            float eave = 1.0 - 0.26 * smoothstep(0.28, 0.48, vLP.y);
+            if (vLN.y > 0.5 && abs(vLN.z) > 0.5) {
+              float sunFace = step(0.0, vRoofFacing);
+              float tile = mix(0.39, 0.78, sunFace) * mix(0.86, 1.0, smoothstep(0.45, 1.0, vLP.y));
+              outgoingLight = diffuseColor.rgb * tile;
+            } else {
+              outgoingLight = diffuseColor.rgb * (0.20 + 0.19 * lightK) * eave;
+            }
           }
           #include <opaque_fragment>`);
       sh.uniforms.uWin = shared.uWin;
-      vs = vs.replace('#include <common>', '#include <common>\nattribute float aLit; varying float vLit; varying vec3 vLP; varying vec3 vLN;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit; vLP = position; vLN = normal;');
-      fs = fs.replace('#include <common>', '#include <common>\nuniform float uWin; varying float vLit; varying vec3 vLP; varying vec3 vLN;')
+      vs = vs.replace('#include <common>', '#include <common>\nattribute float aLit; uniform vec3 uRoofSun; varying float vRoofFacing; varying float vLit; varying vec3 vLP; varying vec3 vLN;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit; vLP = position; vLN = normal; vRoofFacing = normal.z * dot(instanceMatrix[2].xyz, uRoofSun);');
+      fs = fs.replace('#include <common>', '#include <common>\nuniform float uWin; varying float vRoofFacing; varying float vLit; varying vec3 vLP; varying vec3 vLN;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           if (uWin > 0.0 && vLit > 0.0 && abs(vLN.z) > 0.6 && vLP.y > 0.2 && vLP.y < 0.46) {
             float cell = fract((vLP.x + 0.5) * 3.0 + vLit * 0.37);
@@ -375,15 +372,15 @@ function buildCity(shared) {
     const first = houses.length;
     const y0 = groundAt(cx, cz), cs = Math.cos(ang), sn = Math.sin(ang);
     const W = (lx, lz) => [cx + lx * cs + lz * sn, cz - lx * sn + lz * cs];
-    const add = (lx, lz, w, d, rot) => { const [x, z] = W(lx, lz * facing); houses.push({ x, z, y: y0 - 0.3, w, d, h: (d * 0.5 + 2.4) * (0.95 + rnd() * 0.12) + 2.4, rot: ang + rot }); };
+    const add = (lx, lz, w, d, rot) => { const [x, z] = W(lx, lz * facing); houses.push({ court: first, x, z, y: y0 - 0.3, w, d, h: d * (0.535 + rnd() * 0.06), rot: ang + rot }); };
     const mw = big ? CW - 6 : CW - 6 - rnd() * 3, md = big ? 9 : 6.5 + rnd();
     add(0, -CD / 2 + md / 2, mw, md, 0);                                                    // 正房
     if (rnd() < 0.88) { add(-CW / 2 + 3, 1, CD * 0.45, 5, Math.PI / 2); add(CW / 2 - 3, 1, CD * 0.45, 5, Math.PI / 2); } // 东西厢房
     else if (rnd() < 0.6) add(CW / 2 - 3, 1, CD * 0.45, 5, Math.PI / 2);
     if (rnd() < 0.8) add(-1.5, CD / 2 - 2.8, CW - 6, 5, 0);                                  // 倒座房 on the lane
     if (rnd() < 0.7) { const [x, z] = W((rnd() - 0.5) * 6, 1 + (rnd() - 0.5) * 4); trees.push([x, z, rnd() < 0.75 ? 0 : rnd() < 0.5 ? 2 : 3]); } // 院中槐 / 枣
-    // Break the lane rhythm with wooded plots, keeping the original random sequence.
-    if (approach(cx, cz, 22) || Math.sin(cx * 17 + cz * 41) > 0.49) {
+    // Keep the entrance corridors wooded.
+    if (approach(cx, cz, 22)) {
       houses.length = first;
       groves.push([cx, cz]);
     }
@@ -394,21 +391,25 @@ function buildCity(shared) {
       const off = L.d + 9 * Math.sin(t / 75 + ph) + 4 * Math.sin(t / 27 + ph2);
       return [S.o[0] + S.u[0] * t + S.n[0] * off, S.o[1] + S.u[1] * t + S.n[1] * off];
     };
-    for (let t = -ext; t < ext;) {
-      const [x, z] = lane(t), [x2, z2] = lane(t + 1);
-      const ang = Math.atan2(x2 - x, z2 - z) - Math.PI / 2; // local +x along the lane
-      for (const sd of [1, -1]) {
-        if (rnd() > L.dens) continue;
-        const dep = 13 + rnd() * 2;
-        // courtyard centre: off the lane on side sd, gate toward the lane
-        const nx = Math.cos(ang) * 0 + Math.sin(ang) * 1, nz = Math.cos(ang); // local +z in world
-        placeCourt(x + nx * dep * sd, z + nz * dep * sd, ang + (rnd() - 0.5) * 0.12, -sd);
+    // Stagger the two sides independently. Leave a wooded gap after each
+    // group of 3–6 courtyards instead of repeating paired rows.
+    for (const sd of [1, -1]) {
+      let t = -ext + rnd() * 35;
+      while (t < ext) {
+        const count = 3 + Math.floor(4 * rnd());
+        for (let j = 0; j < count && t < ext; j++) {
+          const [x, z] = lane(t), [x2, z2] = lane(t + 1);
+          const ang = Math.atan2(x2 - x, z2 - z) - Math.PI / 2;
+          const dep = sd * (14 + rnd() * 9);
+          placeCourt(x + Math.sin(ang) * dep, z + Math.cos(ang) * dep,
+            ang + (rnd() - 0.5) * Math.PI / 6, -sd);
+          if (rnd() < 0.35) trees.push([x, z, rnd() < 0.4 ? 1 : rnd() < 0.6 ? 2 : 0]);
+          t += 28 + rnd() * 9;
+        }
+        const [gx, gz] = lane(t);
+        groves.push([gx + S.n[0] * sd * 16, gz + S.n[1] * sd * 16]);
+        t += (30 + rnd() * 42) / L.dens;
       }
-      // lane trees
-      if (rnd() < 0.35) trees.push([x + (rnd() - 0.5) * 4, z + (rnd() - 0.5) * 4, rnd() < 0.4 ? 1 : rnd() < 0.6 ? 2 : 0]);
-      t += 23 + rnd() * 8;
-      // every so often a cross lane: leave a gap
-      if (rnd() < 0.12) t += 10;
     }
   }
   // A meandering chain of overlapping crowns, with lateral offsets so the
@@ -449,7 +450,7 @@ function buildCity(shared) {
   hazeify(hm.material, shared, { win: true });
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
   hs.forEach((h, i) => {
-    m4.compose(p.set(h.x, h.y, h.z), q.setFromAxisAngle(up, h.rot), s.set(h.w, h.h * 0.62, h.d));
+    m4.compose(p.set(h.x, h.y, h.z), q.setFromAxisAngle(up, h.rot), s.set(h.w, h.h, h.d));
     hm.setMatrixAt(i, m4);
     const v = 0.7 + rnd() * 0.45, warmth = (rnd() - 0.5) * 0.1;
     hm.setColorAt(i, c.setRGB(v * (1 + warmth), v, v * (1 - warmth)));
@@ -457,68 +458,124 @@ function buildCity(shared) {
   hm.frustumCulled = false; hm.userData.noSnow = false; hm.name = 'cityHouses';
   grp.add(hm);
 
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.13, 0.22, 1, 5, 1, true),
-    new THREE.MeshLambertMaterial({ color: '#31291f' }), crowns.length);
-  const dark = new THREE.Color('#2e3a26'), pale = new THREE.Color('#46553a');
-  let trunkIndex = 0;
-  const lobes = [];
-  // Displace shared corners identically and blend face and radial normals.
-  function addCanopy(instances, detail, secondary = false) {
-    const crown = new THREE.IcosahedronGeometry(1, detail);
-    const pos = crown.attributes.position, colors = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      p.fromBufferAttribute(pos, i);
-      const noise = Math.sin(13.3 * p.x + 31.7 * p.y + 17.1 * p.z);
-      p.multiplyScalar(1 + 0.14 * noise);
-      pos.setXYZ(i, p.x, p.y, p.z);
+  const stems = [];
+  const dark = new THREE.Color('#2c3823'), mid = new THREE.Color('#475538');
+  const inner = [], outer = [];
+  // Stagger three irregular rings around a broad shoulder. Six triangles per
+  // sector including both caps, with shared vertices for smooth leaf lighting.
+  function addCanopy(instances, sectors, name, extra = 0) {
+    const xyz = [0, 1, 0, 0, -1, 0], colors = [1, 1, 1, 0.32, 0.32, 0.32], indices = [];
+    for (let row = 0; row < 3; row++) for (let j = 0; j < sectors; j++) {
+      const angle = (j + row * 0.38) * 2 * Math.PI / sectors;
+      const radius = [0.67, 1, 0.73][row] * (0.84 + 0.32 * rnd());
+      const y = 0.68 - row * 0.67 + (rnd() - 0.5) * 0.33;
+      xyz.push(radius * Math.cos(angle), y, radius * Math.sin(angle));
+      const light = 0.32 + 0.68 * ((y + 1) / 2) ** 2;
+      colors.push(light, light, light);
+      const i = 2 + row * sectors + j, next = 2 + row * sectors + (j + 1) % sectors;
+      if (row === 0) indices.push(0, next, i);
+      if (row === 2) indices.push(1, i, next);
+      else indices.push(i, next, i + sectors, next, next + sectors, i + sectors);
     }
-    crown.computeVertexNormals();
-    crown.computeBoundingBox();
-    const { min, max } = crown.boundingBox;
-    for (let i = 0; i < pos.count; i++) {
-      p.fromBufferAttribute(pos, i).normalize().lerp(s.fromBufferAttribute(crown.attributes.normal, i), 0.20).normalize();
-      crown.attributes.normal.setXYZ(i, p.x, p.y, p.z);
-      const level = (pos.getY(i) - min.y) / (max.y - min.y);
-      const light = 0.32 + 0.68 * level * level;
-      colors.fill(light, i * 3, i * 3 + 3);
-    }
-    crown.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const canopy = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ vertexColors: true }), instances.length);
-    instances.forEach(([x, z, r, clearance, tint], i) => {
-      const near = secondary || Math.max(Math.abs(x) - 180, Math.abs(z) - 150) < 80;
-      const height = (7 + 5 * rnd()) * (secondary ? 0.77 : 1);
-      const angle = rnd() * Math.PI * 2, aspect = 0.82 + rnd() * 0.26;
-      if (near && !secondary) {
-        const dx = Math.cos(angle) * r * 0.38, dz = Math.sin(angle) * r * 0.38;
-        lobes.push([x - dx, z - dz, r * 0.53, 0, 1 - tint]);
-        x += dx; z += dz;
-        r *= 0.63;
-      }
-      // Include the 14% vertex displacement in the 4 m horizontal limit.
-      if (near) r = Math.min(r, 4 / (1.14 * Math.max(1, aspect)));
-      const y = groundAt(x, z), sy = height / (max.y - min.y);
-      const h = (near ? -0.18 : clearance) - min.y * sy;
-      m4.compose(p.set(x, y + h, z), q.setFromAxisAngle(up, angle), s.set(r, sy, r * aspect));
+    const geo = new THREE.BufferGeometry();
+    geo.setIndex(indices);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const canopy = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), instances.length + extra);
+    instances.forEach(([x, y, z, r, angle, tint], i) => {
+      m4.compose(p.set(x, y, z), q.setFromAxisAngle(up, angle),
+        s.set(r, r * (0.45 + 0.20 * rnd()), r * (0.71 + 0.23 * rnd())));
       canopy.setMatrixAt(i, m4);
-      canopy.setColorAt(i, c.lerpColors(dark, pale, tint));
-      if (near) return;
-      const trunk = clearance + 1.5;
-      m4.compose(p.set(x, y + trunk / 2 - 0.15, z), q, s.set(1, trunk + 0.3, 1));
-      trunks.setMatrixAt(trunkIndex++, m4);
+      canopy.setColorAt(i, c.lerpColors(dark, mid, Math.min(1, tint * 2)));
     });
     hazeify(canopy.material, shared, { canopy: true });
-    canopy.name = secondary ? 'outerCanopyLobes' : detail === 2 ? 'outerCanopy' : 'outerCanopyFar';
+    canopy.name = name;
     grp.add(canopy);
+    return canopy;
   }
-  const inner = [], outer = [];
-  for (const entry of crowns) {
-    const distance = Math.max(Math.abs(entry[0]) - 180, Math.abs(entry[1]) - 150);
-    (distance < 212 ? inner : outer).push(entry);
+  for (const [x, z, size, clearance, tint] of crowns) {
+    const distance = Math.max(Math.abs(x) - 180, Math.abs(z) - 150);
+    const list = distance < 212 ? inner : outer;
+    const r = Math.min(distance < 80 ? 3.44 : 5.6, size * 0.76);
+    const y = groundAt(x, z), center = y + clearance + 0.54 * r + rnd() * 1.6;
+    const count = 3 + Math.floor(rnd() * 3), angle = rnd() * 2 * Math.PI;
+    list.push([x, center, z, r, angle, tint]);
+    for (let j = 0; j < count - 1; j++) {
+      const a = angle + (j + rnd() * 0.28) * 2 * Math.PI / (count - 1);
+      const radius = r * (0.73 + 0.26 * rnd());
+      const offset = (r + radius) * (0.50 + 0.20 * rnd());
+      list.push([x + offset * Math.cos(a), center - r * rnd() * 0.56,
+        z + offset * Math.sin(a), radius, a, tint * 0.68 + rnd() * 0.32]);
+    }
+    stems.push([x, z, y, center]);
   }
-  addCanopy(inner, 2);
-  addCanopy(outer, 1);
-  addCanopy(lobes, 2, true);
-  trunks.count = trunkIndex;
+  // Preserve the original night and weather layout, including its random sequence.
+  const commonTrees = inner.length, commonStems = stems.length;
+  hs.forEach((house, i) => {
+    if (i % 6 === 0) return;
+    const { x, y, z, rot, h, w, d } = house;
+    const cs = Math.cos(rot), sn = Math.sin(rot);
+    const side = x * sn + z * cs > 0 ? -1 : 1;
+    const count = THREE.MathUtils.clamp(Math.round(w / 3.6), 3, 5);
+    const radius = w / (1.22 * count);
+    for (let j = 0; j < count; j++) {
+      const u = ((j + 0.5) / count - 0.5) * w;
+      const v = side * d * (0.40 + rnd() * 0.15);
+      const px = x + u * cs + v * sn, pz = z - u * sn + v * cs;
+      const center = y + h * (0.91 + 0.10 * rnd()) - radius * 0.55;
+      inner.push([px, center, pz, radius, rot + rnd() * 0.36, rnd()]);
+      const ground = groundAt(px, pz);
+      if (center > ground) stems.push([px, pz, ground, center]);
+    }
+  });
+  // Jitter independently of courtyard orientation. Keep the drifts next to the
+  // wall and add a continuous, uneven overstorey across the intervening lanes.
+  const savedSeed = seed, woodland = [];
+  // One decision per courtyard, independent of the scatter and weather seeds.
+  seed = 39071;
+  const clearCourts = new Map();
+  const roofs = new Map();
+  for (const h of hs) {
+    if (!clearCourts.has(h.court)) clearCourts.set(h.court, rnd() < 0.35);
+    const pad = clearCourts.get(h.court) ? 3 : 0;
+    const cs = Math.cos(h.rot), sn = Math.sin(h.rot);
+    for (let x = h.x - 18; x <= h.x + 18; x += 9) for (let z = h.z - 18; z <= h.z + 18; z += 9) {
+      const cell = key(x, z);
+      if (!roofs.has(cell)) roofs.set(cell, []);
+      roofs.get(cell).push({ h, cs, sn, pad });
+    }
+  }
+  seed = 7183;
+  const spacing = 7.1;
+  for (let z = -400; z <= 400; z += spacing) for (let x = -430; x <= 430; x += spacing) {
+    const px = x + (rnd() - 0.5) * spacing, pz = z + (rnd() - 0.5) * spacing;
+    const d = Math.max(Math.abs(px) - 180, Math.abs(pz) - 150);
+    if (d < 22 || d > 246 || approach(px, pz)) continue;
+    let clear = false;
+    if (roofs.get(key(px, pz))?.some(({ h, cs, sn, pad }) => {
+      const dx = px - h.x, dz = pz - h.z;
+      const u = Math.abs(dx * cs - dz * sn) - h.w * 0.54;
+      const v = Math.abs(dx * sn + dz * cs) - h.d * 0.57;
+      if (u < pad && v < pad) clear = true;
+      return u < 0 && v < 0;
+    })) continue;
+    // Consume the same samples even in clearings so nearby trees stay put.
+    const r = 2 + 6 * rnd() ** 0.65, rise = rnd() * 2.9;
+    const angle = rnd() * Math.PI * 2, tint = rnd();
+    if (clear) continue;
+    const y = groundAt(px, pz);
+    woodland.push([px, y + 1.9 + r * 0.54 + rise, pz, r, angle, tint, y]);
+  }
+  seed = savedSeed;
+  const canopy = addCanopy(inner, 9, 'outerCanopy', Math.max(0, commonTrees + woodland.length - inner.length));
+  addCanopy(outer, 6, 'outerCanopyFar');
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.13, 0.22, 1, 5, 1, true),
+    new THREE.MeshLambertMaterial({ color: '#31291f' }), Math.max(stems.length, commonStems + woodland.length));
+  stems.forEach(([x, z, bottom, top], i) => {
+    m4.compose(p.set(x, (bottom + top) / 2 - 0.15, z), q.identity(), s.set(1, top - bottom + 0.3, 1));
+    trunks.setMatrixAt(i, m4);
+  });
   hazeify(trunks.material, shared);
   trunks.name = 'outerTrunks';
   grp.add(trunks);
@@ -538,7 +595,40 @@ function buildCity(shared) {
   });
   tm.frustumCulled = false; tm.userData.snowAmt = 0.3; tm.name = 'cityTrees';
   grp.add(tm);
-  grp.userData.count = grp.children.reduce((a, m) => a + m.count, 0);
+  // Only the tails of these two existing instance buffers change with the light.
+  const layouts = [
+    [canopy.instanceMatrix, commonTrees], [canopy.instanceColor, commonTrees],
+    [trunks.instanceMatrix, commonStems],
+  ].map(([attr, first]) => {
+    const tail = attr.array.subarray(first * attr.itemSize);
+    return { attr, tail, original: tail.slice() };
+  });
+  woodland.forEach(([x, y, z, r, angle, tint, bottom], i) => {
+    const height = r * (0.45 + 0.20 * rnd());
+    const aspect = Math.sqrt(0.6 + 0.9 * rnd());
+    m4.compose(p.set(x, y, z), q.setFromAxisAngle(up, angle),
+      s.set(r * aspect, height, r / aspect));
+    canopy.setMatrixAt(commonTrees + i, m4);
+    canopy.setColorAt(commonTrees + i, c.lerpColors(dark, mid, tint));
+    m4.compose(p.set(x, (bottom + y) / 2 - 0.15, z), q.identity(), s.set(1, y - bottom + 0.3, 1));
+    trunks.setMatrixAt(commonStems + i, m4);
+  });
+  for (const layout of layouts) layout.wooded = layout.tail.slice();
+  let wooded;
+  grp.userData.setWoodland = enabled => {
+    if (enabled === wooded) return;
+    wooded = enabled;
+    for (const { attr, tail, original, wooded: forest } of layouts) {
+      tail.set(enabled ? forest : original);
+      attr.needsUpdate = true;
+    }
+    canopy.count = enabled ? commonTrees + woodland.length : inner.length;
+    trunks.count = enabled ? commonStems + woodland.length : stems.length;
+    canopy.boundingSphere = trunks.boundingSphere = null;
+    canopy.boundingBox = trunks.boundingBox = null;
+    grp.userData.count = grp.children.reduce((a, m) => a + m.count, 0);
+  };
+  grp.userData.setWoodland(true);
   return grp;
 }
 
@@ -550,8 +640,8 @@ export function buildBackdrop(fog) {
   // uDens: haze per metre for the distant layers (main.js sets it per time of day)
   const shared = { uSun: { value: new THREE.Vector3() }, uCityDusk: { value: false }, uCityDay: { value: true }, uFog: { value: fog.color.clone() }, uTint: { value: new THREE.Color(0.9, 1.0, 0.94) }, uDens: { value: 0.0016 }, uWin: { value: 0 } };
   const layers = [
-    { r: 1500, top: 210, segs: 512, kind: 1, dark: 0.38, h0: 66, amp: 94, fine: 0, soft: 6, order: -0.9 },
-    { r: 600, top: 52, segs: 512, kind: 0, dark: 0.32, h0: 16, amp: 19, fine: 7, soft: 1.7, order: -0.8 },
+    { r: 1500, top: 48, segs: 512, kind: 1, dark: 0.38, h0: 9, amp: 27, fine: 0, soft: 2, order: -0.9 },
+    { r: 600, top: 24, segs: 512, kind: 0, dark: 0.32, h0: 3, amp: 9, fine: 1.5, soft: 1, order: -0.8 },
   ];
   group.userData.hills = [];
   for (const L of layers) {
@@ -588,7 +678,7 @@ export function buildBackdrop(fog) {
         vec3 horizon = uFog;
         if (uCityDusk) {
           vec3 rd = normalize(vW - cameraPosition);
-          horizon = duskLand(rd, uSun, length(vW.xz));
+          horizon = duskLand(rd, uSun, length(vW.xz), uFog);
         }
         gl_FragColor = vec4(mix(c, horizon, k), 1.0);
       }`,
