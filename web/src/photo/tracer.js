@@ -6,6 +6,7 @@ import { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 import workerURL from 'three-mesh-bvh/src/workers/generateMeshBVH.bundled.worker.js?url';
 import { convert, distantLayer } from './convert.js';
+import { readGuides, haze } from './guides.js';
 import { finish } from './denoise.js';
 
 const POOL_SLOTS=131072;
@@ -84,7 +85,7 @@ async function sky(ctx) {
   }
   samples.sort((a,b)=>a-b);
   const cap=Math.min(samples[samples.length>>1]*20,samples[Math.floor(samples.length*.997)]);
-  // Match sky.js. Direct sunlight is sampled separately from the clipped sky.
+  // Remove the HDR hot spot before redistributing the direct component.
   for(let y=0;y<h/2;y++) {
     const k=Math.sin(2*Math.PI*(y+.5)/h);
     for(let x=0;x<w;x++) {
@@ -94,28 +95,85 @@ async function sky(ctx) {
   }
   const t=ctx.TIMES[ctx.timeIdx];
   const ground=new T.Color(t.ground).multiplyScalar(t.sky+(t.bounceInt ?? t.int)*sun.y/Math.PI).toArray();
-  const scale=t.sky*weight/Math.max(sum,1e-6);
+  // Horizontal irradiance of an isotropic sky = pi * radiance.
+  const day=t.hdri==='day';
+  const env=t.env ?? 1;
+  const fillColor=t.fill ? new T.Color(t.fill[0]).multiplyScalar(t.fill[1]) : new T.Color(0);
+  const fillY=.2126*fillColor.r+.7152*fillColor.g+.0722*fillColor.b;
+  const skyLevel=day ? (t.int*sun.y/1.2-fillY)/(Math.PI*env) : t.sky;
+  const scale=skyLevel*weight/Math.max(sum,1e-6);
+  const background=dome(ctx);
   const shift=Math.round((.5+Math.atan2(sun.z,sun.x)/(2*Math.PI))*w-(peak/4%w)-.5);
   const half=new Uint16Array(data.length);
-  const fill=t.fill ? new T.Color(t.fill[0]).multiplyScalar(t.fill[1]/Math.PI).toArray() : [0,0,0];
-  for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
-    const i=4*(y*w+x), j=4*(y*w+T.MathUtils.euclideanModulo(x+shift,w));
-    const k=scale*Math.min(1,cap/Math.max(1e-8,luminance(i)));
-    const blend=T.MathUtils.clamp(((y+.5)/h-.5)*Math.PI/.12,0,1);
-    for(let c=0;c<3;c++) half[j+c]=T.DataUtils.toHalfFloat(T.MathUtils.lerp(data[i+c]*k+fill[c],ground[c],blend));
-    half[j+3]=0x3c00;
+  const fill=fillColor.multiplyScalar(1/(Math.PI*env)).toArray();
+  // Match water.js's low-angle daylight and broad western afterglow.
+  // Reintegrate after shaping the horizon so it cannot dilute the sky fill.
+  const warm=[.69,.30,.095], horizon=[.14,.16,.13];
+  let total=0;
+  for(let y=0;y<h;y++) {
+    const elevation=Math.cos(Math.PI*(y+.5)/h);
+    const blend=T.MathUtils.smoothstep(-elevation,0,.12);
+    const low=1-T.MathUtils.smoothstep(elevation,.07,.36);
+    const afterglow=1-T.MathUtils.smoothstep(elevation,.303,.341);
+    const by=Math.floor((h-y-.5)*background.image.height/h);
+    for(let x=0;x<w;x++) {
+      const u=T.MathUtils.euclideanModulo(x+shift,w);
+      const i=4*(y*w+x), j=4*((h-1-y)*w+u);
+      const k=scale*Math.min(1,cap/Math.max(1e-8,luminance(i)));
+      const bg=4*(by*background.image.width+Math.floor((u+.5)*background.image.width/w));
+      const phi=2*Math.PI*((u+.5)/w-.5);
+      const facing=(Math.cos(phi)*sun.x+Math.sin(phi)*sun.z)/Math.hypot(sun.x,sun.z);
+      const band=afterglow*T.MathUtils.smoothstep(facing,-.32,.54);
+      for(let c=0;c<3;c++) {
+        let sky=T.MathUtils.lerp(data[i+c]*k,skyLevel,day ? .32 : .08)+fill[c];
+        const domeColor=Math.min(1,T.DataUtils.fromHalfFloat(background.image.data[bg+c]));
+        if(day) sky=T.MathUtils.lerp(sky,domeColor*horizon[c],low);
+        if(t.hdri==='dusk') sky=T.MathUtils.lerp(sky,(.2*domeColor+.8*warm[c]*band)/env,.9*afterglow);
+        half[j+c]=T.DataUtils.toHalfFloat(T.MathUtils.lerp(sky,ground[c],blend));
+      }
+      half[j+3]=0x3c00;
+      if(elevation>0) total+=(.2126*T.DataUtils.fromHalfFloat(half[j])+
+        .7152*T.DataUtils.fromHalfFloat(half[j+1])+.0722*T.DataUtils.fromHalfFloat(half[j+2]))
+        *Math.sin(2*Math.PI*(y+.5)/h);
+    }
   }
+  const horizontal=env*Math.PI*total/weight;
+  const correction=day ? t.int*sun.y/(1.2*horizontal) : 1;
+  if(day) for(let j=w*h*2;j<half.length;j+=4) for(let c=0;c<3;c++)
+    half[j+c]=T.DataUtils.toHalfFloat(T.DataUtils.fromHalfFloat(half[j+c])*correction);
   src.dispose();
-  const background=dome(ctx);
   const environment=new T.DataTexture(half,w,h,T.RGBAFormat,T.HalfFloatType);
-  environment.flipY=src.flipY;
+  environment.flipY=false;
   for(const map of [environment,background]) {
     map.mapping=T.EquirectangularReflectionMapping;
     map.wrapS=T.RepeatWrapping;
     map.magFilter=map.minFilter=T.LinearFilter;
     map.needsUpdate=true;
   }
-  return {environment,background};
+  return {environment,background,skyLevel,fill,horizontal:horizontal*correction,correction};
+}
+
+// lights.wgsl places the emitting disk radius/tan(angle) closer than
+// light.position. Compensate so the disk itself subtends 3.4 degrees.
+// A tiny nonzero penumbra avoids smoothstep(edge,edge,x) in WGSL.
+function illuminate(ctx,next,map,eye) {
+  const t=ctx.TIMES[ctx.timeIdx], dir=ctx.sunDir().normalize();
+  const distance=2000, angle=.4, radius=distance*Math.tan(1.7*Math.PI/180);
+  const sun=new T.SpotLight(t.sun,t.int,0,angle,.001,0);
+  sun.radius=radius;
+  // Centre the disk on the retained view to avoid off-axis solar parallax
+  // near the perimeter of the garden.
+  sun.target.position.copy(eye);
+  sun.position.copy(eye).addScaledVector(dir,distance+radius/Math.tan(angle));
+  next.scene.add(sun,sun.target);
+  next.scene.backgroundIntensity=1;
+  next.stats.lights=[
+    {type:'SpotLight',color:t.sun,intensity:sun.intensity,radius,angularDiameterDeg:3.4,
+      distance,angle,penumbra:sun.penumbra,decay:0,direction:dir.toArray(),horizontal:t.int*dir.y},
+    {type:'HDR',intensity:next.scene.environmentIntensity,skyLevel:map.skyLevel,fillRadiance:map.fill,
+      correction:map.correction,horizontal:map.horizontal},
+    {type:'background',intensity:1}
+  ];
 }
 
 export async function setup(ctx, canvas, progress) {
@@ -146,13 +204,14 @@ export async function setup(ctx, canvas, progress) {
     renderer.toneMappingExposure=ctx.exposure();
     map=await sky(ctx);
     tracer=new WebGPUPathTracer(renderer);
-    Object.assign(tracer,{maxBounces:8,maxTransparentBounces:6,filterGlossyFactor:.5,
+    Object.assign(tracer,{maxBounces:10,maxTransparentBounces:32,filterGlossyFactor:.5,
       clampIndirect:8,clampDirect:40,adaptiveFrameBudget:false,renderToCanvas:false,minSamples:0,stableNoise:true,renderScale:1,renderDelay:0,
       dynamicLowRes:false,fadeDuration:0,multipleImportanceSampling:true});
     // 0.0.31 wavefront normally shrinks seven storage buffers as pixels
     // finish, then grows them again on every camera reset. Keep a bounded
     // working set and let the pixel queue feed it until all pixels finish.
     const backend=tracer._pathTracer;
+    backend.setAccumulateAux(true);
     if(typeof backend?._getRequestedSlotCount==='function') {
       const slots=backend._getRequestedSlotCount.bind(backend);
       backend._getRequestedSlotCount=()=>slots(POOL_SLOTS);
@@ -169,7 +228,10 @@ export async function setup(ctx, canvas, progress) {
     const key=JSON.stringify([width,height,samples,pose]);
     if (cache?.key===key) {
       progress({stage:'denoising',samples:{avg:samples},stats:cache.stats});
-      return {...finish(ctx,cache.pixels,output,strength,median,cache.gain,waterRegion),rawGain:cache.rawGain,stats:cache.stats,timeout:false};
+      const result=finish(ctx,cache.pixels,output,strength,median,cache.meter.gain,waterRegion,cache.guides);
+      Object.assign(cache.stats,result.surfaces);
+      delete result.surfaces;
+      return {...result,...cache.meter,stats:cache.stats,timeout:false};
     }
     cache=null;
     if(!target || target.width!==width || target.height!==height) {
@@ -191,16 +253,14 @@ export async function setup(ctx, canvas, progress) {
     if (rebuild) {
       progress({stage:'building'});
       const conversionStart=performance.now();
-      const next=convert(ctx,camera,!!pose);
+      const next=convert(ctx,camera);
       next.stats.convertMs=Math.round(performance.now()-conversionStart);
       const t=ctx.TIMES[ctx.timeIdx];
       next.scene.background=map.background;
       next.scene.backgroundBlurriness=0;
       next.scene.environment=map.environment;
       next.scene.environmentIntensity=t.env ?? 1;
-      const sun=new T.DirectionalLight(t.sun,t.int);
-      sun.position.copy(ctx.sunDir()).multiplyScalar(100);
-      next.scene.add(sun,sun.target);
+      illuminate(ctx,next,map,camera.position);
       progress({stage:'building',stats:next.stats});
       const start=performance.now();
       try { await tracer.setScene(next.scene,camera); }
@@ -213,17 +273,39 @@ export async function setup(ctx, canvas, progress) {
       direction=view;
       console.info('[photo]',world.stats);
     }
-    const stats={...world.stats,referenceMedian:median,...(rebuild ? {} : {bvhMs:0,convertMs:0})};
+    const stats={...world.stats,worldRebuilt:rebuild,maxBounces:tracer.maxBounces,referenceMedian:median,...(rebuild ? {} : {bvhMs:0,convertMs:0})};
     progress({stage:'compiling',stats});
     signal.throwIfAborted();
     tracer.updateCamera(); // Includes reset() in 0.0.31.
-    tracer.maxSamples=samples;
+    let reference;
+    if(!pose) {
+      const canvas=document.createElement('canvas');
+      canvas.width=width;
+      canvas.height=height;
+      const g=canvas.getContext('2d');
+      g.drawImage(ctx.renderer.domElement,0,0,width,height);
+      reference=g.getImageData(0,0,width,height).data;
+    }
+    const fogMask=haze(ctx,camera,width,height,world.scene);
+    let metering=null;
+    tracer.maxSamples=fixedGain ? samples : Math.min(samples,32);
     tracer.frameBudget=Math.min(width*height*4,POOL_SLOTS*8);
     const queue=renderer.backend.device.queue;
     samplingStart=null;
     const start=performance.now();
     let preview=start, calls=0;
-    while(!tracer.complete) {
+    async function readHDR() {
+      tracer.renderTo(target,{output:'accumulated'});
+      return renderer.readRenderTargetPixelsAsync(target,0,0,width,height);
+    }
+    while(!tracer.complete || tracer.maxSamples<samples) {
+      if(tracer.complete) {
+        const aux=await readGuides(renderer,tracer._pathTracer.auxTarget,width,height);
+        metering=finish(ctx,await readHDR(),output,0,median,null,null,{fogMask,...aux},true);
+        stats.meterSamples=tracer.maxSamples;
+        renderer.toneMappingExposure=ctx.exposure()*metering.gain;
+        tracer.maxSamples=samples; // retains accumulated samples
+      }
       signal.throwIfAborted();
       if(error) throw error;
       tracer.renderSample();
@@ -242,7 +324,8 @@ export async function setup(ctx, canvas, progress) {
       calls++;
       await queue.onSubmittedWorkDone();
       const now=performance.now();
-      if(now>=deadline || tracer.complete) break;
+      if(now>=deadline) break;
+      if(tracer.complete) continue;
       if(!pose && now-preview>=1500) {
         preview=now;
         const counts=await tracer.getSampleCountsAsync();
@@ -251,7 +334,7 @@ export async function setup(ctx, canvas, progress) {
       }
     }
     const counts=await tracer.getSampleCountsAsync();
-    const timeout=counts.finished<1;
+    const timeout=tracer.maxSamples<samples || counts.finished<1;
     const readStart=performance.now();
     const {width:aw,height:ah,pageCount:depth,placements}=tracer.textureAtlas;
     const uniqueTextures=new Set(tracer.getShadingModel().textures.map(t=>t.source.uuid)).size;
@@ -263,16 +346,23 @@ export async function setup(ctx, canvas, progress) {
       textureAtlas:{width:aw,height:ah,depth,uniqueTextures,entries:placements.length}});
     progress({stage:'denoising',samples:counts});
     await queue.onSubmittedWorkDone();
-    tracer.renderTo(target,{output:'accumulated'});
-    const pixels=await renderer.readRenderTargetPixelsAsync(target,0,0,width,height);
+    const pixels=await readHDR();
+    const guides={fogMask,reference,samples:counts.avg,...await readGuides(renderer,tracer._pathTracer.auxTarget,width,height)};
     await queue.onSubmittedWorkDone();
     signal.throwIfAborted();
     if(error) throw error;
-    const result=finish(ctx,pixels,output,strength,median,fixedGain,waterRegion);
+    const result=finish(ctx,pixels,output,strength,median,metering?.gain ?? fixedGain,waterRegion,guides);
+    Object.assign(stats,result.surfaces);
+    delete result.surfaces;
+    if(metering) Object.assign(result,metering);
+    stats.meterSamples ??= fixedGain ? 0 : counts.avg;
     stats.readbackDenoiseMs=Math.round(performance.now()-readStart);
     console.info('[photo] timings',stats);
     renderer.toneMappingExposure=ctx.exposure()*result.gain;
-    if(!pose && !timeout) cache={key,pixels,gain:result.gain,rawGain:result.rawGain,stats};
+    if(!pose && !timeout) {
+      const {gain,rawGain,linearP50,linearP99}=result;
+      cache={key,pixels,guides,meter:{gain,rawGain,linearP50,linearP99},stats};
+    }
     return {...result,stats,timeout};
   }
   return {run,dispose};

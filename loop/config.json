@@ -9,7 +9,7 @@
  "fpsSampleMs": 2000,
  "fpsBudget": 30,
  "_coords": "x 向东，z 向南，y 向上；园界 x∈[-180,180] z∈[-150,150]；景点坐标见 web/src/layout.json。viewpoint 可用 {place, dist} 交给 __dgy.viewFor，或用 {pos:[x,y,z], target:[x,y,z]}。walk 为 true 时 pos 和 target 的 y 均相对落脚地面。time 可写下标 (0 昼, 1 暮, 2 元宵, 3 雪, 4 雨, 5 月夜) 或名称（若 __dgy.setTimeByName 存在，如 '元宵'）。",
- "_exposure": "昼景 sRGB 亮度 p5≥40 / p50 110–140 / p95≤235，平均饱和度 0.20–0.26。",
+ "_exposure": "昼景亮度分位（sRGB 0–255）目标为 p5 ≥ 40，p50 110–140，p95 ≤ 235，平均饱和度 0.20–0.26。雨、雪、夜、暮不适用此日景标准。",
  "viewpoints": [
   {
    "id": "overview",
@@ -600,10 +600,11 @@
   {"id": "w_pond_bank", "label": "池岸望藕香榭", "spot": "walk", "walk": true, "pos": [14, 1.62, 0], "target": [-26, 2, -36]},
   {"id": "lo_ouxiang", "label": "贴水穿荷望藕香榭", "spot": "ouxiang", "pos": [-6, 1.32, -20], "target": [-26, 2.5, -36]},
   {"id": "lo_dicui", "label": "南溪贴水望滴翠亭", "spot": "dicui", "pos": [7.5, 0.6, -3], "target": [20, 2.5, -16]},
+  {"id": "lo_zhuijin", "label": "中池贴水隔荷望缀锦楼", "spot": "zhuijin", "pos": [28, 0.7, -40], "target": [52, 5.7, -58], "_why": "在中池向东北望缀锦楼，距楼心 30 米。按 (44,-48) 荷丛的波形外缘估算，最近叶心约 5.7 米，避开曲桥和水禽环游路线。抬高视点目标，让荷叶压在下缘，屋脊上方留天。"},
   {"id": "lo_qinfang", "label": "下游望沁芳亭与三拱桥", "spot": "qinfangting", "pos": [20, 0.72, 81], "target": [0, 3.2, 76]},
   {"id": "lo_bank", "label": "沁芳池岸石与垂柳", "spot": "qinfangting", "pos": [8, 0.72, 74], "target": [13.4, 0.62, 65.4]},
   {"id": "neian_view", "label": "池面北望牌坊殿楼", "spot": "paifang", "pos": [10, 2.2, -50], "target": [10, 8, -116]},
-  {"id": "w_willow", "label": "柳荫下望桥", "spot": "walk", "walk": true, "pos": [8, 1.62, 44], "target": [4, 2, 20]},
+  {"id": "w_willow", "label": "柳荫下望桥", "spot": "walk", "walk": true, "pos": [24, 1.62, 72.5], "target": [0, 3, 76], "_why": "原 (9.56,40.69) 柳被 flora 站点视线走廊剔除，运行时实测该带无柳实例。改到沁芳闸东岸 (22,75.2) 柳冠下望沁芳桥，透过垂丝看三孔石桥与沁芳亭。"},
   {"id": "w_road_tree", "label": "园路树下", "spot": "walk", "walk": true, "pos": [40, 1.62, 112], "target": [70, 2, 100]},
   {"id": "w_yihong_court", "label": "怡红院庭中", "spot": "walk", "walk": true, "pos": [98, 1.62, 92], "target": [98, 3, 74]},
   {"id": "w_daoxiang", "label": "稻香村前", "spot": "walk", "walk": true, "pos": [-122, 1.62, 44], "target": [-122, 2, 18]}

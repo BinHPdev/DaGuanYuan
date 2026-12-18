@@ -654,52 +654,66 @@ export function rockMaterial() {
         float steep = 1.0-smoothstep(0.29,0.45,abs(Nw.y));
         float pixelM = max(length(dFdx(rp)),length(dFdy(rp)));
         float closeK = 1.0-smoothstep(0.018,0.085,pixelM);
-        // Three staggered beds per outcrop, with a narrow shaded core.
-        float metres = clamp(fwidth(rp.y)/max(fwidth(vRkH),0.00001),0.6,12.0);
-        float bedY = 3.0*vRkH;
-        float bedKey = rk_h(vec3(floor(bedY),5.1,1.7));
-        float undulate = (0.035+0.04*bedKey)*sin(dot(rp.xz,vec2(3.7,2.4))+9.0*bedKey+warp*4.0);
-        float offsetY = abs((fract(bedY)-0.32-0.34*bedKey)*metres/3.0+undulate);
-        float lipK = (1.0-smoothstep(0.005,0.021+pixelM,offsetY))*steep;
-        float fissure = smoothstep(0.43,0.62,rk_n(rp*1.9+bedKey))*closeK*smoothstep(0.6,1.3,metres);
-        float strata = 1.0-0.59*lipK*fissure;
-        // Sparse, warped cellular pits on cliff faces. Adjacent cells share the same wash.
+        // One warped bed. A narrow step in the height field catches grazing light.
+        float faceR = 1.-smoothstep(.46,.83,abs(Nw.y));
+        float bedMask = smoothstep(.45,.64,rk_n(rp*.68+13.7));
+        float bedWave = sin(18.48*(rp.y+.68*(warp-.5)+.09*(grain-.44)));
+        float bedK = faceR*bedMask*(1.-smoothstep(.05,.14,pixelM));
+        float band = bedK*bedWave;
+        float ledge = bedK*(smoothstep(-.42,.42,bedWave)-.5);
+        // Project each cluster onto both vertical planes, blending at corners.
+        // Centre the first cell on the stone, with short independent runs on larger massifs.
+        vec2 localR = rp.xz-vRkOrigin;
+        vec2 cellR = floor(localR/1.72+.5);
+        vec2 section = rp.y/1.86+.13*cellR;
+        vec2 lane = cellR+37.*floor(section);
+        vec2 stoneKey = floor(vRkOrigin*8.+.5);
+        vec2 keyR = vec2(rk_h(vec3(lane.x,stoneKey+2.3)),rk_h(vec3(lane.y,stoneKey+7.1)));
+        vec2 trackR = localR-cellR*1.72-.63*(keyR-.5);
+        vec2 grooveR = vec2(0.);
+        for(int k=0;k<3;k++){
+          float j = float(k);
+          vec2 hR = fract(keyR*(13.7+4.6*j)+.317*j);
+          vec2 yR = (fract(section)-.5)*1.86-.28*(hR-.5);
+          vec2 endR = .30+.43*fract(hR*7.1);
+          vec2 widthR = .021+.018*fract(hR*3.7);
+          vec2 bendR = .038*sin(5.*yR+31.*hR)+.012*sin(6.4*yR+17.*keyR);
+          vec2 depthR = abs(trackR-(j-1.)*.18-.075*(hR-.5)+bendR);
+          vec2 runR = 1.-smoothstep(endR-.09,endR+.03,abs(yR));
+          if(k==2) runR *= step(vec2(.42),keyR);
+          grooveR = max(grooveR,runR*(1.-smoothstep(.22*widthR,1.78*widthR,depthR)));
+        }
+        float flute = faceR*mix(grooveR.x,grooveR.y,smoothstep(.47,.87,abs(Nw.x)))
+          *(1.-smoothstep(.028,.085,pixelM));
+        float grit = clamp(3.6*(rk_n(rp*29.)-.5),-1.,1.)*(1.-smoothstep(.012,.044,pixelM));
+        // Linear light modulation before the daylight grade.
+        float strata = (1.-.245*flute)*(1.+.105*band+.063*grit);
         vec2 cliff = vec2(abs(Nw.x)>abs(Nw.z)?rp.z:rp.x,rp.y);
         float patchK = smoothstep(0.54,0.62,rk_n(rp*.83+4.3))*steep*closeK;
         float pit=0.0, rimPit=0.0;
         if (patchK>0.0) {
-          vec2 pore = cliff/0.145+0.12*vec2(rk_n(rp*24.0),rk_n(rp*29.0+2.4));
-          float best=2.0, low=0.0;
+          // Uniform spacing per outcrop, with a few more closely spaced beds.
+          float spacing = .18+.42*pow(rk_h(vec3(floor(vRkOrigin*10.+.5),3.71)),1.44);
+          vec2 pore = cliff/spacing+0.10*vec2(rk_n(rp*24.0),rk_n(rp*29.0+2.4));
+          float best=2.0, low=0.0, depthP=.01;
           for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){
             vec2 nearCell=vec2(float(i),float(j));
             vec3 idP=vec3(floor(pore)+nearCell,8.4);
             float sizeK=rk_h(idP);
             if (sizeK<0.19) continue;
-            vec2 dc=(fract(pore)-nearCell-0.5-0.77*(vec2(rk_h(idP+2.1),rk_h(idP+4.5))-0.5))*0.145;
-            float rad=0.021+0.037*pow((sizeK-0.19)/0.81,2.0);
-            float edgeP=length(vec2(dc.x+(rk_h(idP+7.8)-.5)*1.6*dc.y,dc.y*(1.3+.7*sizeK)))-rad;
-            if(edgeP<best){best=edgeP; low=smoothstep(0.0,rad,-dc.y);}
+            vec2 dc=(fract(pore)-nearCell-0.5-0.59*(vec2(rk_h(idP+2.1),rk_h(idP+4.5))-0.5))*spacing;
+            float rad=min(.34*spacing,.026+.068*pow((sizeK-0.19)/0.81,1.55));
+            float edgeP=length(vec2(dc.x+(rk_h(idP+7.8)-.5)*1.6*dc.y,dc.y*(0.83+.76*rk_h(idP+6.4))))-rad;
+            if(edgeP<best){best=edgeP; depthP=rad; low=smoothstep(0.0,rad,-dc.y);}
           }
           float aaP=0.003+0.39*pixelM;
-          // Shadow gathers abruptly under the overhang, fading across the lower wall.
-          float wallWidth=mix(.010,.020,low);
+          // Soften the entire bowl, leaving a light lip below.
+          float wallWidth=depthP*mix(.76,1.1,low);
           pit=patchK*(1.0-smoothstep(-wallWidth-aaP,aaP,best));
           rimPit=patchK*low*(1.0-smoothstep(0.002,0.009+aaP,abs(best-0.006)));
         }
-        // Jitter each centre by up to 20 cm either way. Leave dry gaps along the fall.
-        float axisOrigin = abs(Nw.x)>abs(Nw.z) ? vRkOrigin.y : vRkOrigin.x;
-        float across = cliff.x-axisOrigin+.052*(warp-.5)+.025*(grain-.44);
-        // At most five centres per projected face, even on a large standing stone.
-        float slot = clamp(floor(across/.6+.5),-2.,2.);
-        vec3 keyR = vec3(slot,floor(vRkOrigin*10.+.5));
-        float centre = .6*slot+.4*(rk_h(keyR)-.5);
-        float radiusR = .005+.025*rk_h(keyR+9.7);
-        float channel = abs(across-centre)-radiusR;
-        float feed = steep*closeK*smoothstep(.44,.67,rk_n(vec3(slot*3.1+rk_h(keyR+1.7),rp.y*1.64,warp)));
-        float edgeR = .003+.45*pixelM;
-        float runnel = feed*(1.0-smoothstep(-edgeR,edgeR,channel));
-        float bankLip = feed*(1.0-smoothstep(.0,.007+edgeR,abs(channel-.007)));
-        // Continuous bedding perturbs only the normal, never the albedo.
+        // A small raised lip follows the same channel as the normal depression.
+        float bankLip = 4.*flute*(1.-flute);
         vec3 bedP = vec3(rp.x,1.6*rp.y+.48*warp+.12*rp.z,rp.z)*1.65;
         vec3 tilt = vec3(rk_n(bedP),rk_n(bedP+3.6),rk_n(bedP+7.1))-.5;
         // Use the geometric normal before grain perturbs the lighting.
@@ -708,13 +722,12 @@ export function rockMaterial() {
           vec3 rockSun = transformDirectionByInverseViewMatrix(directionalLights[0].direction,viewMatrix);
           shadeFace = 1.0-smoothstep(-0.42,0.0,dot(Nw,rockSun));
         #endif
-        float seam = lipK*fissure;
-        float shelterK = max(max(smoothstep(0.56,0.88,Nw.y),shadeFace),seam);
+        float shelterK = max(smoothstep(0.56,0.88,Nw.y),shadeFace);
         // The albedo scan itself contains pale blotches. Retain its fine
         // variations without boosting the bright tail on exposed faces.
         float bareFace = (1.0-bankK)*(1.0-shelterK);
         detailK = mix(detailK,1.0+min(0.08,0.13*contrast*inversesqrt(0.018+contrast*contrast)),bareFace);
-        float reliefK = (1.0+0.42*rimPit+0.23*bankLip)*detailK*(0.96+0.04*rkOrm.r)*strata;
+        float reliefK = (1.0+0.16*rimPit+0.012*bankLip)*detailK*(0.96+0.04*rkOrm.r)*strata;
 
         // Only SDF columns with a real uphill lip can feed a wash. Keep
         // the distance independent of missing neighbours at triangle edges.
@@ -766,8 +779,7 @@ export function rockMaterial() {
         float earth = 1.0-smoothstep(0.20,0.44,vRkFoot+0.08*(grain-0.44));
         surface *= mix(vec3(1.0),mix(vec3(1.09),vec3(1.14,1.09,1.02),bankK),upRock);
         surface *= mix(vec3(1.0),mix(vec3(.59,.57,.54),vec3(0.69,0.56,0.43),bankK),earth);
-        surface = mix(surface,mc,0.58*seam*smoothstep(0.28,0.55,mossN));
-        reliefK *= (1.0-0.63*pit)*(1.0-0.35*runnel)*(1.0-0.36*max(-Nw.y,0.0));
+        reliefK *= (1.0-0.55*pit)*(1.0-0.36*max(-Nw.y,0.0));
         diffuseColor.rgb = surface*reliefK*cavityAO;
         // wetSurface projects the water onto world y=0.
         float soaked = 1.0-smoothstep(0.24,0.26,rp.y+0.018*(grain-0.44));
@@ -790,9 +802,8 @@ export function rockMaterial() {
           dryLight = (outgoingLight+bounced)*inversesqrt(2.10+ratio*ratio);
           // Keep the sunlit limestone close to grey across imported and SDF stones.
           float stoneY = dot(dryLight,rkLum);
-          vec3 limestone = stoneY*vec3(1.065,1.,.88);
+          vec3 limestone = stoneY*vec3(1.094,1.,.795);
           dryLight = mix(limestone,dryLight,.14+.48*moss);
-          dryLight = mix(dryLight,vec3(.027,.030,.033)*(.83+.38*grain)*absorption,pit*pit*.92);
         } else {
           float limitY = mix(0.167-0.015*cliffK,0.063,moss)*absorption*min(reliefK,1.10);
           limitY *= 0.55+0.45*min(1.0,dot(diffuseColor.rgb,rkLum)/(0.162*absorption));
@@ -812,7 +823,7 @@ export function rockMaterial() {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           // procedural bump from world-space noise (Mikkelsen surface gradient)
-          float bh = rk_f(vRkW * 5.0)*0.08 - 0.045*pit - 0.063*runnel - 0.04*seam;
+          float bh = rk_f(vRkW * 5.0)*0.08 - 0.075*pit - .115*flute + .041*ledge;
           vec3 dpdx = dFdx(-vViewPosition), dpdy = dFdy(-vViewPosition);
           float dhx = dFdx(bh), dhy = dFdy(bh);
           vec3 r1 = cross(dpdy, normal), r2 = cross(normal, dpdx);
@@ -844,7 +855,7 @@ export function rockMaterial() {
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
       .replace('(gl_FrontFacing ? 1.0 : -1.0)', '1.0');
   };
-  m.customProgramCacheKey = () => 'rocks-v18';
+  m.customProgramCacheKey = () => 'rocks-v19';
   MATERIAL = m;
   return m;
 }

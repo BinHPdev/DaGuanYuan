@@ -53,8 +53,8 @@ float wtBasin(vec2 p){
 float wtPuddle(vec3 wp, vec3 wn){
   float up = smoothstep(0.85, 0.98, wn.y);
   #ifdef WET_PAVING
-  float field = .76*wtBasin(wp.xz*.32+68.)+.19*wtBasin(wp.xz*.84)+.05*wtBasin(wp.xz*3.4);
-  return up*smoothstep(.555,.605,field);
+  float field = .67*wtBasin(wp.xz*.67+68.)+.25*wtBasin(wp.xz*1.46)+.08*wtBasin(wp.xz*3.4);
+  return up*smoothstep(.514,.596,field);
   #else
   float n = wtNoise(wp.xz * 0.21) * 0.5 + wtNoise(wp.xz * 0.83 + 3.7) * 0.3 + wtNoise(wp.xz * 3.1 + 7.1) * 0.14 + wtNoise(wp.xz * 9.0) * 0.06;
   return up * smoothstep(0.5, 0.6, n) * uWet;
@@ -72,15 +72,19 @@ export const WET_APPLY = `
   #ifndef WET_RMIN
     #define WET_RMIN 0.22
   #endif
+  #ifdef WET_PAVING
+    float wetSpec = 1.;
+  #endif
   if (uWet > 0.0) {
     #ifdef WET_PAVING
     // Large slabs can have all four corners under eaves and an open centre.
     float roof = roofY(wpW.xz);
     float wsky = uWet*smoothstep(0.7,0.95,wnW.y)*(1.0-smoothstep(0.28,0.65,roof-wpW.y));
+    wetSpec = 1.-.91*wsky;
     float pud = wsky*wtPuddle(wpW,wnW);
     float wRoughK = 0.12+0.78*pud;
-    diffuseColor.rgb *= mix(1.0,0.93-0.61*pud,wsky);
-    roughnessFactor = mix(roughnessFactor,0.85-0.66*pud,wsky);
+    diffuseColor.rgb *= mix(1.0,0.59-0.32*pud,wsky);
+    roughnessFactor = mix(roughnessFactor,0.33-0.12*pud,wsky);
     #else
     float wsky = uWet * (0.55 + 0.45 * smoothstep(-0.2, 0.6, wnW.y));
     float pud = wtPuddle(wpW, wnW) * float(WET_SHEEN_K);
@@ -94,22 +98,27 @@ export const WET_APPLY = `
     #endif
     vec3 wV = normalize(vViewPosition);
     #if defined(WET_PAVING) && NUM_POINT_LIGHTS > 0
-    // Broaden the lamp image along the view direction even when the pond is off screen.
-    if(pud>.01){
+    // Measure lamp width in metres across the eye ray and stretch only along it.
+    if(wsky>.01){
       vec3 upView = mat3(viewMatrix)[1];
       vec3 acrossView = normalize(cross(upView,wV)+vec3(.00001));
       vec3 reflected = reflect(-wV,upView);
       vec3 alongView = cross(reflected,acrossView);
       vec3 glow = vec3(0.);
+      float pool = smoothstep(.32,.91,pud);
+      float ripple = wtBasin(wpW.xz*vec2(3.1,5.7)+23.);
+      float film = pool*mix(.28,1.,smoothstep(.18,.55,ripple));
       for(int j=0;j<NUM_POINT_LIGHTS;j++){
         vec3 delta = pointLights[j].position+vViewPosition;
         float dist = length(delta);
         vec3 dir = delta/max(.001,dist);
-        vec2 spread = vec2(dot(dir,acrossView),dot(dir,alongView))/vec2(.055,.24);
-        float weight = max(0.,dot(dir,reflected))*exp(-dot(spread,spread));
-        glow += pointLights[j].color*weight/(8.+dist*dist);
+        float forward = dot(delta,reflected-upView*dot(reflected,upView));
+        vec2 spread = vec2(dot(delta,acrossView),dot(dir,alongView))/mix(vec2(.22,.17),vec2(.153,.132),pool);
+        float weight = smoothstep(0.,.35,forward)*step(0.,dot(delta,upView))*max(0.,dot(dir,reflected))*exp(-dot(spread,spread)-.48*pow(abs(spread.x),4.));
+        // Limit the source before applying the profile so the core cannot spread by clipping.
+        glow += weight*min(pointLights[j].color*1.65/(8.+dist*dist),vec3(.235,.108,.041));
       }
-      totalEmissiveRadiance += pud*min(glow,vec3(.18,.105,.052));
+      totalEmissiveRadiance += wsky*(.018+.982*film)*min(glow,vec3(.235,.108,.041));
     }
     #endif
     float wNoV = clamp(dot(normalize(normal), wV), 0.0, 1.0);
@@ -122,16 +131,22 @@ export const WET_APPLY = `
     if (uWetReflK > 0.0) {
       vec4 rc = uWetReflMat * vec4(wpW, 1.0);
       vec3 nW = inverseTransformDirection(normal, viewMatrix);
-      vec2 ruv = rc.xy / rc.w + clamp(nW.xz - wnW.xz, -0.3, 0.3) * mix(0.035, 0.01, pud) + (wtNoise(wpW.xz * 6.0) - 0.5) * 0.004;
+      vec2 ruv = rc.xy / max(rc.w,.0001) + clamp(nW.xz - wnW.xz, -0.3, 0.3) * mix(0.035, 0.01, pud) + (wtNoise(wpW.xz * 6.0) - 0.5) * 0.004;
       #ifdef WET_PAVING
-      // Stretch the reflected lamp along the view ray, retaining a single lookup.
-      ruv.y += pud*(wtNoise(wpW.xz*vec2(9.,22.))-.5)*.039;
+      // Preserve architectural edges inside pools.
+      ruv.y += (1.-pud)*(wtNoise(wpW.xz*vec2(9.,22.))-.5)*.017;
       #endif
       float amt = uWetReflK * wUp * (pud * mix(0.45, 1.0, wF) + (wsky - pud) * 0.35 * wF * wSheen);
       vec3 mirrorRGB = min(texture2D(uWetReflTex,ruv).rgb,vec3(1.5));
       #ifdef WET_PAVING
-      float lamp = smoothstep(.025,.21,mirrorRGB.r-mirrorRGB.b);
-      mirrorRGB *= mix(.26,1.48,lamp);
+      // Suppress the low-frequency vertical smear already present in streakRT.
+      vec2 dyRefl = vec2(0.,.043);
+      vec3 haze = .5*(texture2D(uWetReflTex,ruv+dyRefl).rgb+texture2D(uWetReflTex,ruv-dyRefl).rgb);
+      float lampHaze = smoothstep(.12,.52,haze.r-haze.b);
+      mirrorRGB = clamp(1.6*mirrorRGB-1.24*haze,vec3(0.),vec3(.31))*(1.-.88*lampHaze);
+      amt = uWetReflK*wUp*(smoothstep(.25,.86,pud)*(.59+.24*wF)+.012*wsky);
+      float border = max(abs(ruv.x-.5),abs(ruv.y-.5));
+      mirrorRGB *= (1.-smoothstep(.46,.5,border))*step(.001,rc.w);
       #endif
       totalEmissiveRadiance += mirrorRGB*clamp(amt,0.0,1.0);
     }
@@ -240,6 +255,7 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           return texture2D(t, p.zy) * b.x + texture2D(t, p.xz) * b.y + texture2D(t, p.xy) * b.z; }`)
       .replace('#include <map_fragment>', `
         vec3 tpB = tpW();
+        ${key === 'cw' ? 'float plasterDamp = 0.;' : ''}
         ${key === 'pf' ? 'float pfRelief = 0.0;' : ''}
         ${joints || gateStrip || key === 'pf' ? 'vec3 surfaceK = vec3(1.0);' : ''}
         ${joints ? 'float pavingJoint = 0.0;' : ''}
@@ -258,6 +274,7 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
             * mix(vec3(1.0),scan/max(tone,0.01),0.23);
         }` : dressed ? '' : `{ vec4 tpS = tpSample(map, tpB);
           ${scanDesat ? `tpS.rgb = mix(tpS.rgb, vec3(dot(tpS.rgb, vec3(0.3, 0.55, 0.15))), ${scanDesat.toFixed(3)});` : ''}
+          ${key === 'cw' ? 'tpS.rgb = mix(vec3(.4),tpS.rgb,.25);' : ''}
           diffuseColor *= tpS; }`}
         ${key === 'b' ? `{
           // The grey 台明 core is MAT.brick. Restrict the treatment to the
@@ -291,7 +308,7 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           vec3 p = wpW * uTpScale * 0.33;
           vec3 sc = texture2D(uTpStain, p.zy + 0.37).rgb * tpB.x + texture2D(uTpStain, p.xy).rgb * tpB.z + vec3(0.62) * tpB.y;
           float sl = dot(sc, vec3(0.33));
-          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), sc / max(sl, 0.01), 0.3) * clamp(sl / 0.24, 0.45, 1.12), 0.6); // linear scan, mean ~0.24
+          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0), sc / max(sl, 0.01), 0.3) * clamp(sl / 0.24, 0.45, 1.12), ${key === 'cw' ? '0.15' : '0.60'}); // linear scan, mean ~0.24
         }` : ''}
         ${cutStone ? `{
           float side = 1.0-tpB.y;
@@ -398,7 +415,7 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
             relief=max(relief,1.0-smoothstep(0.32,1.1,lobe));
           }
           relief*=float(shaft)*side*smoothstep(0.0,0.09,fieldY)*(1.0-smoothstep(0.91,1.0,fieldY));
-          pfRelief=0.034*relief;
+          pfRelief=0.006*relief; // Shallow carving, no pigment.
           ` : `
           float lane = wpW.x+wpW.z+0.008*(age-0.5);
           float wash = wtNoise(vec2(lane*4.3,wpW.y*0.85));
@@ -486,21 +503,19 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           float hz = (wpW.x + wpW.z);
           float wallH = clamp(length(vec2(dFdx(wpW.y),dFdy(wpW.y))) /
             max(0.00001,length(vec2(dFdx(gv),dFdy(gv)))),0.1,12.0);
-          float dampTop = .39+.032*sin(hz*4.3+3.0*wtNoise(vec2(hz*.83,1.3)))
-            +.012*sin(hz*9.4)+.030*(wtNoise(vec2(hz*14.,wpW.y*9.))-.5);
-          // Across the stepped south enclosure, interpolate the water mark between
-          // the two foundation levels rather than jumping 158 mm at x=18.
+          float dampTop = .555+.21*(wtNoise(vec2(hz*1.27,.81))-.5)
+            +.058*(wtNoise(vec2(hz*6.2,wpW.y*4.))-.5);
+          float feather = mix(.08,.15,wtNoise(vec2(hz*2.4,2.7)));
+          // Each plaster box starts directly on its own stone plinth, even on steps.
           float aboveBase = gv*wallH;
-          if (abs(wpW.z-150.35)<0.01 && wpW.x>12.0 && wpW.x<24.0)
-            aboveBase = wpW.y-mix(1.939,2.097,smoothstep(15.0,21.0,wpW.x));
-          float damp = 1.0-smoothstep(dampTop-0.08,dampTop+0.04,aboveBase);
-          diffuseColor.rgb *= mix(vec3(1.0),vec3(.47,.51,.46),damp*side);
+          float damp = 1.0-smoothstep(dampTop-.5*feather,dampTop+.5*feather,aboveBase);
+          ${key === 'cw' ? 'plasterDamp = damp*side;' : 'diffuseColor.rgb *= mix(vec3(1.0),vec3(.76,.70,.62),damp*side);'}
           float len = 0.18+0.42*wtNoise(vec2(hz*8.0,1.6));
           float streak = smoothstep(0.34,0.83,wtNoise(vec2(hz*19.0,gv*3.0)));
-          diffuseColor.rgb *= 1.0-side*(0.13+0.29*streak)*(1.0-smoothstep(0.01,len,(1.0-gv)*wallH));
+          diffuseColor.rgb *= 1.0-side*(0.065+0.145*streak)*(1.0-smoothstep(0.01,len,(1.0-gv)*wallH));
           // 水渍: big soft blotches
           float blot = wtNoise(vec2(hz * 0.45, wpW.y * 0.6)) * 0.6 + wtNoise(vec2(hz * 1.4, wpW.y * 1.8)) * 0.4;
-          diffuseColor.rgb *= 1.0 - smoothstep(0.5, 0.85, blot) * 0.26 * side;
+          diffuseColor.rgb *= 1.0 - smoothstep(0.5, 0.85, blot) * ${key === 'cw' ? '0.065' : '0.13'} * side;
         }` : ''}
         ${gateStrip ? `{
           // entrance.pave overlays pv with marble and stone at the foot of the six steps.
@@ -532,20 +547,21 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           vec2 widthM = 0.00525+0.0045*vec2(wtHash(vec2(floor(cell.x+0.5),3.7)),
                                           wtHash(vec2(8.3,floor(cell.y+0.5))));
           // Integrate both dark shoulders separately from the pale grout.
-          vec2 fade = 1.0-smoothstep(vec2(0.21),vec2(0.46),footprint);
-          vec2 outer = max(0.5*widthM+0.004,0.69*fw);
-          vec2 seam = fade*(1.0-smoothstep(outer-0.5*fw,outer+0.5*fw,gap));
+          vec2 fade = 1.0-smoothstep(vec2(0.025),vec2(0.115),footprint);
+          vec2 outer = 0.5*widthM+0.002;
+          vec2 seam = fade*min(vec2(1.),2.*outer/fw)*(1.0-smoothstep(outer-0.5*fw,outer+0.5*fw,gap));
           vec2 grout = fade*clamp((0.5*(widthM+fw)-gap)/fw,vec2(0.0),min(vec2(1.0),widthM/fw));
           float jt = max(seam.x,seam.y)*up;
           float coreJ = max(grout.x,grout.y)*up;
           float resolved = 1.0-smoothstep(0.25,0.96,max(fw.x/sizeM.x,fw.y/sizeM.y));
-          float slab = 0.10*(wtHash(tileId)-0.5);
-          float temp = 0.06*(wtHash(tileId+17.8)-0.5);
-          float replaced = 1.0-step(0.08,wtHash(tileId-4.7));
-          vec3 tileTint = vec3(1.0+temp,1.0,1.0-temp)*(1.0+slab)*(1.0-0.19*replaced);
+          // Compensate for the shallow daylight response around mid-grey.
+          float sampleK = 2.*wtHash(tileId)-1.;
+          float slab = sampleK*(.20-.05*sampleK);
+          float temp = 0.08*(wtHash(tileId+17.8)-0.5);
+          vec3 tileTint = vec3(1.0+temp,1.0,1.0-temp)*(1.0+slab);
           // Linear albedo before illumination. The exposed outer deck is paler
           // than the inner paving leading to the hall (world z = -109.4).
-          float baseK = ${court ? '0.193' : deck ? 'mix(0.224,0.308,smoothstep(-103.0,-98.0,p.y))' : 'gateYard ? 0.225 : 0.235'};
+          float baseK = ${court ? 'mix(.205,.254,smoothstep(14.,26.,p.y))' : deck ? 'mix(0.224,0.308,smoothstep(-103.0,-98.0,p.y))' : 'gateYard ? .236 : (largeYard ? .166 : .246)'};
           diffuseColor.rgb *= baseK*mix(vec3(0.98),tileTint,resolved);
           ${key === 'pv' ? `
           // pv uses world xz. 抱厦 local z=-0.30+0.60, rotated by pi at (98,76).
@@ -582,8 +598,8 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           float drip = smoothstep(0.28,0.65,nearRoof-wpW.y);
           float mz = 0.68*wtNoise(wpW.xz*0.32)+0.32*wtNoise(wpW.xz*1.43+4.0);
 
-          float blotch = smoothstep(0.41,0.59,0.58*wtNoise(wpW.xz*0.19+3.7)
-            +0.42*wtNoise(wpW.xz*0.46));
+          float blotch = smoothstep(.43,.65,.58*wtNoise(wpW.xz*.22+3.7)
+            +.42*wtNoise(wpW.xz*.46));
           // Continuous wetting crosses slab boundaries. Only a single selected corner can spall.
           vec2 corner = step(vec2(0.5),vec2(wtHash(tileId+3.9),wtHash(tileId-12.2)));
           vec2 toCorner = abs(fract(cell)-corner)*sizeM;
@@ -592,13 +608,13 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
           jt = max(jt,chip*up);
           float axis = 1.0-smoothstep(1.6,2.15,abs(wpW.x-10.0));
           axis *= 1.0-smoothstep(33.0,36.0,abs(wpW.z+99.0));
-          diffuseColor.rgb *= (1.0+${deck ? '0.30' : court ? 'mix(.30,.48,smoothstep(16.,23.,p.y))' : 'mix(.30,.48,float(gateYard))'}*(blotch-0.5))*(1.0-0.34*drip*(1.0-cover))
+          diffuseColor.rgb *= (1.07-.32*blotch)*(1.0-0.34*drip*(1.0-cover))
             *(1.0+0.04*axis)*(1.0-0.055*shade.r);
           ${key === 'pv' ? `if (abs(p.x)<=3.01 && abs(p.y-76.0)<=13.01) diffuseColor.rgb*=0.91;` : ''}
           float shadeK = max(contact,max(cover,max(shade.r,shade.g)));
           float mossJ = jt*smoothstep(0.15,0.70,shadeK)*smoothstep(0.32,0.68,mz)
             * (0.6+0.4*wtNoise(wpW.xz*9.0));
-          diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(0.019,0.018,0.016),vec3(0.102,0.096,0.083),coreJ)*(1.0-0.72*uWet),jt);
+          diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.043,.041,.037),vec3(.081,.077,.069),coreJ)*(1.0-0.38*uWet),jt);
           diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.038,0.052,0.022),mossJ*0.78);
           pavingJoint = jt;
           float mossFoot = footMask.x*jt*smoothstep(0.26,0.72,wtNoise(wpW.xz*9.0));
@@ -618,10 +634,20 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
         }` : ''}`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = roughness;
         vec4 tpO = ${joints || key === 'pf' ? 'vec4(0.97,0.88,0.0,1.0)' : 'tpSample(uTpOrm, tpB)'}; roughnessFactor = clamp(roughnessFactor * tpO.g + tpRoughAdd, 0.0, 1.0);
+        ${key === 'cw' ? `float westWall = 0.;
+        // Xiaoxiang front wall west of the opening, including the plaster return.
+        #if NUM_DIR_LIGHTS > 0
+          westWall = smoothstep(-73.1,-72.6,wpW.x)*(1.-smoothstep(-59.7,-59.55,wpW.x))
+                *(1.-smoothstep(.32,.48,abs(wpW.z-73.)))*smoothstep(6.,9.,directionalLights[0].color.g);
+        #endif
+        roughnessFactor = mix(roughnessFactor,max(roughnessFactor,.93),westWall);` : ''}
         ${dressed ? 'roughnessFactor = 0.83 + 0.07 * tpO.g;' : ''}
         ${key === 'tread' ? 'roughnessFactor -= 0.24*tpB.y*(1.0-smoothstep(0.0,0.032,vMapUv.y*0.36));' : ''}`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        ${key === 'cw' ? 'reflectedLight.indirectSpecular *= 1.-.85*westWall;' : ''}
         reflectedLight.indirectDiffuse *= mix(1.0, tpO.r, 0.8);
+        ${joints ? `// The narrow lamp image replaces most of the broad wet GGX lobe.
+        reflectedLight.directSpecular *= wetSpec;` : ''}
         ${joints ? 'reflectedLight.indirectDiffuse *= 1.0 - 0.08 * texture2D(uCourtMap,wpW.xz/vec2(420.,360.)+0.5).g * tpB.y;' : ''}
         ${joints || gateStrip || key === 'pf' ? `
         reflectedLight.directDiffuse *= surfaceK;
@@ -650,9 +676,9 @@ export function triplanarPBR(mat, id, { scale = 0.5, tint = null, normalScale = 
     if (joints || cutStone) {
       sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
         if (uWet>0.0 && wnW.y>0.55) {
-          ${joints ? 'outgoingLight *= 1.0-.6*pavingJoint*uWet;' : ''}
+          ${joints ? 'outgoingLight *= 1.0-.25*pavingJoint*uWet;' : ''}
           float peak = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
-          float limit = 0.46+0.16*(1.0-exp(-max(peak-0.46,0.0)/0.16));
+          float limit = 0.32+0.13*(1.0-exp(-max(peak-0.32,0.0)/0.13));
           outgoingLight *= mix(1.0,min(1.0,limit/max(peak,0.001)),uWet);
         }
         #include <opaque_fragment>`);

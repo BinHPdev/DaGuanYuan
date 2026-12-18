@@ -277,3 +277,27 @@
   - lo_ouxiang 荷叶背面接近纯黑；zhengdian_front 殿后槐树冠从殿脊与大观楼之间冒出，像长在屋顶上（flora.js courtHuai 定高宜压到 15.8–16.2 m）。
   - places.js 园墙相邻段标高差 15.8 cm 形成黑竖线；翠嶂小径宽约 3 m（需改 paths 模块）。
   - 出片模式：太阳阴影偏硬、曝光增益硬钳、无体积雾；loop/photo/ 未写进 .gitignore，出片产物需手动清理。
+
+## R10 第 6 轮整合（2026-12-18，整合者 Opus）
+- 合入四包，副本在 /private/tmp/.../dgy/r6-<id>/。每包调用 Codex 4 次（gpt-6.3-astra），共 16 次。单据与回复在 loop/codex/r6/<id>/，原始 *.log 已删。逐文件核对过：改动都在各包 owned_files 内，包与包之间不重叠。唯一交叉点是 main.js（sky-ground-water 拥有，timber-stone 要求加一行钩子）。没有新增贴图，layout.json 未改（两份 cmp 一致）。四包的包内验收都没有全过（acceptance_met=false），遗留见下。
+  - flora-repair（flora.js、backdrop.js、seasonalFlora.js）：去掉所有 cameraPosition.y 分支。叶卡改为 12–20 片小叶，树冠有了体积。courtHuai 移出中轴。荷叶背面不再发黑。墙外林连成片。乔木 2266→1804 株，三角形约 −5%。
+  - timber-stone（arch.js、pbr.js、places/axis.js、rocks.js）：红柱色正，每根柱 1–2 块剥落，柱脚有磨损。潇湘门板能数出缝。复道补了栏板，柱子变稀。抱鼓缩小。铺地逐块有色差，墙根返潮带暗 12–13%，雨天有积水倒影。
+  - sky-ground-water（main.js、sky.js、grass.js、terrain.js、water.js、loop/config.json）：天空改为薄云加淡蓝缝，昼 sat 重新接通 sky.js。草从根到梢由暗变亮，干草成丛。倒影改为不规则竖向撕裂。w_willow 机位移到 [24,1.62,72.5]，新增 lo_zhuijin。
+  - photo-parity（web/src/photo/* 含新增 guides.js、loop/photo.mjs、.gitignore）：出片与实时亮度对齐（7 镜 p50 差 ≤1）。圆盘太阳、水改介电质、檐下补光、瓦缝苔、暮色窗暖。loop/photo 已写进 .gitignore。
+- 整合者在 main.js 的改动只有一处，即 timber-stone 的钩子：renderReflection 中 `inView = water.visible && waterInView(); need = inView || wetOn; uReflK = inView ? 1 : 0`。雨天看不到水面时，湿铺地也有平面反射。
+- 证据：before loop/runs/20261218-202840/，after loop/runs/20261218-232246/（64 视点，tag "R10 r6 after"）。errors 0，global 38.2，min 36（预算 30），load1 约 3–4。
+  - 三角形较 before 0.87–0.96×（w_willow 0.87× 是机位改了）。
+  - guide：missing 0、blocked 0、dry 0、conflicts 0。
+  - 主树出片冒烟：photo.mjs --only zhengmen_eye --samples 16 --size 640x360 出图正常，用时 10 s，产物已删。
+- 主要读数（p50 before→after）：overview 99→110，overview_n 90→107，yihong 81→103，qiushuang 82→104，huajing 87→105，hengwu 95→107，w_road_tree 42→79，lo_bank 61→78，lo_ouxiang p5 4→40，xiaoxiang_in sat 0.50→0.24。
+- 抽看（Read）17 张：overview（前后）、dusk（前后）、w_daoxiang（前后）、dicui、rain_court、w_road_tree、w_xiaoxiang_gate、zhengdian_front、yihong_in、rock_close、w_willow、lo_ouxiang、xiaoxiang_in、zhedai，另看了出片 zhengmen_eye。无破图。
+- 遗留（交下一轮规划）：
+  - 【整合时新发现，回归】墙外田野在俯瞰中变成一片灰色，像被水淹的平原（overview、overview_n、plan_top、dusk 都能看到，dusk 尤其像湖面）。来源是 flora-repair 在 backdrop.js 把 OUTER_HAZE.outerDepth 从「高机位按离墙距离」改成纯相机距离。航拍时墙外 200 m 起的地面全被 outerMist 吃掉，田块和道路都看不见了。改法应保持不依赖相机高度：雾按距离算，但要压低起雾曲线或雾色，让田块在 300–600 m 内仍能分辨。flora 包的包内验收没看出这个问题。
+  - w_daoxiang p50 136→176：稻香村题石晒得发白，前景灌木被视线走廊剔掉了。
+  - ouxiang 88/0.293、zhuijin 88/0.331，仍不达 LOOK；水面占画面 40% 以上，需要 water 和 flora 一起处理。dicui p50 92→76，因为前景树叶移走后暗水面占比变大。
+  - 假山（rock_close）表面仍像面团，层理和竖沟不明显。出片里右上角的尖刺三角四轮都没修掉。
+  - zhengdian_front 天空 std 7.7，略低于目标。w_gate_in 草偏亮约 5%。
+  - w_xiaoxiang_gate 左侧粉墙有白蓝亮斑；铺地上不跟拼缝走的水渍看不出来。
+  - 出片：岸石偏浅，柳梢顶部发灰，7 对中只有 4 对明显优于实时（目标 5）。视频 manifest 有 1.4 MB。
+  - 蜂腰板桥一带柳树被站点视线走廊剔光了，需要 flora 补几株岸柳。
+- 本轮没有 commit 和 push，等用户确认后再提交（理由见整合者返回值）。备份在 /private/tmp/.../dgy/backup-r6/，即 HEAD 版本。r6 副本保留，便于复看。

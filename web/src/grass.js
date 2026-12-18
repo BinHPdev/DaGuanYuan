@@ -137,7 +137,6 @@ function instanced({ pos, idx }, n, seed) {
 const COMMON = /* glsl */`
   ${WELL_GLSL}
   uniform sampler2D uGround, uMask, uOcc, uCanopy;
-  uniform bool uGroundDay;
   uniform float uGSnow, uGWet, uGrassSeason;
   uniform vec4 uGrid;   // W, D, nx, nz
   uniform float uTile, uFade0, uFade1, uTime, uWind;
@@ -156,6 +155,7 @@ const COMMON = /* glsl */`
   #endif
   uniform sampler2D uPaveT, uPath;
   varying vec3 vGCol;
+  varying float vGreenT;
   float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }
@@ -204,7 +204,7 @@ function grassMaterial(u, mode) {
           grid += pitch*vec2(float(key & 1),float((key >> 1) & 1));
           key >>= 2;
         }
-        vec2 gP = cell + uStep*(grid + ${far ? 'aRnd.xy' : '(0.21+0.58*aRnd.xy)'}*pitch);
+        vec2 gP = cell + uStep*(grid + aRnd.xy*pitch);
         #else
         vec2 gP = aOff * uTile;
         gP += uTile * floor((cameraPosition.xz - gP) / uTile + 0.5);
@@ -239,8 +239,12 @@ function grassMaterial(u, mode) {
         float lane = abs(gP.x-4.*sin(gP.y*.013));
         float gate = step(uBounds.w-1.,gP.y)*(1.-smoothstep(1.6,3.,lane));
         keep *= (1.-smoothstep(9.,12.,boundary))*(1.-gate);
-        float weed = smoothstep(.39,.46,wall)*(1.-smoothstep(.81,.97,wall));
-        float mossStrip = (1.-weed)*(1.-smoothstep(1.05,1.75,wall));
+        // Vary the outer verge independently of the masonry clearance.
+        vec2 meadow = mat2(0.8,0.6,-0.6,0.8)*gP;
+        float driftK = smoothstep(.22,.78,gNoise(meadow/2.85+4.1));
+        float fringe = wall + .62*(.5-driftK) + .32*(.5-gNoise(meadow/.69));
+        float weed = smoothstep(.39,.46,wall)*(1.-smoothstep(.66,1.13,fringe));
+        float mossStrip = (1.-weed)*(1.-smoothstep(.92,1.86,fringe));
         keep *= 1.-.78*mossStrip;
         vec4 m0 = texture2D(uMask, gridUV(gP));
         vec4 o0 = texture2D(uOcc, ouv);
@@ -272,8 +276,9 @@ function grassMaterial(u, mode) {
         keep *= step(0.94*smoothstep(0.0,0.92,woodland),aRnd.w);
         keep *= 1.0-0.21*shelter.g*(1.-weed)*(1.-smoothstep(0.15,0.65,m0.z));
         float patchN = gNoise(gP * 0.35) * 0.65 + gNoise(gP * 1.3) * 0.35;
-        float heightK = 0.65+0.70*gNoise(gP/3.6);
-        float dryRate = 0.03+0.07*gNoise(gP/4.2+3.7);
+        float heightK = mix(.60,1.40,driftK);
+        keep *= step((.08+.30*weed)*(1.-driftK),gHash(aRnd.xw*39.8));
+        float dryRate = 0.21*smoothstep(.65,.81,gNoise(meadow/1.12+3.7));
         ${flower ? `
         float fl = 0.08 + smoothstep(0.55, 0.75, gNoise(gP * 0.21 + 7.0));   // flowers come in drifts
         keep *= step(aRnd.x, fl * (uGrassSeason < 1.5 ? 0.45 : 0.06)) * (1.0 - step(0.02, uGSnow)) * (1.0 - step(2.5, uGrassSeason));
@@ -342,29 +347,32 @@ function grassMaterial(u, mode) {
           + side * position.x * gw * min(1.0, 3.0 * keep)
           + vec3(0.6, 0.0, 0.35) * sway * t * t * gh * 2.0;
         `}
-        vec3 blade = mix(vec3(0.085, 0.105, 0.050), vec3(0.115, 0.140, 0.065), patchN);
-        blade = mix(blade, g0.rgb, 0.52);
-        blade = mix(blade,vec3(0.050,0.070,0.036),can*0.88);
-        blade *= vec3(1.36,1.49,1.16);
+        vec3 blade = mix(vec3(0.105,0.137,0.043), vec3(0.164,0.202,0.071), patchN);
+        blade = mix(blade,g0.rgb,0.34);
+        blade = mix(blade,vec3(0.065,0.094,0.036),can*0.88);
         vec3 soilBlade = vec3(0.077,0.056,0.032);
         vec3 mossBlade = blade*vec3(0.78,0.91,0.80);
         blade = blade * (1.0-zones.x-zones.y) + soilBlade*zones.x + mossBlade*zones.y;
-        blade *= 0.88+0.24*smoothstep(0.26,0.74,gNoise(gP/4.4+2.8));
+        blade = mix(blade,vec3(.133,.153,.054)*(.76+.44*patchN),.74*weed);
+        // Keep sheltered clumps and wall weeds at their original brightness.
+        float sunlit = (1.0-weed)*(1.0-smoothstep(0.0,0.45,max(can,shelter.g)));
+        blade *= 1.0-0.088*sunlit; // Fully exposed green blades: 0.96 * 0.95.
         float dry = step(gHash(aRnd.wx*67.3+bi*5.71),dryRate);
-        float tipK = smoothstep(0.0,0.82,t);
-        vec3 straw = mix(vec3(.112,.089,.040),vec3(.254,.202,.091),tipK);
-        blade = mix(blade,vec3(.133,.143,.046)*(.76+.44*patchN),.74*weed);
-        if (uGroundDay) blade = mix(blade,vec3(dot(blade,vec3(0.2126,0.7152,0.0722))),0.18);
-        blade *= (0.48+0.55*tipK)*(0.92+0.16*bh1);
-        vGCol = mix(blade,straw,dry)*(1.0-0.22*bankK);
+        vec3 straw = mix(vec3(.30,.25,.13),vec3(.38,.322,.165),patchN);
+        float clump = (0.88+0.24*aRnd.z)*(0.88+0.24*smoothstep(0.26,0.74,gNoise(gP/4.4+2.8)));
+        vGreenT = t*(1.0-dry);
+        vGCol = mix(blade,straw,dry)*(0.45+0.55*t)*clump*(1.0-0.22*bankK);
         vGCol *= 1.0 - 0.22 * uGWet;   // rain: darker, no sheen
         vGCol = mix(vGCol, vec3(0.8, 0.82, 0.86), uGSnow * smoothstep(0.2, 1.0, t) * 0.8);`}
         vGCol *= 1.0 - 0.26 * can;
         ${far ? `vGCol = vec3(0.95+0.07*position.y,dryRate,0.0);` : ''}
         vec3 transformed = gWorld;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGCol;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGCol;\nvarying float vGreenT;')
       .replace('#include <color_fragment>', 'diffuseColor.rgb *= vGCol;');
+    // Interpolate t before thresholding so only the final 15% turns yellow-green.
+    if (!flower && !far) sh.fragmentShader = sh.fragmentShader.replace('diffuseColor.rgb *= vGCol;',
+      'diffuseColor.rgb *= vGCol * mix(vec3(1.0),vec3(1.18,1.055,0.90),smoothstep(0.85,1.0,vGreenT));');
     if (far) sh.fragmentShader = sh.fragmentShader
       .replace('diffuseColor.rgb *= vGCol;', '')
       .replace('#include <colorspace_fragment>', `
@@ -408,7 +416,7 @@ export function buildGrass(renderer, terrain, occluders) {
     uGround: { value: gt.ground }, uMask: { value: gt.mask }, uOcc: { value: occ },
     uGrid: { value: new THREE.Vector4(gt.W, gt.D, gt.nx, gt.nz) },
     uTile: { value: TILE }, uFade0: { value: FADE[0] }, uFade1: { value: FADE[1] },
-    uPath: pathField, uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGroundDay: groundUniforms.uGroundDay, uGSnow: snowUniform, uGWet: wetUniform,
+    uPath: pathField, uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
     uBounds: { value: new THREE.Vector4(...L.bounds.x, ...L.bounds.z) },
   };
   const group = new THREE.Group(); group.name = 'grass';

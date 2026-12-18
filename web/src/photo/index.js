@@ -18,7 +18,7 @@ function settings(opts={},prev={}) {
   const width=+(match?.[1] ?? opts.width ?? innerWidth);
   const height=+(match?.[2] ?? opts.height ?? innerHeight);
   const samples=+(opts.samples ?? prev.samples ?? 128);
-  const strength=+(opts.strength ?? prev.strength ?? .55);
+  const strength=+(opts.strength ?? prev.strength ?? .75);
   if (![width,height,samples].every(v=>Number.isSafeInteger(v)&&v>0) || !(strength>=0 && strength<=1))
     throw Error('尺寸和采样数必须为正整数，降噪强度须在 0–1 之间');
   return {width,height,samples,strength,size:size || (opts.width || opts.height ? width+'x'+height : ''),
@@ -140,7 +140,11 @@ function start(s,opts) {
     controller.signal.throwIfAborted();
     s.status={active:true,stage:'building',samples:0,target:opts.samples,sps:0};
     const pose=opts.sequence && poseAt(s.ctx.walkMap,opts.sequence);
-    const result=await s.engine.run({...opts,pose,deadline:s.started+(opts.timeoutMs ?? Infinity)},s.ui.output,controller.signal,s.median,opts.sequence && (s.gain ?? (opts.sequence.exposure ? opts.sequence.exposure/s.ctx.exposure() : undefined)));
+    // Preserve absolute sequence exposure across camera cuts and fresh sessions.
+    const locked=opts.sequence?.exposure;
+    const fixedGain=opts.sequence ? s.gain ?? (locked>0 ? locked/s.ctx.exposure() : undefined) : undefined;
+    const result=await s.engine.run({...opts,pose,deadline:s.started+(opts.timeoutMs ?? Infinity)},
+      s.ui.output,controller.signal,s.median,fixedGain);
     controller.signal.throwIfAborted();
     if(opts.sequence) {
       s.gain=result.gain;
@@ -173,8 +177,9 @@ export async function renderStill(opts={}) {
   if(s.result?.timeout || JSON.stringify(config)!==JSON.stringify(s.opts)) start(s,config);
   const result=await s.job;
   const filtered=opts.denoise!==false;
+  const levels=filtered ? result.levels : result.rawLevels;
   return {...result,png:filtered?result.denoised:result.raw,denoise:filtered,
-    ...(filtered?result.levels:result.rawLevels)};
+    ...levels,p50Delta:levels.p50-result.stats.referenceMedian};
 }
 
 export function exit() {

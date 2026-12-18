@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 const argv=process.argv.slice(2);
 if(argv.includes('-h') || argv.includes('--help')) {
   console.log(`用法  node loop/photo.mjs [--only id,id] [--size 1280x720] [--samples 128]
-      node loop/photo.mjs --path 路线 [--fps 24] [--seconds 5] [--speed 1.5]
+      node loop/photo.mjs --path 路线 [--fps 24] [--seconds 5] [--speed 1.5] [--keep 0|1，默认 0，设为 1 保留帧]
 通用选项  --url 地址  --headed
 序列默认 960x540、16 采样。单张超时 180 秒，保留 .partial.png。`);
   process.exit(0);
@@ -81,6 +81,8 @@ try {
   for(const old of runs.slice(2)) fs.rmSync(path.join(root,old),{recursive:true});
   const route=arg('path'),fps=+arg('fps',24),seconds=+arg('seconds',5),speed=+arg('speed',1.5);
   const samples=+arg('samples',route?16:128),size=arg('size',route?'960x540':'1280x720');
+  const keep=arg('keep','0');
+  if(!['0','1'].includes(keep)) throw Error('--keep 只能为 0 或 1');
   const ids=arg('only')?.split(',');
   if(![fps,seconds,speed,samples].every(n=>Number.isFinite(n)&&n>0) || !Number.isInteger(samples) ||
      !/^([1-9]\d*)x([1-9]\d*)$/.test(size)) throw Error('请检查采样数、分辨率和序列参数');
@@ -100,7 +102,7 @@ try {
   page.on('pageerror',record);
   page.on('console',m=>{
     if(m.type()==='error') record(m.text());
-    if(m.text().startsWith('[photo] 20m meshes') || m.text().startsWith('[photo] 石材线性底色')) console.log(m.text());
+    if(m.text().startsWith('[photo] 20m meshes')) console.log(m.text());
     if(m.type()==='warning' && m.text().startsWith('[photo]')) console.warn(m.text());
   });
   page.on('response',r=>{if(r.status()>=400 && !/favicon/.test(r.url())) record('HTTP '+r.status()+' '+r.url());});
@@ -132,6 +134,7 @@ try {
     waterRegion ??= id==='w_pond_bank' ? [.35,.72,.65,.28] : null;
     const result=await page.evaluate(async opts=>{
       const photo=window.__dgy.photo;
+      const referenceP95=opts.sequence ? null : window.__dgy.stats().p95;
       let shot;
       try { shot=await photo.renderStill(opts); }
       catch(e) {
@@ -141,16 +144,17 @@ try {
       }
       const {raw,denoised,stats,png,levels,denoise,...info}=shot;
       const {materials,...counts}=stats;
-      if(opts.sequence && !counts.convertMs && !counts.bvhMs) {
+      if(referenceP95!=null) Object.assign(info,{referenceP95,p95Delta:info.p95-referenceP95});
+      if(opts.sequence && counts.worldRebuilt===false) {
         delete counts.materialWarnings;
-        delete counts.stoneAlbedo;
+        delete counts.vegetationLOD;
       }
       return {raw:opts.sequence || info.timeout ? null : raw,denoised,...info,...counts};
     },{samples,size,denoise:true,sequence,timeoutMs:180000,waterRegion});
-    const {raw,denoised,materialWarnings,stoneAlbedo,...info}=result;
+    const {raw,denoised,materialWarnings,vegetationLOD,...info}=result;
     // Reused sequence worlds share one diagnostic list in the manifest.
-    if(!sequence || !materialSource || info.convertMs || info.bvhMs) materialSource=id;
-    const diagnostics=materialSource===id ? {materialWarnings,stoneAlbedo} : {materialSource};
+    if(!sequence || !materialSource || info.worldRebuilt) materialSource=id;
+    const diagnostics=materialSource===id ? {materialWarnings,vegetationLOD} : {materialSource};
     const file=denoised ? (sequence?'frames/':'')+id+(info.timeout?'.partial.png':'.png') : null;
     const rawFile=raw ? id+'.raw.png' : undefined;
     const write=(file,url)=>fs.writeFileSync(path.join(dir,file),Buffer.from(url.split(',')[1],'base64'));
@@ -190,7 +194,8 @@ try {
     execFileSync('/opt/homebrew/bin/ffmpeg',['-v','error','-framerate',String(fps),'-i',path.join(frames,'%06d.png'),
       '-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',path.join(dir,'route.mp4')]);
     manifest.video='route.mp4';
-    fs.rmSync(frames,{recursive:true});
+    manifest.framesKept=keep==='1';
+    if(!manifest.framesKept) fs.rmSync(frames,{recursive:true});
   } else {
     for(const v of views) {
       try {
@@ -207,5 +212,6 @@ try {
 finally {
   try { await browser?.close(); } catch(e) { record(e); }
   if(fs.existsSync(dir)) flush();
+  console.log('输出目录',dir);
   if(manifest.errors.length) process.exitCode=1;
 }

@@ -13,8 +13,7 @@ const fall = {
 const spring = [1, 1, 1];
 function palette(type, season) {
   if (['generic', 'huai', 'yu', 'courtHuai', 'wutong', 'mulberry', 'outer'].includes(type)) {
-    if (season === 'spring') return [1.38, 1.27, 0.98];
-    if (season === 'summer') return [1.27, 1.16, 1.04];
+    if (season === 'summer') return [0.91, 0.96, 1.02];
   }
   if (season === 'spring') return spring;
   if (type === 'vines' && (season === 'winter' || season === 'autumn')) return [0.8, 1.08, 0.9]; // 愈冷逾苍翠

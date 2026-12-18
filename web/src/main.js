@@ -191,7 +191,7 @@ const TIMES = [
   // fogS: clear-air distance before the fog starts; bd: haze per metre for the distant layers (backdrop.js);
   // env: environment (sky) light multiplier; fill: an extra cool sky fill [colour, intensity] for the shadows
   // Keep ground bounce at its previous energy while increasing direct daylight.
-  { name: '昼', hdri: 'day', elev: 38, az: 40, sun: '#fff8ef', int: 9.8, bounceInt: 7.7, sky: 0.30, exp: 1.10, sat: 0.17, haze: 0.85, ground: '#5d5f63', cloud: 0.5,
+  { name: '昼', hdri: 'day', elev: 38, az: 40, sun: '#fff8ef', int: 9.8, bounceInt: 7.7, sky: 0.30, exp: 1.13, sat: 0.32, haze: 0.85, ground: '#5d5f63', cloud: 0.5,
     fogD: 0.000035, fogH: 0, fogS: 45, bd: 0.0012, env: 1.0, fill: ['#a8adb4', 0.16, '#636568'], water: ['#1c2a22', '#34483c'], grade: { sat: 0.96, vig: 0.085, grain: 0.02 } },
   { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffbf8f', int: 5.4, sky: 0.15, exp: 2.95, sat: 0.62, haze: 0.14, ground: '#5e5548', cloud: 0.6,
     fogD: 0.0010, fogH: 9, fogS: 155, bd: 0.0012, env: 0.48, fill: ['#928d87', 0.17], wk: 0.25,
@@ -253,7 +253,7 @@ function applyTime(i) {
     reflectionDirty = true; // discard any reflection captured before the HDRI finished loading
     // Keep the distant plain and skyline tied to the dome, independently of local scattering.
     const fogC = st.horizon.clone();
-    if (i === 0) fogC.setRGB(0.465, 0.485, 0.505);
+    if (i === 0) fogC.setRGB(0.448, 0.485, 0.532);
     // 元宵: the lamp smoke over the garden takes a faint warm glow
     if (t.yuanxiao) fogC.lerp(_c2.setRGB(1.0, 0.55, 0.3).multiplyScalar(dot3(fogC) * 1.4), 0.45);
     backdrop.userData.uniforms.uFog.value.copy(fogC);
@@ -1272,10 +1272,10 @@ composer.addPass(outputPass);
 // AgX output, graded luminance and shared derivative at each knot.
 const dayKnots = [
   [0.00, 0.000, 1.35],
-  [0.12, 0.142, 1.03],
-  [0.28, 0.309, 1.04],
-  [0.37, 0.402, 0.81],
-  [0.49, 0.465, 0.67],
+  [0.12, 0.126, 1.01],
+  [0.28, 0.307, 1.14],
+  [0.37, 0.418, 0.81],
+  [0.49, 0.475, 0.58],
   [0.59, 0.532, 1.06],
   [0.69, 0.752, 1.95],
   [0.75, 0.848, 1.13],
@@ -1479,8 +1479,9 @@ function renderReflection() {
   const shift = camera.position.distanceToSquared(reflLast.p);
   const turn = camera.quaternion.angleTo(reflLast.q);
   const changed = timeIdx !== reflLast.time || camera.fov !== reflLast.fov || reflectionDirty;
-  const need = water.visible && waterInView();
-  water.material.uniforms.uReflK.value = need ? 1 : 0;
+  const inView = water.visible && waterInView();
+  const need = inView || wetOn;
+  water.material.uniforms.uReflK.value = inView ? 1 : 0;
   if (!need) { reflLast.time = null; return; }
   const stable = shift < 1e-6 && turn < 1e-5;
   const night = TIMES[timeIdx].night;

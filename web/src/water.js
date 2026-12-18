@@ -428,28 +428,50 @@ export function buildWater(sunDir) {
           vec2 uv = vReflUv.xy / max(vReflUv.w, 0.001);
           vec2 edge = min(uv, 1.0 - uv);
           float rangeK = smoothstep(5.0,43.0,distance(vWorld,cameraPosition));
-          // Curved crests spaced 0.26–0.46 m apart. Fade frequencies before
-          // they alias and retain a smooth horizontal shear at grazing angles.
-          float radial = length(p-cameraPosition.xz);
-          float bend = 0.11*sin(dot(p,vec2(1.31,0.84))+uTime*0.67)
-                     + 0.07*sin(dot(p,vec2(-0.58,2.17))-uTime*0.51);
-          float fine = sin(13.66*(radial+bend)-uTime*3.2)*(1.0-smoothstep(0.065,0.21,footprint))
-                     + 0.58*sin(24.17*(radial-0.6*bend)+uTime*4.1)*(1.0-smoothstep(0.04,0.125,footprint));
-          vec2 screen = gl_FragCoord.xy;
-          float shear = sin(screen.y*0.67+1.5*sin(screen.x*0.036+uTime*0.46)+uTime*1.2)
-                      + 0.54*sin(screen.y*1.08-screen.x*0.052-uTime*1.7);
-          float ripple = mix(fine,shear,smoothstep(0.045,0.16,footprint));
-          vec2 shift = vec2(1.14*ripple,0.19*ripple) + 3.4*g;
-          if (uRain > 0.0) {
-            // Keep lamp cores connected across neighbouring scanlines.
-            shift = vec2(2.6, 4.0)*g + vec2(0.16, 0.08)*fine;
-          }
-          shift *= inversesqrt(1.0+dot(shift,shift));
+          // Range changes along the horizontal sightline. Use the screen-right
+          // projection for the other coordinate so it doesn't collapse to zero.
+          vec2 ray = p - cameraPosition.xz;
+          vec2 vdir = ray / max(length(ray), 0.001);
+          vec2 rightXZ = normalize(vec2(viewMatrix[0].x, viewMatrix[2].x));
+          vec2 waves = vec2(dot(ray,vdir), dot(ray,rightXZ) * 0.20);
           vec2 pixelUV = vec2(length(dFdx(uv)),length(dFdy(uv)));
           vec2 activeUV = pixelUV*smoothstep(vec2(0.0),vec2(0.045),edge)
                         * smoothstep(0.0,0.42,column)*(1.0-frozen);
-          vec2 ruv = uv + shift*mix(8.0,2.3,rangeK)*activeUV;
-          vec2 dy = vec2(0.0,activeUV.y*mix(1.15,0.55,rangeK));
+          vec2 shift, dy;
+          if (uRain > 0.0) {
+            float band = max(fwidth(waves.x), fwidth(waves.y));
+            float fineK = 1.0-smoothstep(0.35/1.5,0.35,band);
+            float broadK = 1.0-smoothstep(1.6/1.5,1.6,band);
+            vec2 drift = vec2(0.82,0.12)*uTime;
+            float broad = (2.0*vnoise((waves-drift*0.13)/1.6+17.3)-1.0)*broadK;
+            // Stagger ripples between neighbouring crests and bridge the octave gap.
+            float mid = (2.0*vnoise((waves-drift*0.17)/0.90+8.2)-1.0)
+                      * (1.0-smoothstep(0.90/1.5,0.90,band));
+            float fine = (2.0*vnoise((waves-drift*0.21)/0.35+vec2(0.42*mid,0.0))-1.0)*fineK;
+            // Keep lamp cores connected across neighbouring scanlines.
+            shift = vec2(2.6, 4.0)*g + vec2(0.16, 0.08)*fine;
+            shift *= inversesqrt(1.0+dot(shift,shift));
+            shift *= mix(8.0,2.3,rangeK);
+          } else {
+            // Crossfade fixed wavelengths as each crest shrinks from 3 to 1.5 px.
+            // Keep lateral cells short enough to break up reflected rails.
+            vec4 phase = (waves.x-0.14*uTime)/vec4(0.05,0.15,0.45,1.35);
+            vec4 resolved = 1.0-smoothstep(vec4(1.0/3.0),vec4(1.0/1.5),fwidth(phase));
+            float across = waves.y*5.0-0.025*uTime;
+            float fine = 2.0*vnoise(vec2(phase.x,across/0.10))-1.0;
+            float mid = 2.0*vnoise(vec2(phase.y,across/0.17)+8.2)-1.0;
+            float broad = 2.0*vnoise(vec2(phase.z,across/0.27)+17.3)-1.0;
+            float swell = 2.0*vnoise(vec2(phase.w,across/0.46)+31.7)-1.0;
+            float ripple = mix(swell*resolved.w,broad,resolved.z);
+            ripple = mix(mix(ripple,mid,resolved.y),fine,resolved.x);
+            float exposed = smoothstep(1.5,2.5,vBank)*(0.60+0.40*ruffle);
+            // Signed pixel displacement. Saturate only near the extremes.
+            float stretch = 2.2*ripple;
+            stretch *= exposed*mix(9.0,11.0,rangeK)*inversesqrt(1.0+stretch*stretch);
+            shift = vec2(0.19*swell*resolved.w,1.0)*stretch;
+            dy = vec2(0.0,activeUV.y*(0.7*exposed+0.28*abs(stretch)));
+          }
+          vec2 ruv = uv + shift*activeUV;
           vec3 mir;
           if (uRain > 0.0) {
             // Overlapping bilinear taps spread the reflection vertically at constant energy.
@@ -460,8 +482,15 @@ export function buildWater(sunDir) {
               mir += (mirrorAt(ruv+offset,sky)+mirrorAt(ruv-offset,sky)) * (0.24-0.06*float(i));
             }
           } else {
-            mir = mirrorAt(ruv,sky)*0.5
+            vec3 center = mirrorAt(ruv,sky);
+            mir = center*0.5
                 + (mirrorAt(ruv+dy,sky)+mirrorAt(ruv-dy,sky))*0.25;
+            if (uDayWater) {
+              // Spread part of the centre weight into vertical tails on long stretches.
+              float tail = 0.09*smoothstep(2.0,7.0,abs(shift.y));
+              vec2 outer = 1.5*dy;
+              mir += tail*(mirrorAt(ruv+outer,sky)+mirrorAt(ruv-outer,sky)-2.0*center);
+            }
           }
           refl = mix(refl, mir, uReflK);
         }
@@ -471,7 +500,13 @@ export function buildWater(sunDir) {
           vec3 background = uReflK > 0.0 ? uDayMirror : sky;
           float clearSky = 1.0-smoothstep(0.001,0.012,length(refl-background));
           refl += (skyG-background)*(0.02*clearSky/fr);
-          refl = mix(refl,vec3(dot(refl,vec3(0.2126,0.7152,0.0722))),0.13);
+          // Soften bright grey reflections in open water while retaining coloured railings.
+          float reflectedY = dot(refl,vec3(0.2126,0.7152,0.0722));
+          float neutral = 1.0-smoothstep(0.24,0.64,length(refl-vec3(reflectedY))/max(reflectedY,0.001));
+          float energy = reflectedY*fr;
+          float excess = max(energy-0.036,0.0);
+          refl = mix(refl,vec3(reflectedY),0.13);
+          refl *= 1.0-0.58*openWater*neutral*excess/max(energy,0.001);
         }
         if (uDuskWater || (uDayWater && uReflK < 0.5)) {
           if (uDuskWater) fr = mix(0.18,0.065,down);

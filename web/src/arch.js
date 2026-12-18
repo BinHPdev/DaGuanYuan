@@ -95,7 +95,7 @@ function shade(mat, key, uniforms, parts) {
       '#include <lights_physical_fragment>\nmaterial.specularColor *= ' + parts.specular + '; material.specularColorBlended *= ' + parts.specular + ';');
     const bounce = ['tile','rg','gz','timberEnds'].includes(key) ? ''
       : key === 'ptEave' ? eaveBounce : shadeBounce;
-    fs=fs.replace('#include <opaque_fragment>',(parts.finish || '')+bounce+'\n#include <opaque_fragment>');
+    fs=fs.replace('#include <opaque_fragment>',(parts.lacquer ? bounce+(parts.finish || '') : (parts.finish || '')+bounce)+'\n#include <opaque_fragment>');
     sh.fragmentShader = fs;
   };
   mat.customProgramCacheKey = () => 'aw' + key;
@@ -367,46 +367,58 @@ const pierBounce = daylightBounce(
 );
 // Compress strong direct reflections before AgX desaturates red lacquer.
 const redShoulder = `if(diffuseColor.r>2.0*diffuseColor.g) {
-  // Soften the red channel contrast in deep shade, fading out before the midtones.
-  float shadeK=1.0-smoothstep(0.018,0.085,outgoingLight.r);
-  outgoingLight.gb += outgoingLight.r*vec2(0.105,0.080)*shadeK;
-  float excess=max(0.0,outgoingLight.r-0.135);
-  outgoingLight *= (0.135+0.065*excess/(0.065+excess))/max(0.135,outgoingLight.r);
+  float r = outgoingLight.r;
+  float excess = max(0.0,r-0.108);
+  float shoulder = min(r,0.108)+0.088*excess/(0.088+excess);
+  // Bound neutral sky fill before AgX. Keep the warm channels in proportion in shade.
+  vec2 tint = mix(vec2(.205,.162),vec2(.107,.087),smoothstep(.055,.168,shoulder));
+  outgoingLight = shoulder*vec3(1.,mix(tint,clamp(outgoingLight.gb/max(r,.001),tint*.8,tint*1.2),.28));
 }`;
 
-// 油饰 (lacquered timber): low-saturation 朱/绿 over 地仗. Scanned peeling paint gives the wear mask,
-// grain normal and roughness. Column wear is strongest in the lowest 30 cm.
 const woodScan = texSet('arch/wood_peeling_paint_weathered');
 function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
   const greenColumn = key==='greenColumn', rail = key==='r';
+  const gallery = key==='gallery';
+  const gate = key.startsWith('gate'), leaf = key.startsWith('gateLeaf');
+  const green = greenColumn || key.endsWith('Green');
   const column = foot && paint && !rail;
-  // Apply wear after the lacquer shoulder so it cannot clip the gradient or bleach the ground.
   const wearFinish = `
-    float greyWear = dot(outgoingLight,vec3(0.22,0.71,0.07));
-    outgoingLight = mix(outgoingLight,vec3(greyWear),0.40*splash+0.16*max(fade,0.0));
-    outgoingLight *= (1.0+0.16*fade)*(1.0+0.25*splash)*(1.0-0.36*curl);
-    outgoingLight = mix(outgoingLight,greyWear*vec3(0.88,0.65,0.47),splash*mud);
-    vec3 ground = vec3(1.05,1.0,0.83)*(0.26*greyWear/(0.036+greyWear));
-    outgoingLight = mix(outgoingLight,ground,chip);`;
-  const greenFinish = `
-    if (diffuseColor.g>diffuseColor.r*1.12) {
-      float g = outgoingLight.g;
-      float excess = max(0.0,g-0.062);
-      g -= excess*excess/(0.047+excess);
-      outgoingLight = mix(outgoingLight*(g/max(0.0001,outgoingLight.g)),
-        g*vec3(0.60,1.0,0.64),0.79);
-    }`;
-  return shade(mat, 'lq' + foot + paint + (greenColumn?'green':rail?'rail':''), { uWd: { value: woodScan.map }, uWdN: { value: woodScan.normal } }, {
+    ${greenColumn ? '' : `
+    // Keep the palace lacquer calibration outside the Yihong enclosure.
+    float courtRed = float(all(lessThan(abs(wpW.xz-vec2(98.,76.)),vec2(20.,18.))));
+    outgoingLight *= mix(1.,.84,courtRed)*(1.+.19*(awN(vec2(wpW.x+wpW.z,wpW.y*1.42))-.5));
+    outgoingLight *= 1.-.37*smoothstep(.75,1.,vMapUv.y);`}
+    float greyWear = dot(outgoingLight,vec3(.22,.71,.07));
+    outgoingLight = mix(outgoingLight,.69*mix(outgoingLight,greyWear*vec3(1.24,1.,.83),.22),splash);
+    // Use the local, already weathered paint as the light meter. No ambient floor.
+    const vec3 wearY = vec3(.2126,.7152,.0722);
+    const vec3 earth = vec3(1.42,.94,.67);
+    float paintY = dot(outgoingLight,wearY);
+    float groundY = paintY*${greenColumn ? '1.73' : 'min(1.78,1.14+10.8*paintY)'};
+    float over = max(groundY-.075,0.);
+    groundY -= over*over/(.025+over);
+    vec3 exposedGround = groundY*earth/dot(earth,wearY);
+    outgoingLight = mix(outgoingLight,exposedGround,chip)*(1.-.26*curl);`;
+  const greenFinish = `{
+    float rawG = outgoingLight.g*${gate ? '1.24' : '.90'};
+    float excess = max(0.,rawG-${gate ? '.064' : '.047'});
+    float g = rawG-excess*excess/(${gate ? '.026' : '.024'}+excess);
+    outgoingLight = g*mix(vec3(.54,1.,.64),outgoingLight/max(.001,outgoingLight.g),.12);
+  }`;
+  return shade(mat, 'lq'+foot+paint+(gate || greenColumn || rail || gallery ? key : ''), { uWd: { value: woodScan.map }, uWdN: { value: woodScan.normal } }, {
+    lacquer: !!paint,
     specular: rail ? '0.035' : paint ? '0.09' : null,
-    finish: rail ? `if(diffuseColor.r>2.1*diffuseColor.g) {
-      float hot=max(0.0,outgoingLight.r-0.155);
-      outgoingLight *= (0.155+0.056*hot/(0.056+hot))/max(0.155,outgoingLight.r);
-      outgoingLight.gb += outgoingLight.r*vec2(0.032,0.038);
-    }` : column ? columnBounce + (greenColumn ? greenFinish : redShoulder) + wearFinish : paint ? redShoulder : null,
+    finish: paint ? (column || gallery ? columnBounce : '') + (green ? greenFinish : redShoulder)
+      + (gallery ? 'outgoingLight *= .84*(.94+.12*awN(vec2(wpW.x+wpW.z,wpW.y*1.42)));' : '')
+      + (column ? wearFinish : '') + (gate ? leaf ? `
+        outgoingLight *= boardTone * ${green ? 'vec3(1.05,1.18,1.17)' : 'vec3(1.)'};
+        outgoingLight = mix(outgoingLight,dot(outgoingLight,vec3(.21,.72,.07))*vec3(.75,.56,.39),silt*.88);
+      ` : green ? 'outgoingLight *= vec3(.91,1.03,1.01);' : 'outgoingLight *= .86;' : '') : null,
     common: `uniform sampler2D uWd, uWdN;
       vec3 awTpW(){ vec3 b = pow(abs(normalize(wnW)), vec3(4.0)); return b / (b.x + b.y + b.z); }`,
     map: `vec3 awTp = awTpW();
-    ${column ? 'float splash, fade, mud, chip, curl;' : ''}
+    ${leaf ? 'float boardTone, silt, bevel;' : ''}
+    ${column ? 'float splash, chip, curl;' : ''}
     {
       vec2 uX = vec2(wpW.y * 0.8, wpW.z * 1.6), uZ = vec2(wpW.y * 0.8, wpW.x * 1.6), uY = wpW.xz * 1.2;
       vec3 sd = texture2D(uWd, uX).rgb * awTp.x + texture2D(uWd, uY).rgb * awTp.y + texture2D(uWd, uZ).rgb * awTp.z;
@@ -431,29 +443,54 @@ function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
       paint=mix(paint,vec3(grey),0.10*exposed);
       paint=mix(paint,vec3(0.069,0.112,0.089)*0.32,exposed*(0.13+0.13*fb));` : ''}
       float bare = smoothstep(0.13,0.23,sl)*max(foot,0.5*sun)*${paint ? '0.38' : '0.0'};
-      diffuseColor.rgb = mix(paint,vec3(0.055,0.024,0.013),bare) * ${column ? '1.0' : '(1.0-0.35*foot)'};
-      ${column ? `// Two chips on each side of the shaft. Wrap the front pair across U=0.
-      float height = vMapUv.y*metres;
-      float wear = ${greenColumn ? '1.0' : '0.5'}*smoothstep(1.6,2.0,metres)*(1.0-awTp.y);
-      splash = wear*foot;
-      fade = wear*(2.0*vMapUv.y-1.0);
-      mud = smoothstep(0.69,0.87,awN(vec2((wpW.x+wpW.z)*85.0,wpW.y*76.0)));
-      float sector = floor(vMapUv.x*4.0);
-      float centerU = floor((sector+1.0)*0.5)*0.5 + mix(0.065,-0.075,mod(sector,2.0));
+      diffuseColor.rgb = mix(paint,paint*vec3(.76,.64,.55),bare) * ${column ? '1.0' : '(1.0-0.35*foot)'};
+      ${column ? `// Recover shaft dimensions from the UV Jacobian after batching.
       vec2 du = vec2(dFdx(vMapUv.x),dFdy(vMapUv.x));
       vec2 dv = vec2(dFdx(vMapUv.y),dFdy(vMapUv.y));
-      vec2 perp = vec2(dv.y,-dv.x);
-      float circumference = length(dFdx(wpW)*perp.x+dFdy(wpW)*perp.y)/max(abs(dot(du,perp)),1e-10);
-      vec2 axisXZ = wpW.xz-wnW.xz*circumference/6.2831853;
-      float centerY = mix(0.52,1.44,mod(sector,2.0))+0.34*awN(axisXZ+sector);
-      vec2 delta = vec2((vMapUv.x-centerU)*clamp(circumference,0.76,2.0),height-centerY);
-      float radius = 0.038+0.009*awH(vec2(sector,6.9));
-      float edge = length(delta*vec2(1.12,0.91))/radius+0.62*(awN(delta*99.0+sector)-0.5);
-      chip = wear*(1.0-smoothstep(0.88,1.04,edge));
-      curl = wear*(1.0-smoothstep(0.06,0.24,abs(edge-1.06)));` : ''}
+      float jac = max(abs(du.x*dv.y-du.y*dv.x),1e-9);
+      float shaftH = abs(dFdy(wpW.y)*du.x-dFdx(wpW.y)*du.y)/jac;
+      float height = vMapUv.y*shaftH;
+      float wear = smoothstep(1.6,2.,shaftH)*(1.-awTp.y);
+      float tide = .18*(awN(wpW.xz*9.)-.5)+.07*(fb-.5);
+      splash = wear*(1.-smoothstep(.60,.90,height-tide*max(0.,1.-abs(height-.75)/.15)));
+      vec3 tangentU = dFdx(wpW)*dv.y-dFdy(wpW)*dv.x;
+      float girth = max(.5,length(tangentU)/jac);
+      vec2 axisXZ = wpW.xz-normalize(wnW.xz+vec2(1e-6))*girth*.159155;
+      float seed = awH(floor(axisXZ*2.+.5));
+      // Stagger the second patch around the shaft, favouring the sunny side up high.
+      float row = step(.355,height);
+      float upper = row*step(.72,seed);
+      float centre = mix(.225+.02*seed,.48+.035*seed,row)+upper*(.28+.38*fract(seed*17.));
+      float phase = .24*(seed-.5)+row*mix(.26*fract(seed*13.)-.13,.44,step(.55,seed));
+      float along = (fract(vMapUv.x-phase+.5)-.5)*girth;
+      vec2 pt = vec2(along,height-centre);
+      float rag = .72*(awN(pt*54.+seed*11.)-.5)+.42*(awN(pt*127.+4.8)-.5);
+      float radius = .055+.015*fract(seed*19.+row*.37);
+      float halfH = .09+.018*fract(seed*23.+row*.61);
+      vec2 q = abs(vec2(pt.x+.11*pt.y,pt.y*radius/halfH));
+      float edge = max(q.x,q.y+.38*q.x)-radius*(1.+.65*rag);
+      float aa = clamp(.36*fwidth(edge),.002,.008);
+      float visible = wear*mix(1.,sun,upper);
+      chip = visible*(1.-smoothstep(-aa,aa,edge));
+      curl = visible*step(q.x,q.y+.38*q.x)*step(0.,pt.y)
+        *(1.-smoothstep(.003,.007,abs(edge*halfH/radius-.005)));` : ''}
+      ${gate ? leaf ? `
+      float board = 5.*vMapUv.x;
+      float dist = abs(fract(board+.5)-.5)*.236;
+      float aa = max(.0006,.118*fwidth(board));
+      float joint = (1.-smoothstep(.004-aa,.004+aa,dist))*min(1.,.006/aa);
+      bevel = joint*sign(fract(board+.5)-.5);
+      float fibre = awN(vec2(board*24.,wpW.y*1.7)+fb*.36);
+      boardTone = (.91+.17*vMapUv.y+.15*(fibre-.5)+.095*(awH(vec2(floor(board),2.))-.5))*(1.-.55*joint);
+      vec2 edgeM = min(vMapUv,1.-vMapUv)*vec2(1.18,metres);
+      boardTone *= mix(.86,1.,smoothstep(.09,.102,min(edgeM.x,edgeM.y)));
+      float splashTip = pow(max(0.,cos(4.4*board+fb)),12.);
+      float line = .27+.105*awN(vec2(board*1.3,3.2))+.045*(fibre-.5)+.14*splashTip;
+      silt = 1.-smoothstep(line-.045,line+.045,vMapUv.y*metres);
+      ` : '' : `
       float cr = abs(awF(vec2(wpW.y * 2.5, (wpW.x + wpW.z) * 7.0)) - 0.5);
       float crack = (1.0 - smoothstep(0.0, 0.014, cr)) * (0.3 + 0.7 * foot) * ${paint ? '1.0' : '0.4'};
-      diffuseColor.rgb *= 1.0 - crack * 0.6;
+      diffuseColor.rgb *= 1.0 - crack * 0.6;`}
       float top = awTp.y * step(0.0, wnW.y);
       ${rail ? `// On a rotated handrail U runs across the 78 mm section.
       vec2 dy = vec2(dFdx(wpW.y),dFdy(wpW.y));
@@ -476,6 +513,7 @@ function lacquerWeather(mat, { foot = 0, paint = 1, key = '' } = {}) {
       vec3 tx = texture2D(uWdN, vec2(wpW.y * 0.8, wpW.z * 1.6)).xyz * 2.0 - 1.0;
       vec3 tz = texture2D(uWdN, vec2(wpW.y * 0.8, wpW.x * 1.6)).xyz * 2.0 - 1.0;
       vec3 nW = inverseTransformDirection(normal, viewMatrix);
+      ${leaf ? 'nW += .16*bevel*cross(vec3(0.,1.,0.),wnW);' : ''}
       nW = normalize(nW + ${paint ? '0.018' : '0.35'} * (vec3(0.0, tx.x, tx.y) * awTp.x + vec3(tz.y, tz.x, 0.0) * awTp.z));
       normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
     }`,
@@ -715,6 +753,7 @@ export const MAT = {
     scale: 0.4, tint: '#c9c5bb', normalScale: 0.31, rough: 0.88, edge: true, key: 'm',
   }),
   wood: lacquerWeather(std({ ...woodPlain }), { paint: 0, key: 'w' }),
+  galleryRail: lacquerWeather(std({ ...lacquerRed, roughness: .6 }), { key: 'gallery' }),
   redRail: lacquerWeather(std({ ...lacquerRed, roughness: 0.77 }), { key: 'r', foot: 1 }),
   bamboo: std({ color: '#8a9a50' }),
   gold: std({ color: '#8c7444', metalness: 0.25, roughness: 0.6 }),
@@ -752,18 +791,21 @@ export const MAT = {
   frameRed: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { key: 'fr' }),
   frameGreen: lacquerWeather(std({ ...lacquerGreen, roughness: 0.6 }), { key: 'fg' }),
   frameWood: lacquerWeather(std({ ...woodPlain }), { paint: 0, key: 'fw' }),
-  zanWood: std({ color: '#745236' }),
-  zanFlower: std({ color: '#ae8853' }),
+  gateGreen: lacquerWeather(std({ ...lacquerGreen }), { key:'gateGreen' }),
+  gateRed: lacquerWeather(std({ ...lacquerRed }), { key:'gateRed' }),
+  gateLeafGreen: lacquerWeather(std({ ...lacquerGreen }), { key:'gateLeafGreen' }),
+  gateLeafRed: lacquerWeather(std({ ...lacquerRed }), { key:'gateLeafRed' }),
+  zanWood: std({ color: '#50331f' }),
+  zanFlower: std({ color: '#785739' }),
   doorStud: std({ color: '#8c7444', metalness: 0.4, roughness: 0.5 }),
 };
 for (const [k, m] of Object.entries(MAT)) if (m && m.isMaterial) m.name = k;
-// 冷白粉墙 (#dcdbe0 lit): the plaster scan is warm grey (linear mean ≈ 0.4), so it is mostly desaturated and
-// lifted to a lime-wash albedo of ≈ 0.6 with a faint blue cast; 返潮 and 雨痕 come from grime.
+// Warm limewash over the weathered plaster scan.
 MAT.wall = triplanarPBR(std({}), 'painted_plaster_wall', {
   scale: 0.3,
   grime: true,
   rough: 1.0,
-  scanDesat: 0.9,
+  scanDesat: 0.9, normalScale: .24,
   stain: 'arch/worn_mossy_plasterwall',
   key: 'cw',
 });
@@ -780,10 +822,27 @@ for (const mat of [MAT.brick,MAT.kanqiang,MAT.wall,
   MAT.hangLattice,MAT.hangLatticeGreen,MAT.hangLatticePlain,MAT.zanWood,MAT.zanFlower,MAT.floor,MAT.tiger]) {
   if (mat === MAT.brick) addBounce(mat, pierBounce, 'pierBounce');
   else if (mat === MAT.kanqiang) addBounce(mat, brickBounce, 'brickBounce');
-  else addBounce(mat, shadeBounce, 'bounce');
+  else if (mat === MAT.wall) addBounce(mat,shadeBounce+`{
+    // Keep lit limewash off the shoulder of the daylight grade.
+    float lit = smoothstep(.34,.67,dot(outgoingLight,vec3(.2126,.7152,.0722)));
+    outgoingLight *= 1.-.16*lit;
+    float limeY = dot(outgoingLight,vec3(.2126,.7152,.0722));
+    float excessY = max(0.,limeY-.92);
+    vec3 lime = outgoingLight*(1.-excessY*excessY/((.24+excessY)*max(limeY,.001)));
+    outgoingLight = mix(outgoingLight,mix(lime,dot(lime,vec3(.2126,.7152,.0722))*vec3(1.05,1.,.91),.84),westWall*lit);
+    outgoingLight *= mix(vec3(1.),vec3(.742,.673,.60),plasterDamp);
+  }`, 'limewash');
+  else if (mat===MAT.zanWood || mat===MAT.zanFlower) {
+    const flower = mat===MAT.zanFlower;
+    addBounce(mat,`{
+      float lightK = dot(outgoingLight,vec3(.21,.72,.07));
+      outgoingLight = vec3(.074,.041,.022)*${flower ? '1.24' : '1.'}
+        *smoothstep(0.,.027,lightK)*(.87+.24*smoothstep(.03,.27,lightK));
+    }`,flower?'petal':'zan');
+  } else addBounce(mat, shadeBounce, 'bounce');
 }
 for (const mat of [MAT.eave, MAT.eaveGreen]) addBounce(mat, eaveBounce, 'eaveBounce');
-MAT.wall.color.setRGB(1.36, 1.44, 1.76); MAT.wall.name = 'wall';
+MAT.wall.color.setRGB(1.045, 1.02125, 1.00225); MAT.wall.name = 'wall';
 // Lattice families by name for hall({ lattice }) — 步步锦, 灯笼框, 冰裂纹, 龟背锦, 万字.
 const LATTICE = {};
 export function latticeMat(pattern = 'bubujin', tone = 'red') { return latticeMat_(pattern, tone); }
@@ -2687,17 +2746,19 @@ export function gateHouse({
   r.position.y = h; g.add(r);
   if (plaque) addPlaque(g, plaque, { y: h - 0.42, z: d / 2 + 0.2, height: 0.56, width: w * 0.62, style: colMat === MAT.columnGreen ? 'wood' : 'lacquer' });
   // door frame, two leaves standing open with optional 门钉, four 门簪 on the lintel, 抱鼓石 at the jambs
-  const dw = Math.min(w - 0.6, 2.4), dh = h - 1.0, leafMat = colMat === MAT.columnGreen ? MAT.frameGreen : MAT.frameRed;
-  // Wrap the plaster wall ends at the gate opening in dressed grey brick.
+  const dw = Math.min(w - 0.6, 2.4), dh = h - 1.0, greenGate = colMat === MAT.columnGreen;
+  const leafMat = greenGate ? MAT.gateLeafGreen : MAT.gateLeafRed;
+  const frame = greenGate ? MAT.gateGreen : MAT.gateRed;
+  // Return the courtyard plaster into the opening.
   for (const sign of [-1,1])
-    g.add(at(box(0.32,h-0.4,0.62,MAT.brick),sign*(w/2+0.085),(h-0.4)/2,0));
-  g.add(at(box(dw + 0.3, 0.22, 0.3, leafMat), 0, dh + 0.11, 0)); // 中槛
+    g.add(at(box(0.32,h-0.4,0.62,MAT.wall),sign*(w/2+0.085),(h-0.4)/2,0));
+  g.add(at(box(dw + 0.3, 0.22, 0.3, frame), 0, dh + 0.11, 0)); // 中槛
   g.add(at(box(w, 0.18, 0.24, MAT.beam), 0, h - 0.09, 0));
   g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(dw, 0.6),
     colMat === MAT.columnGreen ? MAT.hangLatticeGreen : MAT.hangLattice), 0, dh + 0.52, 0));
   for (const sx of [-1, 1]) {
     const jamb = (w-dw)/2-0.07;
-    g.add(at(box(jamb,dh,0.3,leafMat),sx*(dw+jamb)/2,dh/2,0));
+    g.add(at(box(jamb,dh,0.3,frame),sx*(dw+jamb)/2,dh/2,0));
   }
   for (let k = 0; k < 4; k++) {
     const x = -dw*0.36+k*dw*0.24, y = dh+0.11;
@@ -2781,7 +2842,7 @@ export function moonGate({ w = 6, h = 3, r = 1.3, t = 0.5, mat = MAT.wall } = {}
 // 游廊: covered corridor along a polyline.
 export function corridor(
   points,
-  { crossing, w = 2.4, h = 2.8, colMat = MAT.columnGreen, roofMat = MAT.tile } = {}
+  { crossing, raised = false, w = 2.4, h = 2.8, colMat = MAT.columnGreen, roofMat = MAT.tile } = {}
 ) {
   // 绿柱灰顶的回廊 (86 版北京大观园)
   const g = new THREE.Group();
@@ -2791,8 +2852,8 @@ export function corridor(
     const len = Math.hypot(x1 - x0, z1 - z0),
       ang = Math.atan2(z1 - z0, x1 - x0);
     const seg = new THREE.Group();
-    const n = Math.max(1, Math.round(len / 3));
-    for (let k = 0; k <= n; k++)
+    const n = Math.max(1, Math.round(len / (raised ? 3.5 : 3)));
+    if (!raised) for (let k = 0; k <= n; k++)
       for (const s of [-1, 1])
         seg.add(at(cyl(0.12, h, colMat, 8), -len / 2 + (k / n) * len, h / 2 + 0.3, (s * w) / 2));
     const floor = at(box(len + 0.3, 0.3, w + 0.4, MAT.stone), 0, 0.15, 0);
@@ -2801,6 +2862,7 @@ export function corridor(
     seg.add(floor);
     for (const s of [-1, 1]) {
       seg.add(at(perBay(box(len, 0.3, 0.2, MAT.beam), n), 0, h + 0.15, (s * w) / 2));
+      if (raised) continue; // Flyway bays share geometry and follow the junctions below.
       // Leave a complete bay between posts for the crossing; retain both side benches.
       const bench = (start, end) => {
         if (end <= start) return;

@@ -1,4 +1,4 @@
-import { woodlandAt, crownDusk, crownDay, crownFog, CROWN_AIR } from './backdrop.js';
+import { woodlandAt, crownDusk, crownDay, crownFog, CROWN_AIR, CROWN_ALBEDO, CROWN_LIGHT, LEAF_SHADE } from './backdrop.js';
 import { plumTree, plumBlossoms } from './plum.js';
 import { route, arrivals } from './gardenRoute.js';
 import { paths } from './paths.js';
@@ -11,6 +11,26 @@ import L from './layout.json';
 import { heightAt, waterDepthMetric, polyDist, groundHeight, groundUniforms, CANOPY_GRID } from './terrain.js';
 import { leafTexture, foliageTexture } from './textures.js';
 import { triplanarPBR, wettable, wetUniform } from './pbr.js';
+
+// Keep these positions and targets in sync with loop/config.json.
+// Resolve 花径 after terrain flats have been registered (main.js viewFor, d=40).
+const EXTRA_SIGHTLINES = {
+  dicui: [[34,9,4],[20,1,-12]],
+  huajing() {
+    const {x,z,rot=0} = L.places.find(p => p.id === 'huajing');
+    const a = rot+0.35, ty = heightAt(x,z)+3;
+    const px = x+40*Math.sin(a), pz = z+40*Math.cos(a);
+    return [[px,Math.max(ty+22,heightAt(px,pz)+4),pz],[x,ty,z]];
+  },
+  lo_ouxiang: [[-6,1.32,-20],[-26,2.5,-36]],
+  lo_dicui: [[7.5,0.6,-3],[20,2.5,-16]],
+  lo_qinfang: [[20,0.72,81],[0,3.2,76]],
+  lo_bank: [[8,0.72,74],[13.4,0.62,65.4]],
+  neian_view: [[10,2.2,-50],[10,8,-116]],
+  w_willow: [[8,1.62,44],[4,2,20]],
+  w_pond_bank: [[14,1.62,0],[-26,2,-36]],
+  w_road_tree: [[40,1.62,112],[70,2,100]],
+};
 
 let seed = 12345;
 
@@ -168,7 +188,7 @@ function a2c(mat) { mat.alphaToCoverage = true; return mat; }
 // Compact each instance into exactly one level before world matrices update.
 const LODS = [];
 let lodCam = null;
-function lodSet(mats, near, far, dist, jit = [], middle = null, omitted = null) {
+function lodSet(mats, near, far, dist, jit = [], middle = null) {
   const P = mats.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
   const cols = jit.map(([dv, dh]) => mats.map(() => { if (!dv && !dh) return new THREE.Color(1, 1, 1); const v = 1 + (rnd() * 2 - 1) * dv, h = (rnd() * 2 - 1) * dh; return new THREE.Color(v * (1 + h), v * (1 + h * 0.25), v * (1 - h)); }));
   // Stable per-tree thresholds prevent a whole row switching together.
@@ -176,8 +196,6 @@ function lodSet(mats, near, far, dist, jit = [], middle = null, omitted = null) 
   const cuts = middle ? [dist, middle.end] : [dist];
   const stagger = middle && !middle.fixed;
   const d2 = P.map((_, i) => cuts.map(d => (d + (stagger ? (i * 0.618034 % 1) * 3 : 0)) ** 2));
-  // Keep the original variant, colour draws and LOD thresholds of surviving trees.
-  const indices = mats.map((_, i) => i).filter(i => !omitted?.has(mats[i]));
   const all = levels.flat();
   const capture = (im) => { const prev = im.onBeforeRender; im.onBeforeRender = function (r, sc, cam, geo, mat, grp) {
     if (mat === im.material && cam.isPerspectiveCamera && cam.position.y > 0) lodCam = cam; prev.call(this, r, sc, cam, geo, mat, grp); }; };
@@ -185,7 +203,7 @@ function lodSet(mats, near, far, dist, jit = [], middle = null, omitted = null) 
   const put = (list, idx, i) => list.forEach((im, k) => { im.setMatrixAt(idx, mats[i]); if (cols[k]) im.setColorAt(idx, cols[k][i]); });
   const update = (p, inView) => {
     const counts = levels.map(() => 0);
-    for (const i of indices) {
+    for (let i=0; i<P.length; i++) {
       if (inView && !inView(P[i])) continue;
       const distance = P[i].distanceToSquared(p);
       let level = 0;
@@ -323,7 +341,7 @@ function drawLeaf(g, len, wid, v0, curl = 0, fine = false) {
 
 // Broadleaf cluster: twigs with ovate leaves, denser toward the middle, irregular silhouette.
 const LEAF_TEX = {};
-// Near sprays use ten alternating shoots. The atlas proxies retain their smaller layout.
+// Overlapping shoots for the distant atlas.
 function leafSpray(g, palm=false, fine=false) {
   const twig = (x,y,u,v,w) => {
     g.strokeStyle = '#a59779'; g.lineWidth = w;
@@ -344,12 +362,70 @@ function leafSpray(g, palm=false, fine=false) {
   }
 }
 
-function broadleafTexture(kind='leaf') {
-  const key = ['palm','cluster','shrub'].includes(kind) ? kind : 'leaf';
+// A twig occupies one card. The lighter reverse faces are interleaved
+// within the spray so flipping a card cannot flash the entire cluster white.
+function drawTwig(g, kind) {
+  const palm = kind === 'palm', paired = kind === 'huai';
+  const xAt = y => 234 + (493-y)*0.105;
+  const line = (x,y,u,v,w) => {
+    g.strokeStyle = '#aa9871'; g.lineWidth = w;
+    g.beginPath(); g.moveTo(x,y); g.lineTo(u,v); g.stroke();
+  };
+  line(234,493,xAt(palm ? 158 : 96),palm ? 158 : 96,5);
+  const count = palm ? 5 : paired ? 18 : 16;
+  for (let i=0; i<count; i++) {
+    const side = i%2 ? 1 : -1;
+    const y = palm ? 440-i*70 : paired ? 454-44*Math.floor(i/2) : 455-i*23;
+    const reach = palm ? (i===4 ? 0 : R(54,88)) : paired ? R(5,12) : R(32,125);
+    const x = xAt(y)+side*reach, tip = y-reach*0.37;
+    line(xAt(y),y,x,tip, palm ? 4 : 2.5);
+    g.save(); g.translate(x,tip);
+    g.rotate(Math.PI + (palm && i===4 ? 0 : side*R(1.02,1.46)));
+    const len = palm ? R(138,162) : paired ? R(58,73) : R(59,70);
+    const back = (i+Math.floor(i/2))%2, v = R(198,242)*(1+0.08*back);
+    // The mask multiplies the olive vertex colour. Reduce its chroma around
+    // green in sRGB, using the red/green and blue/green ratios of the pigment.
+    const hue = R(-6,6);
+    const channel = (ratio, offset) => (v+offset)*(1-0.10*back)+v*0.10*back/ratio;
+    g.fillStyle = `rgb(${channel(0.83,hue)},${v},${channel(0.64,-hue)})`;
+    g.beginPath(); g.moveTo(0,0);
+    if (palm) {
+      for (const [a,b] of [[-.46,.22],[-.29,.33],[-.51,.68],[-.18,.59],[0,1],
+          [.17,.61],[.5,.72],[.29,.33],[.45,.21]]) g.lineTo(a*len,b*len);
+    } else {
+      const w = len*(paired ? 0.39 : 0.48);
+      g.bezierCurveTo(-w,len*.15,-w,len*.72,0,len);
+      g.bezierCurveTo(w,len*.69,w,len*.13,0,0);
+    }
+    g.closePath(); g.fill();
+    g.clip();
+    g.fillStyle='rgba(65,62,34,0.09)'; g.fillRect(-len,0,len,len);
+    line(0,0,0,len*.86,1.5);
+    if (palm) for (const side of [-1,1]) line(0,0,side*len*.46,len*.64,1.6);
+    g.restore();
+  }
+}
+
+function broadleafTexture(kind='leaf', bundled=false) {
+  const species = ['huai','palm','cluster','shrub'].includes(kind) ? kind : 'leaf';
+  const key = bundled ? species+'-bundle' : species;
   if (LEAF_TEX[key]) return LEAF_TEX[key];
-  const c = document.createElement('canvas'); c.width = c.height = 1024;
-  const g = c.getContext('2d'); g.scale(2,2);
-  if (key === 'cluster' || key === 'shrub') {
+  const proxy = key === 'cluster' || key === 'shrub';
+  const c = document.createElement('canvas'); c.width = c.height = proxy || bundled ? 1024 : 512;
+  const g = c.getContext('2d');
+  if (bundled) {
+    // Bake several twigs at the same physical leaf size as the outer layer.
+    // Stagger the shoot ends to avoid a hard boundary at the card edges.
+    const count = species === 'palm' ? 13 : 26;
+    for (let i=0; i<count; i++) {
+      const a = i*2.39996, r = Math.sqrt(i/count)*R(300,410);
+      const scale = R(0.83,0.97);
+      g.save(); g.translate(512+r*Math.cos(a),512+r*Math.sin(a));
+      g.rotate(a+R(0.6,2.6)); g.scale(scale,scale); g.translate(-256,-256);
+      drawTwig(g,species); g.restore();
+    }
+  } else if (proxy) {
+    g.scale(2,2);
     // Bake overlapping sprays into the distant proxy. Stagger the outer
     // shoots independently so the silhouette never follows a circular mask.
     const small = key === 'shrub';
@@ -363,8 +439,10 @@ function broadleafTexture(kind='leaf') {
       g.rotate(a+R(0.7,2.4)); g.scale(scale,scale); g.translate(-256,-256);
       leafSpray(g); g.restore();
     }
-  } else leafSpray(g,key === 'palm',true);
-  return LEAF_TEX[key] = bledTexture(c,{smooth:true});
+  } else {
+    drawTwig(g,key);
+  }
+  return LEAF_TEX[key] = bledTexture(c,{smooth:proxy || bundled, cutoff:0.35});
 }
 
 // Blossom cluster: small five-petal flowers in loose bunches on bare twigs.
@@ -615,10 +693,11 @@ function forkLimb(stem, sides, root, path, radius, widths, bark, gain) {
 // Physical twig size is independent of crown radius in the walking LOD.
 // A branch tip carries a cup of sprays. At distance each plane represents
 // a whole spray group, using a dense silhouette instead of individual twigs.
-function cards(r, color, x, y, z, sy, n, far=false, shrub=false, crown=false, centerY=y, profile=1, paired=false, shoots=null) {
-  const pos=[], normal=[], uv=[], tint=[], index=[], shadow=[], growth=[];
+function cards(r, color, x, y, z, sy, n, far=false, shrub=false, crown=false, centerY=y, profile=1, shoots=null, crownRadius=r, tier=null) {
+  const pos=[], normal=[], uv=[], tint=[], index=[], shadow=[];
   const base = new THREE.Color(color), up = new THREE.Vector3(0,1,0);
-  const groups = far ? n : Math.max(1,Math.round(n/7));
+  if (crown) base.lerp(new THREE.Color(0.086,0.128,0.050),0.84);
+  const groups = far || tier ? n : Math.max(1,Math.round(n/7));
   const phase = rnd()*6.28;
   const branch = Math.atan2(z,x);
   const forward = new THREE.Vector3(Math.cos(branch),0,Math.sin(branch));
@@ -627,7 +706,9 @@ function cards(r, color, x, y, z, sy, n, far=false, shrub=false, crown=false, ce
     const u = 2*(j+rnd())/groups-1, a = phase+j*2.39996+0.34*rnd();
     const d = Math.sqrt(1-u*u);
     const axis = new THREE.Vector3(d*Math.cos(a),u,d*Math.sin(a));
-    const reach = far ? 0.57+0.27*rnd() : (j%6===2 ? 0.32 : 0.52+0.39*rnd()) + 0.07*Math.sin(a*3+y);
+    const reach = far ? 0.57+0.27*rnd()
+      : tier ? (tier === 'mid' ? 0.26 : 0.51)+0.44*rnd()
+      : (j%6===2 ? 0.32 : 0.52+0.39*rnd()) + 0.07*Math.sin(a*3+y);
     const anchor = axis.clone().multiplyScalar(r*reach);
     // Stagger three overlapping shelves along the fork. The outer spur
     // is narrower and higher than the two shoulders.
@@ -641,16 +722,22 @@ function cards(r, color, x, y, z, sy, n, far=false, shrub=false, crown=false, ce
     }
     if (shoots && j === Math.floor((shoots.length+0.5)*groups/6))
       shoots.push(new THREE.Vector3(x+anchor.x,y+anchor.y*sy,z+anchor.z));
-    const count = far ? 1 : 5+Math.floor(5*rnd());
+    const count = far || tier ? 1 : 5+Math.floor(5*rnd());
     const hue = 0.12*rnd()-0.06;
     for (let i=0; i<count; i++) {
-      const theta = a+6.283*i/count, pitch = -0.21+1.16*rnd();
+      const theta = (tier ? phase+j*1.71 : a)+6.283*i/count, pitch = -0.21+1.16*rnd();
       const out = new THREE.Vector3(Math.cos(theta),pitch,Math.sin(theta)).addScaledVector(axis,0.62).normalize();
       const face = far ? axis.clone() : out.clone().lerp(up,0.22).normalize();
       if (far && crown) { face.y *= 0.58; face.normalize(); }
+      const radial = Math.hypot(x+anchor.x,y+anchor.y*sy-centerY,z+anchor.z)/crownRadius;
+      const fringe = crown && !far && radial >= 0.8;
+      if (fringe) face.lerp(new THREE.Vector3(x+anchor.x,axis.y,z+anchor.z).normalize(),
+        0.36+0.22*Math.sin(theta*13+phase)).normalize();
       const right = new THREE.Vector3().crossVectors(face,up).normalize();
       const along = new THREE.Vector3().crossVectors(right,face);
-      const span = far ? r*(1.12+0.31*rnd()) : shrub ? Math.min(0.61,r*1.1) : (paired ? 0.71 : 0.62)+0.105*rnd();
+      const span = far ? r*((tier ? 1.37 : 1.12)+0.31*rnd())
+        : shrub ? Math.min(0.61,r*1.1)
+        : (tier === 'mid' ? 1.12+0.22*rnd() : 0.49+0.06*rnd())*(fringe ? 0.6 : 1);
       const tip = anchor.clone().addScaledVector(out,far ? 0 : span*(0.31+0.14*Math.sin(theta*3+phase)));
       const light = out.clone().lerp(axis,far ? 0.84 : 0.32).normalize();
       const first = pos.length/3;
@@ -662,14 +749,16 @@ function cards(r, color, x, y, z, sy, n, far=false, shrub=false, crown=false, ce
         const dir = light.clone().addScaledVector(p.clone().sub(anchor),0.55).normalize();
         if (crown) {
           const whole = new THREE.Vector3(x+p.x,py-centerY+0.38*r,z+p.z).normalize();
-          growth.push(whole.x,whole.y,whole.z);
           dir.set(p.x,py-y+0.18*r,p.z).normalize().lerp(whole,0.5).normalize();
           dir.applyAxisAngle(right,Math.sin(theta*17.1+j*3.7+phase)*Math.PI/12);
         }
         normal.push(dir.x,dir.y,dir.z);
         const depth = 1-THREE.MathUtils.clamp((0.72*tip.length()+0.28*p.length())/r,0,1);
-        const lower = Math.max(-dir.y, sstep(0,1,(centerY-py)/r)*0.72);
-        shadow.push(Math.max(depth*(1-sstep(0.05,0.62,dir.y)),lower));
+        if (crown) {
+          const distance = Math.hypot(x+p.x,py-centerY,z+p.z)/crownRadius;
+          const exposed = THREE.MathUtils.clamp(distance*(1+0.23*dir.y),0,1);
+          shadow.push((0.35+0.65*exposed)*(dir.y<0 || py<centerY-0.35*crownRadius ? 0.7 : 1));
+        }
         const v = (0.94+0.12*rnd())*(shrub ? 1-0.48*Math.max(depth,sstep(0,0.7,(y-py)/r)) : 1);
         tint.push(base.r*v*(1+hue),base.g*v,base.b*v*(1-hue));
       }
@@ -680,7 +769,6 @@ function cards(r, color, x, y, z, sy, n, far=false, shrub=false, crown=false, ce
   for (const [key,data,size] of [['position',pos,3],['normal',normal,3],['uv',uv,2],['color',tint,3]]) {
     g.setAttribute(key,new THREE.Float32BufferAttribute(data,size));
   }
-  if (crown) g.setAttribute('aGrowth',new THREE.Float32BufferAttribute(growth,3));
   if (crown) g.setAttribute('aCrownAO',new THREE.Float32BufferAttribute(shadow,1));
   return g.setIndex(index);
 }
@@ -713,7 +801,7 @@ const SPEC = {
   plum: { fl: { kind: 'plum' } },
   // 成荫: broad, full crowns; layered foliage around the forks
   pine: { t: [2.85, 0.32, '#c4ae9c', 0.05], lobes: [[2.9, '#2f4c32', 0.4, 5.6, 0, 0.5], [2.5, '#36553a', -1.5, 4.6, 0.6, 0.5], [2.2, '#2a4630', 1.5, 6.6, -0.5, 0.5], [1.8, '#31503a', -0.2, 7.5, 0.2, 0.5], [2.2, '#2d4a33', 0.9, 4.2, 1.2, 0.45]], tex: 'needle', n: 40 },
-  huai: { t: [6.6, 0.51, '#b9ae9c', 0.08], tex: 'small', lobes: [
+  huai: { t: [6.6, 0.51, '#b9ae9c', 0.08], tex: 'huai', lobes: [
     [2.25, '#405434', 0.3, 13.6, -0.4, 1], [2.1, '#435632', 3.1, 11, 0.7, 0.86],
     [2.25, '#394e2f', -2.7, 10, 1.7, 0.82], [1.9, '#415432', -1.8, 11.8, -2.8, 0.94],
     [1.75, '#3d512f', 1.4, 9.1, -3.1, 0.72], [1.65, '#455833', 0.9, 11.9, 3.2, 0.83],
@@ -740,7 +828,7 @@ const SPEC = {
 // High forks in the narrow court behind the palace keep lateral limbs
 // above the rear eave. Normalise the spread in treeTemplate like other 槐.
 SPEC.courtHuai = {
-  t: [11.65, 0.48, '#b9ae9c', 0.012], tex: 'small',
+  t: [11.65, 0.48, '#b9ae9c', 0.012], tex: 'huai',
   lobes: [
     [2.15, '#435632', 0.15, 14.72, -0.3, 0.64],
     [2.02, '#405434', 2.74, 13.98, 0.8, 0.56],
@@ -896,6 +984,7 @@ function treeTemplate(sp, far = false, mid = false) {
     : source === SPEC.wutong ? 1.23 : paired ? 1.14 : 1;
   const centerY = (Math.max(...lobes.map(([r,,,y,,sy=1]) => y+r*sy))
     + Math.min(...lobes.map(([r,,,y,,sy=1]) => y-r*sy))) / 2;
+  const crownRadius = Math.max(...lobes.map(([r,,x,y,z]) => Math.hypot(x,y-centerY,z)+r));
   for (const [lr, col, x, y, z, sy = 1] of lobes) {
     // Flowering branches retain their individual launch heights.
     const leader = x === lobes[0][2] && z === lobes[0][4];
@@ -911,8 +1000,10 @@ function treeTemplate(sp, far = false, mid = false) {
     }
     const shoots = !sp.fl && !far && !mid ? [] : null;
     const n = broad ? Math.ceil(74 * lr * lr * sy) : Math.round(total / sp.lobes.length);
-    const count = far ? (sp.fl ? 10 : 14) : mid ? Math.ceil(n*0.42) : n;
-    const sprays = cards(lr,col,x,y,z,sy,count,far,false,true,centerY,profile,paired,shoots);
+    const tier = broad ? (far ? 'far' : mid ? 'mid' : 'near') : null;
+    const count = far ? (broad ? 9 : sp.fl ? 10 : 14)
+      : broad ? Math.ceil(n*(mid ? 0.24 : 2.1)) : mid ? Math.ceil(n*0.42) : n;
+    const sprays = cards(lr,col,x,y,z,sy,count,far,false,true,centerY,profile,shoots,crownRadius,tier);
     // Run the fine twigs into actual spray centres on the new shelves.
     if (shoots) for (const end of shoots) {
       const joint = tip.clone().lerp(end,0.47);
@@ -924,7 +1015,7 @@ function treeTemplate(sp, far = false, mid = false) {
       // planting stream so other species keep the same template seeds.
       const saved = seed;
       seed = seed * 48271 % 2147483647;
-      leaf.push(cards(lr*0.94,col,x*0.69,y-lr*0.43,z*0.69,sy,count,far,false,true,centerY,profile,true));
+      leaf.push(cards(lr*0.79,col,x*0.82,y-lr*0.31,z*0.82,sy,count,far,false,true,centerY,profile,null,crownRadius,tier));
       seed = saved;
     }
     if (sp === SPEC.peach) {
@@ -977,9 +1068,7 @@ function treeTemplate(sp, far = false, mid = false) {
 }
 // Apply the world-space limit after crown fitting, including instance scale.
 function fitLeafCards(geo, mats) {
-  // Even with shear, the 60-unit blade and 8-unit curl fit within
-  // (60+8)*0.89/512 = 0.1183 m.
-  const limit = 0.89 / Math.max(...mats.map(m => m.getMaxScaleOnAxis()));
+  const limit = 0.5499 / Math.max(...mats.map(m => m.getMaxScaleOnAxis()));
   const p = geo.attributes.position, corners = Array.from({length:4},()=>new THREE.Vector3());
   const center = new THREE.Vector3();
   for (let i=0;i<p.count;i+=4) {
@@ -1485,20 +1574,29 @@ function stationObstructions(buckets) {
     willow: 0.73 + CROWN.willow, mulberry: 3.4, osmanthus: 2.8, pear: 3.6,
     haitang: 3.6, peach: 3.5, apricot: 3, plum: 3, outer: 4.6, outerPine: 6
   };
+  const extra = Object.entries(EXTRA_SIGHTLINES).map(([id, entry]) => {
+    const [pos, aim] = typeof entry === 'function' ? entry() : entry;
+    const eye = new THREE.Vector3(...pos), end = new THREE.Vector3(...aim);
+    end.addScaledVector(end.clone().sub(eye).normalize(),10);
+    return {eye, line: id === 'w_road_tree' ? null : new THREE.Line3(eye,end)};
+  });
   const omitted = new Set(), centre = new THREE.Vector3(), nearest = new THREE.Vector3();
-  for (const type of LAND_TREE) {
-    for (const m of buckets[type] || []) {
+  for (const [type, list] of Object.entries(buckets)) {
+    if (!LAND_TREE.has(type) && !SPEC[type]?.shrub && !['banana','bamboo'].includes(type)) continue;
+    for (const m of list) {
       const e = m.elements, scale = Math.hypot(e[0], e[2]);
-      if (type === 'osmanthus' && centres[type] * e[5] < 2.5) continue; // low hedges
-      centre.set(0, centres[type], 0).applyMatrix4(m);
-      const clearance = (CROWN[type] ?? (type === 'outer' ? 4.8 : 4.2)) * scale + 1.5;
-      for (const line of corridors) {
-        line.closestPointToPoint(centre, true, nearest);
-        if (nearest.distanceToSquared(line.start) > 8 ** 2 && nearest.distanceToSquared(centre) < clearance ** 2) {
-          omitted.add(m);
-          break;
-        }
+      centre.set(0, centres[type] ?? (type === 'banana' ? 2 : 0.6), 0).applyMatrix4(m);
+      let radius = (CROWN[type] ?? (type === 'outer' ? 4.8 : type === 'outerPine' ? 4.2 : 1.2)) * scale;
+      if (type === 'bamboo') {
+        const h = bambooHeight(e[12],e[14]) * (1+0.35*(scale-0.8));
+        centre.y = e[13]+6*h;
+        radius = 4*h; // include bending culms and all three height variants
       }
+      const intersects = line => line.closestPointToPoint(centre,true,nearest)
+        .distanceToSquared(centre) < (radius+1.5)**2;
+      // Default lines start at the subject. Only its first 8 m are exempt.
+      if (extra.some(({eye,line}) => centre.distanceToSquared(eye) < (radius+6)**2 || (line && intersects(line))) ||
+          corridors.some(line => intersects(line) && nearest.distanceToSquared(line.start)>64)) omitted.add(m);
     }
   }
   return omitted;
@@ -1697,9 +1795,30 @@ export function buildFlora(requests, exclusions) {
     const d = waterDepthMetric(x,z);
     if (d < -1.5 && d > -3.8) banks.push([x,z,rnd()]);
   }
-  banks.sort((a,b)=>a[2]-b[2]);
-  for (const [x,z] of banks) if (okTree(x,z)) {
-    emit('willow',x,z,{scale:0.8+0.5*rnd(),pathBuffer:2.2});
+  // Reserve a flowering tree in the opening across the road, beside the grass slope.
+  if (onLand(58,108) && !blocked(58,108)) emit('peach',58,108,{scale:1.05});
+  // A high fork frames the road without closing the view to the peach.
+  const roadside = onLand(49,112) && !blocked(49,112) && emit('generic',49,112,{scale:0.95})
+    ? buckets.generic.at(-1) : null;
+  // Grow short rows along the contour, restarting at breaks for paths and landings.
+  const available = new Set(banks.filter(([x,z])=>okTree(x,z))
+    .sort((a,b)=>a[2]-b[2]));
+  for (const start of available) {
+    let point = start;
+    while (point) {
+      available.delete(point);
+      const [x,z] = point;
+      if (!emit('willow',x,z,{scale:0.8+0.5*rnd(),pathBuffer:2.2})) break;
+      point = null;
+      let best = Infinity;
+      for (const next of available) {
+        const dx = next[0]-x, dz = next[1]-z, d2 = dx*dx+dz*dz;
+        if (d2<36) { available.delete(next); continue; }
+        if (d2>64) continue;
+        const score = Math.abs(Math.sqrt(d2)-7)+Math.abs(waterDepthMetric(next[0],next[1])+2.4);
+        if (score<best) { best = score; point = next; }
+      }
+    }
   }
   // hills: pines and mixed woods
   for (const h of L.hills) {
@@ -1873,10 +1992,8 @@ export function buildFlora(requests, exclusions) {
   // The palace exclusion ends at -142, just eight metres from the wall.
   const palace = L.places.find(p => p.id === 'zhengdian');
   const hill = L.hills.find(p => p.id === 'zhushan');
-  // This courtyard is inside the compound's coarse 68 x 52 exclusion.
-  // Use surveyed slots between the rear eave (z=-123.64) and the path
-  // to 大观楼 (z=-127). Leave the other building exclusions in force.
-  for (const [dx, dz] of [[-9, -9.1], [-1, -8.85], [8, -9]]) {
+  // Flank the palace outside the central roofline, keeping other exclusions in force.
+  for (const [dx, dz] of [[-20, -9.1], [20, -9]]) {
     const x = palace.x + dx, z = palace.z + dz;
     if (!onLand(x, z) || exclusions.some(e => (e.x !== palace.x || e.z !== palace.z) &&
         Math.abs(x-e.x) < e.hw + 3 && Math.abs(z-e.z) < e.hd + 3)) continue;
@@ -1904,7 +2021,8 @@ export function buildFlora(requests, exclusions) {
   for (const type of ['huai', 'yu', 'courtHuai']) for (const m of buckets[type] || []) {
     const x = m.elements[12], z = m.elements[14], wave = Math.sin(x * 1.73 + z);
     const behind = Math.abs(x - palace.x) < 36 && z <= -145;
-    const height = type === 'courtHuai' ? 17.62 + 0.35 * wave : behind ? 17.59 + 0.40 * wave : 16.1 + 1.88 * wave;
+    const height = type === 'courtHuai' ? 13.62 + 0.16 * wave - (m.elements[13]+0.15)
+      : behind ? 17.59 + 0.40 * wave : 16.1 + 1.88 * wave;
     const radius = type === 'courtHuai' ? 4.32 + 0.22 * wave : behind ? 5.35 + 0.15 * wave : 4.85 + 0.63 * Math.cos(x + z * 0.73);
     const scale = Math.hypot(m.elements[0], m.elements[2]);
     m.scale(S.set(radius / (5.5 * scale), (height + 0.15) / (16.1 * scale), radius / (5.5 * scale)));
@@ -1921,11 +2039,39 @@ export function buildFlora(requests, exclusions) {
   seed = layoutSeed;
   // Final placement pass, after grove reservations and skyline scaling.
   const omitted = stationObstructions(buckets);
-  console.info('[flora] 站点视线走廊剔除', omitted.size, '株');
-  const planted = { ...buckets };
-  for (const type of LAND_TREE) {
-    if (buckets[type]) planted[type] = buckets[type].filter(m => !omitted.has(m));
+  // Count the same garden LAND_TREE population as before (2266, excluding outer belts).
+  const roads = [...paths,...L.paths,...walks];
+  const prune = [];
+  const understorey = new Set(['fern','privet','bramble','osmanthus']);
+  let count = 0;
+  for (const [type,list] of Object.entries(buckets)) {
+    const tree = LAND_TREE.has(type) && !type.startsWith('outer');
+    if (!tree && !understorey.has(type)) continue;
+    for (const m of list) {
+      if (omitted.has(m)) continue;
+      const e = m.elements, x = e[12], z = e[14];
+      let road = Infinity;
+      for (const path of roads) road = Math.min(road,polyDist(x,z,path));
+      if (understorey.has(type) && road < 2.5) omitted.add(m);
+      else if (tree) {
+        count++;
+        if (m === roadside || !['generic','pine','wutong','mulberry','osmanthus'].includes(type)) continue;
+        const shore = -waterDepthMetric(x,z);
+        const wall = exclusions.some(p => {
+          const offset = Math.max(Math.abs(x-p.x)-p.hw,Math.abs(z-p.z)-p.hd);
+          return offset>=0 && offset<3;
+        });
+        const score = (shore<12 ? 4 : 0)+(road<4 ? 3 : 0)+(wall ? 2 : 0)
+          + 0.5*Math.cos(x*0.36+z*0.22) + 0.3*e[5];
+        prune.push({m,score});
+      }
+    }
   }
+  prune.sort((a,b)=>b.score-a.score);
+  for (const {m} of prune.slice(0,Math.max(0,count-1804))) { omitted.add(m); count--; }
+  console.info('[flora] 园内乔木 2266 →',count,'株（含桂树，不含墙外林）');
+  const planted = {};
+  for (const [type,list] of Object.entries(buckets)) planted[type] = list.filter(m => !omitted.has(m));
   buildCanopyMap(planted);
 
   // Record flowering trees and flower beds for petals / butterflies.
@@ -1981,54 +2127,38 @@ export function buildFlora(requests, exclusions) {
     vertexColors: true, map, alphaToCoverage: true, alphaTest: 0.23, side: THREE.DoubleSide, roughness: 0.94, envMapIntensity: 0.32, ...extra,
   }), wind), { trans });
   const broadMat = (map, wind, level = 'near') => {
-    const near = level === 'near';
-    const mat = cardMat(map, wind);
+    const mat = cardMat(map, wind, { alphaTest: 0.35, envMapIntensity: 0.12 }, 0);
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat);
     mat.onBeforeCompile = (sh, renderer) => {
       compile.call(mat, sh, renderer);
-      sh.vertexShader = 'attribute float aCrownAO; attribute vec3 aGrowth; varying vec3 vGrowth; varying float vCrownAO;\n' + sh.vertexShader
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrownAO = aCrownAO; vGrowth = mat3(modelViewMatrix)*mat3(instanceMatrix)*aGrowth;');
-      sh.fragmentShader = bounceGLSL + 'varying vec3 vGrowth; varying float vCrownAO;\n' + sh.fragmentShader.replace('#include <aomap_fragment>', `
+      sh.vertexShader = 'attribute float aCrownAO; varying float vCrownAO;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrownAO = aCrownAO;');
+      sh.fragmentShader = 'varying float vCrownAO;\n' + sh.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          // Restore the mean loss from the sRGB twig mask, retaining seasonal tints.
+          if (uOuterDay) diffuseColor.rgb *= ${CROWN_ALBEDO}/vec3(0.056,0.084,0.033);`)
+        .replace('#include <aomap_fragment>', `
         #include <aomap_fragment>
-        float ao = 1.0 - smoothstep(0.26, 0.73, vCrownAO);
-        float upDot = (normal * mat3(viewMatrix)).y;
-        float crownLight = mix(0.50,1.0,ao);
-        float ambient = mix(0.52,1.0,ao);
-        reflectedLight.directDiffuse *= crownLight;
-        reflectedLight.indirectDiffuse *= ambient;
-        reflectedLight.directSpecular *= 0.24 * crownLight;
-        reflectedLight.indirectSpecular *= 0.24 * crownLight;
-        #if NUM_DIR_LIGHTS > 0
-          float sky = smoothstep(-0.04, 0.79, upDot);
-          float facingSun = smoothstep(-0.36,0.74,dot(normalize(vGrowth),directionalLights[0].direction));
-          float day = smoothstep(0.3, 6.0, directionalLights[0].color.g);
-          float aerialLeaf = uOuterDay ? smoothstep(8.0,20.0,cameraPosition.y) : 0.0;
-          float directional = 0.66+0.81*facingSun;
-          reflectedLight.directDiffuse *= mix(1.0,mix(directional,min(1.0,directional),aerialLeaf),day);
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * day * (1.0-aerialLeaf) * sky * ao * (0.65+2.82*facingSun);
-          leafBounce(reflectedLight.indirectDiffuse, reflectedLight.directDiffuse, diffuseColor.rgb, day, mix(0.006,0.031,ao));
-        #endif`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
-        #if NUM_DIR_LIGHTS > 0
-          if (aerialLeaf > 0.0) {
-            // Roll off only the sunlit shoulder before AgX compresses leaf chroma.
+        bool crownDaylight = uOuterDay;
+        float ao = vCrownAO;
+        ${CROWN_LIGHT}
+        reflectedLight.directSpecular *= 0.24*ao;
+        reflectedLight.indirectSpecular *= 0.24*ao;`)
+        .replace('#include <opaque_fragment>', `
+          if (uOuterDay) {
+            // Compress highlights while retaining per-leaf value and autumn tints.
             float g = outgoingLight.g;
-            float excess = max(g-0.095,0.0);
-            float green = min(g,0.095+excess/(1.0+excess/0.095));
-            vec3 oliveLeaf = min(outgoingLight,green*vec3(0.70,1.0,0.22));
-            outgoingLight = mix(outgoingLight,oliveLeaf,aerialLeaf*smoothstep(0.042,0.115,g));
+            float value = 0.038 + 0.255*g/(0.160+g);
+            float olive = smoothstep(0.98,1.22,diffuseColor.g/max(0.001,diffuseColor.r));
+            vec3 pigment = vec3(clamp(diffuseColor.r/max(diffuseColor.g,0.001),0.58,0.79),
+              1.0,mix(0.36,0.19,smoothstep(0.06,0.17,value)));
+            // Keep the highlight curve off the occluded inner shoots.
+            vec3 lit = max(vec3(0.023,0.032,0.018),mix(outgoingLight,
+              value*mix(pigment,outgoingLight/max(g,0.001),0.12),olive));
+            vec3 core = vec3(0.013,0.022,0.006)*(0.86+0.28*g/(0.08+g));
+            outgoingLight = mix(core,lit,smoothstep(0.39,0.66,ao));
           }
-          ${near ? `
-          float closeLeaf = day*(1.0-smoothstep(8.0,18.0,length(vViewPosition)));
-          float highEye = smoothstep(8.0,15.0,cameraPosition.y);
-          vec3 localLeaf = outgoingLight * mix(0.54,0.38,highEye);
-          float value = localLeaf.g;
-          float ceilingG = mix(0.112,0.079,highEye)*crownLight;
-          localLeaf *= ceilingG / max(ceilingG,0.62*ceilingG+0.84*value);
-          if (!gl_FrontFacing) localLeaf = mix(localLeaf,vec3(localLeaf.g),0.18)*1.075;
-          outgoingLight = mix(outgoingLight,localLeaf,closeLeaf);` : ''}
-        #endif
-        #include <opaque_fragment>`);
+          #include <opaque_fragment>`);
     };
     mat.customProgramCacheKey = () => key() + '|crown' + level;
     return mat;
@@ -2046,7 +2176,8 @@ export function buildFlora(requests, exclusions) {
     group.add(im);
     return im;
   };
-  for (const [type, mats] of Object.entries(buckets)) {
+  for (const [type, mats] of Object.entries(planted)) {
+    if (!mats.length) continue;
     if (type === 'willow') {
       // One batch per variant across the garden.
       const NV = 3, parts = Array.from({ length: NV }, (_, v) => mats.filter((_, i) => i % NV === v));
@@ -2068,7 +2199,7 @@ export function buildFlora(requests, exclusions) {
         fadeNearLeaves(wm,twigWind);
         fadeNearLeaves(sn);
         fadeNearLeaves(wn, twigWind);
-        lodSet(part, [sn, wn], [sf, wf], 14, [[0.08, 0.05], [0, 0]], {meshes:[sm,wm],end:45,fixed:true}, omitted);
+        lodSet(part, [sn, wn], [sf, wf], 14, [[0.08, 0.05], [0, 0]], {meshes:[sm,wm],end:45,fixed:true});
       }
     } else if (SPEC[type]) {
       const sp = SPEC[type], outer = type === 'outer' || type === 'outerPine';
@@ -2088,7 +2219,10 @@ export function buildFlora(requests, exclusions) {
       if (type !== 'outerPine' && type !== 'plum' && type !== 'haitang') {
         const wood = barkMat(type,WIND[type]), distant = farBarkMat(type,WIND[type]);
         const leaves = broadMat(texFor(tpl.tex), WIND[type]);
-        const midLeaves = broadMat(texFor(tpl.tex), WIND[type], 'mid');
+        // Keep a layer of overlapping shoots inside the near crown. At middle
+        // distances this layer carries the silhouette on its own.
+        const layered = !sp.fl && sp.tex !== 'needle' && !outer;
+        const midLeaves = broadMat(layered ? broadleafTexture(tpl.tex,true) : texFor(tpl.tex), WIND[type], 'mid');
         const farLeaves = broadMat(broadleafTexture('cluster'), WIND[type], 'far');
         const flowers = sp.fl && cardMat(blossomTexture(type), WIND[type]);
         const level = (partMats, model, suffix, bark, foliage) => {
@@ -2104,18 +2238,20 @@ export function buildFlora(requests, exclusions) {
           const near = v ? treeTemplate(model) : tpl;
           fitLeafCards(near.leaf,part);
           const low = treeTemplate(model,true), mid = treeTemplate(model,false,true);
-          lodSet(part,level(part,near,'',wood,leaves),level(part,low,'-far',distant,farLeaves),24,
-            [[0,0],[0.19,0.13],[0.05,0.02]], {meshes:level(part,mid,'-mid',distant,midLeaves),end:60}, omitted);
+          const close = level(part,near,'',wood,leaves);
+          if (layered) close.push(add(mid.leaf,midLeaves,part,{name:type+'-leaf-mid',snow:0.55}));
+          lodSet(part,close,level(part,low,'-far',distant,farLeaves),24,
+            [[0,0],[0.07,0.045],[0.05,0.02]], {meshes:level(part,mid,'-mid',distant,midLeaves),end:60});
         }
         // Preserve the two colour draws per omitted instance for later templates.
         if (outer) for (let i=0; i<2*skippedOuter[type]; i++) rnd();
         continue;
       }
-      const fixed = outer ? mats : planted[type];
+      const fixed = mats;
       if (type === 'haitang') fitLeafCards(tpl.leaf,fixed);
       const trunkMesh = add(tpl.wood, outer ? farBarkMat(type, WIND[type]) : barkMat(type, WIND[type]), fixed, { snow: type === 'plum' ? 1 : 0.7, name: type + '-wood' });
       const leafMesh = tpl.leaf && add(tpl.leaf, broadMat(outer ? broadleafTexture('cluster') : texFor(tpl.tex), WIND[type], outer ? 'far' : 'near'), fixed, { jitter: outer ? 0 : 0.08, snow: 0.55, name: type + '-leaf' });
-      if (outer) lodSet(fixed, [], [trunkMesh, leafMesh], 0, [[0, 0], [0.08, 0.04]], null, omitted);
+      if (outer) lodSet(fixed, [], [trunkMesh, leafMesh], 0, [[0, 0], [0.08, 0.04]]);
       if (outer) for (let i=0; i<2*skippedOuter[type]; i++) rnd();
       if (tpl.flower) {
         const plum = type === 'plum';
@@ -2145,8 +2281,8 @@ export function buildFlora(requests, exclusions) {
       add(geo, mat, mats, { shadow: LAND_TREE.has(type), name: type });
     }
   }
-  if (buckets.bamboo) group.add(...bambooMeshes(buckets.bamboo));
-  if (buckets.banana) group.add(cardMesh(buckets.banana, 'banana'), bananaStemMesh(buckets.banana));
+  if (planted.bamboo?.length) group.add(...bambooMeshes(planted.bamboo));
+  if (planted.banana?.length) group.add(cardMesh(planted.banana, 'banana'), bananaStemMesh(planted.banana));
   // 芦苇: in snow the plumes frost over on every face (荻芦夜雪)
   if (buckets.reed) { const rm = cardMesh(buckets.reed, 'reed'); rm.userData.snowAmt = 0.6; rm.userData.snowAll = true; group.add(rm); }
   if (buckets.lotus) {
@@ -2173,8 +2309,10 @@ export function buildFlora(requests, exclusions) {
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat);
     const flower = mesh.name.includes('-flower');
     const shrub = SPEC[mesh.name.split('-')[0]]?.shrub && !flower;
+    const willow = mesh.name.startsWith('willow-');
+    const bamboo = mesh.name.startsWith('bamboo-');
     const pale = mesh.name.startsWith('reed-') || flower;
-    mat.customProgramCacheKey = () => key() + '|crownRim' + flower + pale + Boolean(shrub);
+    mat.customProgramCacheKey = () => key() + '|crownRim' + flower + pale + Boolean(shrub) + willow + bamboo;
     mat.onBeforeCompile = (sh, renderer) => {
       compile.call(mat, sh, renderer);
       // Use the same optical path for adjacent trees across the wall.
@@ -2191,7 +2329,7 @@ export function buildFlora(requests, exclusions) {
             }
           #endif`);
       sh.uniforms.uCrownDusk = crownDusk;
-      sh.fragmentShader = 'uniform bool uCrownDusk;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
+      sh.fragmentShader = LEAF_SHADE + 'uniform bool uCrownDusk;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
         if (uCrownDusk) {
           vec3 olive = mix(vec3(0.0066,0.0105,0.0034),vec3(0.012,0.019,0.006),
             smoothstep(0.025,0.19,diffuseColor.g));
@@ -2205,6 +2343,9 @@ export function buildFlora(requests, exclusions) {
         ${shrub ? `if (!uCrownDusk) {
           float value = min(gl_FragColor.g, diffuseColor.g*1.05);
           gl_FragColor.rgb = value * vec3(clamp(diffuseColor.r/max(diffuseColor.g,0.001),0.59,0.76),1.0,0.235);
+        }` : ''}
+        ${!pale ? `if (uOuterDay) {
+          gl_FragColor.rgb = shadeLeaf(gl_FragColor.rgb,${willow ? '0.12' : bamboo ? '0.10' : '0.0'});
         }` : ''}
         ${flower ? `if (!uCrownDusk) gl_FragColor.rgb = min(gl_FragColor.rgb*vec3(0.69,0.58,0.53),vec3(0.54,0.45,0.39));` : ''}
         ${pale ? `
@@ -2241,7 +2382,7 @@ function bambooTemplate(v) {
   // node heights: short internodes at the base, ~38 cm mid-culm, a little shorter near the top
   const ys = [-0.3, 0]; let y = 0;
   while (y < H - 0.1) { const t = y / H; y += Math.max(0.18, 0.2 + 0.18 * Math.sin(Math.min(1, t * 1.8) * Math.PI / 2) - 0.08 * Math.max(0, t - 0.7) / 0.3 + (rnd() - 0.5) * 0.04); ys.push(Math.min(y, H)); }
-  const cLow = new THREE.Color('#5d6b3e'), cMid = new THREE.Color('#657641'), cTop = new THREE.Color('#6f8048'), cc = new THREE.Color();
+  const cLow = new THREE.Color('#56653f'), cMid = new THREE.Color('#5f6f45'), cTop = new THREE.Color('#687950'), cc = new THREE.Color();
   const tint = (t) => (t < 0.45 ? cc.copy(cLow).lerp(cMid, sstep(0.0, 0.45, t)) : cc.copy(cMid).lerp(cTop, sstep(0.45, 1, t)));
   const G = () => ({ pos: [], nrm: [], uv: [], col: [], at: [], idx: [] });
   // culm tube through the given node rings (one ring per node near, every few nodes far)
@@ -2357,6 +2498,7 @@ function bambooTemplate(v) {
 function culmMaterial() {
   const mat = new THREE.MeshStandardMaterial({ map: culmTexture(), vertexColors: true, roughness: 0.97, envMapIntensity: 0.08, alphaToCoverage:true });
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uCulmDay = crownDay;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aT; varying float vT; varying float vSeed; varying vec3 vCulmAxis;')
       .replace('#include <uv_vertex>', `#include <uv_vertex>
@@ -2370,7 +2512,7 @@ function culmMaterial() {
         #endif`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying float vT; varying float vSeed; varying vec3 vCulmAxis;
+        uniform bool uCulmDay; varying float vT; varying float vSeed; varying vec3 vCulmAxis;
         float cuH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float cuN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
           return mix(mix(cuH(i), cuH(i+vec2(1,0)), f.x), mix(cuH(i+vec2(0,1)), cuH(i+vec2(1,1)), f.x), f.y); }`)
@@ -2392,7 +2534,10 @@ function culmMaterial() {
       .replace('#include <opaque_fragment>', `
         // Bound daylight gain while retaining the node and longitudinal grain.
         float gain = totalDiffuse.g / max(0.001,diffuseColor.g);
-        outgoingLight = diffuseColor.rgb * vec3(0.97,1.0,0.75) * (1.38*gain/(gain+0.65));
+        float node = abs(fract(vMapUv.y+0.5)-0.5);
+        float ring = vT < 0.0 ? 1.0 : mix(0.62,1.0,smoothstep(0.01,0.045,node));
+        float gray = dot(diffuseColor.rgb,vec3(0.2126,0.7152,0.0722));
+        outgoingLight = mix(diffuseColor.rgb,vec3(gray),uCulmDay ? 0.4475 : 0.35)*ring*(1.10*gain/(gain+0.65));
         #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'bamboo-culm';
@@ -2400,10 +2545,11 @@ function culmMaterial() {
 }
 // Leaf sprays thin out with distance (each survivor grows to keep the canopy's coverage).
 function bambooLeafMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ map: bambooLeafTexture(), color: 0x698348, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.7, envMapIntensity: 0.6 });
+  const mat = new THREE.MeshStandardMaterial({ map: bambooLeafTexture(), color: 0x5c7448, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.7, envMapIntensity: 0.6 });
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBambooDay = crownDay;
     sh.uniforms.uBambooWet = wetUniform;
-    sh.fragmentShader = 'uniform float uBambooWet;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform bool uBambooDay; uniform float uBambooWet;\n' + sh.fragmentShader
       .replace('#include <opaque_fragment>', `
         vec3 dryLeaf = outgoingLight * vec3(1.02, 0.85, 1.0);
         dryLeaf.g *= 1.17;
@@ -2418,6 +2564,10 @@ function bambooLeafMaterial() {
         #endif
         outgoingLight = mix(dryLeaf,
           totalDiffuse * vec3(0.82, 1.14, 0.68) + totalSpecular * vec3(0.22, 0.32, 0.20), uBambooWet);
+        if (uBambooDay) {
+          float grey = dot(outgoingLight,vec3(0.2126,0.7152,0.0722));
+          outgoingLight = min(mix(outgoingLight,vec3(grey),0.15),vec3(0.121,0.174,0.056));
+        }
         #include <opaque_fragment>`);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aC; attribute float aK;')
@@ -2628,14 +2778,14 @@ function lotusTexture() {
     rg.addColorStop(0, dark ? 'rgba(30,48,36,0.16)' : 'rgba(150,165,120,0.12)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = rg; g.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
-  // 20 main veins that fork twice toward the rim
+  // 14 main veins that fork twice toward the rim
   const vein = (x0, y0, a, len, w, depth) => {
     const x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len;
     g.strokeStyle = `rgba(144,179,105,${0.55 - depth * 0.15})`; g.lineWidth = w;
     g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo((x0 + x1) / 2 + Math.cos(a + 1.57) * len * 0.05, (y0 + y1) / 2 + Math.sin(a + 1.57) * len * 0.05, x1, y1); g.stroke();
     if (depth < 2) for (const s of [-1, 1]) vein(x1, y1, a + s * R(0.12, 0.22), len * 0.55, w * 0.6, depth + 1);
   };
-  for (let k = 0; k < 20; k++) vein(C, C, (k / 20) * Math.PI * 2 + R(-0.04, 0.04), Rr * 0.55, 2.6, 0);
+  for (let k = 0; k < 14; k++) vein(C, C, (k / 14) * Math.PI * 2 + R(-0.04, 0.04), Rr * 0.55, 2.6, 0);
   g.fillStyle = 'rgba(47,73,32,0.96)'; g.beginPath(); g.arc(C, C, 9, 0, 7); g.fill();
   // fine waxy speckle (lotus leaves are micro-rough, not glossy)
   for (let i = 0; i < 1600; i++) { g.fillStyle = `rgba(210,220,200,${Math.random() * 0.07})`; g.fillRect(Math.random() * 512, Math.random() * 512, 2, 2); }
@@ -2695,15 +2845,39 @@ function lotusLeafMaterial(map = lotusTexture(), vertexColors = false) {
     side: THREE.DoubleSide, envMapIntensity: 0.10,
   });
   mat.onBeforeCompile = sh => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
-      // Preserve the map's radial veins and the instance/age tints. Limit
-      // the sun response without lifting shadows or adding white sky glare.
+    sh.uniforms.uLotusDay = crownDay;
+    sh.fragmentShader = LEAF_SHADE + 'uniform bool uLotusDay;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', `
+      // Preserve radial veins and the instance/age tints under the wax layer.
       float gain = totalDiffuse.g / max(diffuseColor.g,0.001);
       outgoingLight = diffuseColor.rgb * (1.25*gain/(gain+0.73));
-      if (!gl_FrontFacing) outgoingLight *= 0.055;
+      vec2 uvLeaf = vMapUv-0.5;
+      float rLeaf = length(uvLeaf)*2.0;
+      float rim = smoothstep(0.76,0.98,rLeaf);
+      float vein = cos(14.0*atan(uvLeaf.y,uvLeaf.x+0.00001))*smoothstep(0.05,0.22,rLeaf);
+      outgoingLight *= 1.0+0.08*vein;
+      #if NUM_DIR_LIGHTS > 0
+        float sun = smoothstep(0.3,6.0,directionalLights[0].color.g);
+        outgoingLight += rim*sun*vec3(0.026,0.019,0.004)*abs(dot(normal,directionalLights[0].direction));
+        if (gl_FrontFacing && uLotusDay) {
+          float grazing = 1.0-clamp(dot(normal,normalize(vViewPosition)),0.0,1.0);
+          float wax = 0.05*grazing*grazing*grazing*smoothstep(0.45,0.85,grazing);
+          vec3 leaf = outgoingLight*vec3(1.48,1.66,0.88);
+          float grey = dot(leaf,vec3(0.2126,0.7152,0.0722));
+          leaf = mix(leaf,vec3(grey),0.10);
+          leaf *= 1.0+0.18*(1.0-smoothstep(0.06,0.18,grey));
+          vec3 skylight = vec3(0.171,0.215,0.226)*(1.0-0.34*smoothstep(1.1,3.4,gain));
+          outgoingLight = mix(leaf,skylight,wax);
+        }
+        if (!gl_FrontFacing) {
+          vec3 back = outgoingLight*0.45;
+          vec3 greyGreen = vec3(0.60,0.66,0.50)*max(back.g,0.13*sun);
+          outgoingLight = max(mix(back,greyGreen,0.5),(uLotusDay ? 1.0 : sun)*vec3(0.048,0.065,0.032));
+        }
+      #endif
+      if (uLotusDay) outgoingLight = shadeLeaf(outgoingLight,0.0);
       #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'lotus-leaf3';
+  mat.customProgramCacheKey = () => 'lotus-leaf4';
   return windify(mat, WIND.lotus);
 }
 // Add finer winter shoots at the existing forks. Built lazily once.
@@ -2871,7 +3045,7 @@ function lotusMeshes(beds, blocked) {
     // The colour array is indexed by original placement before LOD compaction.
     lodSet(list, [near], far, 36, tint ? [tint] : []);
   };
-  const green = [0.15, 0.07];
+  const green = [0.06, 0.025];
   // Compensate for the green vein map in linear RGB. Share the same
   // geometry at both ages, using only vertex colour for patchy dry rims.
   const dry = new THREE.Color('#7d734a');

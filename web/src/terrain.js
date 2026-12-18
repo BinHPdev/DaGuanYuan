@@ -848,7 +848,7 @@ export function buildTerrain() {
         lawn *= mix(vec3(0.88,1.0,1.15),vec3(1.13,1.0,0.85),smoothstep(0.25,0.75,n9));
         earth = mix(earth, vec3(0.090,0.065,0.036)*litter, 0.50);
         if (uGroundDay) {
-          lawn = mix(lawn, vec3(dot(lawn, vec3(0.2126,0.7152,0.0722))), 0.14);
+          lawn *= vec3(0.88,0.90,0.78);
           earth *= 1.12;
         }
         vec3 dampGrass = mix(velvet*1.45,lawn*vec3(0.78,0.91,0.80),0.65);

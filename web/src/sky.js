@@ -159,18 +159,29 @@ export function createSky(renderer) {
           // atan jumps by one turn. Wrap only its derivatives, keeping repeat filtering across U=0.
           vec2 dx = dFdx(uv), dy = dFdy(uv);
           dx.x -= floor(dx.x + 0.5); dy.x -= floor(dy.x + 0.5);
-          float detail = uDay ? smoothstep(0.0, 0.25, d.y) : 1.0;
+          float detail = uDay ? smoothstep(0.0, 0.20, d.y) : 1.0;
           float footprint = exp2(4.5 * (1.0 - detail));
-          vec3 s = textureGrad(tSky, uv, dx * footprint, dy * footprint).rgb;
+          vec3 s = uDay ? textureLod(tSky, uv, max(2.0, log2(footprint))).rgb
+                        : textureGrad(tSky, uv, dx * footprint, dy * footprint).rgb;
           const vec3 weights = vec3(0.2126, 0.7152, 0.0722);
           s *= uGain;
           float l = dot(s, weights);
           if (uDay) {
             // Soft overcast. Fade local cloud contrast along with angular detail.
             float broad = dot(textureLod(tSky, uv, 6.0).rgb * uGain, weights);
-            float cloud = 0.475 + 0.16 * (l - 0.48) + 1.25 * detail * (l - broad);
-            vec3 tint = s - vec3(l);
-            c = clamp(vec3(clamp(cloud, 0.345, 0.72)) + tint * uSat, 0.19, 0.96);
+            // Boost cloud groups without amplifying the finest HDRI texture.
+            float groupL = dot(textureLod(tSky, uv, max(3.5, log2(footprint))).rgb * uGain, weights);
+            float cloud = 0.47 + 0.36 * (l - 0.50) + 1.08 * detail * (l - broad)
+                        + 0.36 * detail * (groupL - broad)
+                        - 0.035 * smoothstep(0.32, 1.0, d.y);
+            // Round off both tails before the steep part of the daylight grade.
+            float delta = cloud - 0.47;
+            float span = delta < 0.0 ? 0.081 : 0.20;
+            cloud = 0.47 + delta * inversesqrt(1.0 + delta * delta / (span * span));
+            float crest = smoothstep(0.432, 0.620, cloud);
+            vec3 tint = mix(vec3(-0.115, 0.018, 0.150), vec3(0.019, -0.003, -0.022), crest);
+            tint += vec3(-0.008, 0.001, 0.008);
+            c = vec3(cloud) + tint * (uSat / 0.32);
             c = mix(uFog, c, detail);
           } else {
             c = mix(vec3(l), s, uSat);
@@ -180,8 +191,7 @@ export function createSky(renderer) {
           vec3 horizon = duskHorizon(d, uSun, uFog);
           // Through warm grey before blue. No narrow fog crossfade above zero.
           vec3 mid = mix(uFog, horizon, 0.35);
-          // Foreshorten the twilight gradient as the aerial view tilts down.
-          float elevation = d.y * mix(1.0, 5.0, smoothstep(15.0, 60.0, cameraPosition.y));
+          float elevation = d.y;
           c = mix(horizon, mid, smoothstep(0.025, 0.27, elevation));
           c = mix(c, uZenith, smoothstep(0.055, 0.48, elevation));
           c = mix(c, uFog, uHaze * smoothstep(0.0, 0.20, -d.y));

@@ -627,6 +627,41 @@ B.zhengdian = (p, g) => {
   // 第四十回「回來咱們就在綴錦閣底下吃酒，又寬闊，又聽的近。」
   // 外梯下口要落在整平区，离中心超过 41 m 时东侧首级高差超出步行阈值。
 
+  // Shared primitives are transformed and merged by material in main's static batch.
+  const unitTimber = new THREE.BoxGeometry();
+  const member = (parent,x,y,z,w,h,d,mat) => {
+    const mesh = new THREE.Mesh(unitTimber,mat);
+    mesh.scale.set(w,h,d);
+    mesh.position.set(x,y,z);
+    parent.add(mesh);
+  };
+  const shaft = new THREE.CylinderGeometry(.145,.145,1,10);
+  const panel = new THREE.MeshStandardMaterial({color:0x562823,roughness:.82});
+  const clayEdge = new THREE.MeshStandardMaterial({color:0x302c29,roughness:.96});
+  const clayEnd = new THREE.MeshStandardMaterial({color:0x58534c,roughness:.93});
+  // A closed fascia backs the hexagonal roll ends and pointed drip tiles.
+  function tileEnds(span,len,q) {
+    const count = Math.round(len/.24), pitch = len/count;
+    const pos = [], uv = [], idx = [];
+    for(let i=0;i<count;i++) {
+      const k=pos.length/3;
+      for(const [x,y] of [[-.45,0],[-.24,-.06],[.24,-.06],[.45,0],[.24,.062],[-.24,.062],
+        [.16,-.055],[.5,-.145],[.84,-.055]]) {
+        pos.push((i+.3+x)*pitch,y,0);
+        uv.push(x,y);
+      }
+      for(let j=1;j<=4;j++) idx.push(k,k+j,k+j+1);
+      idx.push(k+6,k+7,k+8);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(idx); geo.computeVertexNormals();
+    const ends = new THREE.Mesh(geo,clayEnd);
+    if(q<0) ends.rotation.y=Math.PI;
+    ends.position.set(q<0?len:0,bridgeY+2.625,Math.sign(q)*1.79);
+    span.add(ends);
+  }
   for (const s of [-1,1]) {
     const wing = new THREE.Group();
     wing.position.set(s*wingX,0,26);
@@ -643,40 +678,70 @@ B.zhengdian = (p, g) => {
     g.add(wing);
 
     // 主廊长 49 m，支廊在中间柱南侧的整间接入。
-    const run=49, bay=run/16, junction=(run-bay)/2;
+    const junction=22.96875; // Preserve the original branch centreline.
     function flyway(points) {
       const path = points.map(([x,z])=>[s*x,z]);
-      const covered = A.corridor(path,{w:1.8,h:2.35,colMat:MAT.column});
-      // 丁字口内侧横凳、栏板让出一间。
-      if (path.length>2) {
-        const long = covered.children[1];
-        for (const o of [...long.children]) {
-          const dim = o.geometry?.parameters;
-          if(o.material!==MAT.redRail || o.position.z*s>=0 || !dim) continue;
-          if(dim.width>40) {
-            long.remove(o);
-            for(const [a,b] of [[0,junction-1],[junction+1,run]])
-              timber(long,(a+b-run)/2,o.position.y,o.position.z,b-a,dim.height,dim.depth,MAT.redRail);
-          } else if(Math.abs(o.position.x+bay/2)<1) long.remove(o);
-        }
-      }
-      for(const seg of covered.children) for(const post of seg.children)
-        if(post.material===MAT.column && post.geometry?.type==='CylinderGeometry')
-          post.scale.x=post.scale.z=1.36;
+      const covered = A.corridor(path,{raised:true,w:1.8,h:2.65,colMat:MAT.column});
       covered.position.y = bridgeY-0.3; g.add(covered);
       for (let i=1;i<path.length;i++) {
         const [x,z] = path[i-1], dx = path[i][0]-x, dz = path[i][1]-z;
-        const span = new THREE.Group(), len = Math.hypot(dx,dz), n = Math.max(1,Math.floor(len/3));
+        const span = new THREE.Group(), len = Math.hypot(dx,dz);
         span.position.set(x,0,z); span.rotation.y = -Math.atan2(dz,dx); g.add(span);
-        for (const q of [-0.9,0.9]) {
-          const openings = i===2 && q*s<0 ? [[0,junction-1],[junction+1,len]] : [[0,len]];
-          for (const [a,b] of openings)
-            timber(span,(a+b)/2,bridgeY+0.89,q,b-a,0.09,0.09,MAT.redRail);
-          timber(span,len/2,bridgeY-0.42,q,len,0.26,0.25,MAT.beam);
-          for (let j=0;j<=n;j++) {
-            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.17,0.19,bridgeY-0.4,10),MAT.column);
-            post.position.set(j*len/n,bridgeY/2-0.1,q); span.add(post);
-            timber(span,j*len/n,0.18,q,0.43,0.36,0.43,MAT.stone);
+        const branch = path.length===2;
+        // Pair the columns across the walk. The outside rails continue around the returns.
+        const n = i===2 ? 14 : Math.max(1,Math.round(len/3.5));
+        const pitch = i===2 ? (len-1.8)/n : len/n;
+        const station = j => (i===2 ? .9 : 0)+j*pitch;
+        for (const q of [-.9,.9]) {
+          // Offset both ends of the long run to the inside / outside corners.
+          const offset = .9*Math.sign(q*s);
+          if(i===2) {
+            const corner=q*s>0 ? len+.625 : -.625;
+            member(span,corner,bridgeY-.15,q*.695,.95,.3,.95,MAT.stone);
+          }
+          member(span,len/2,bridgeY-.42,q,len,.26,.25,MAT.beam);
+          // Continuous fascia remains visible when distant rafter ends drop out.
+          member(span,len/2,bridgeY+2.565,Math.sign(q)*1.71,len,.17,.15,clayEdge);
+          tileEnds(span,len,q);
+          const post = (atX,y,h) => {
+            const mesh = new THREE.Mesh(shaft,y<bridgeY ? panel : MAT.column);
+            mesh.scale.y=h; mesh.position.set(atX,y+h/2,q); span.add(mesh);
+          };
+          for(let j=0;j<=n;j++) {
+            // Let the long run carry the returns. No post inside the turn.
+            if(i===3 || (i===1 && (j===n || (branch && j===0)))) continue;
+            // One support at x=14.6 between the hall and the inner row at x=18.
+            // The wing return shares the outer corner at x=19.8.
+            const atX=branch ? 1.7 : i===1 ? -.5+3.3*j : station(j);
+            post(atX,bridgeY,2.65);
+            post(atX,.3,bridgeY-.6);
+            member(span,atX,.16,q,.41,.32,.41,MAT.stone);
+          }
+          const railBay = (a,b) => {
+            const mid=(a+b)/2, width=b-a;
+            if(width<.1) return;
+            member(span,mid,bridgeY+.99,q,width,.12,.13,MAT.galleryRail);
+            member(span,mid,bridgeY+.555,q,width,.755,.102,MAT.galleryRail);
+            member(span,mid,bridgeY+.15,q,width,.09,.12,MAT.galleryRail);
+            // Open wood fretwork, 35 cm from the beam soffit to the bottom rail.
+            member(span,mid,bridgeY+2.035,q,width,.07,.10,panel);
+            const cells=Math.max(1,Math.round(width/.38));
+            for(let k=0;k<cells;k++)
+              member(span,a+(k+.5)*width/cells,bridgeY+2.21,q,.083,.28,.09,panel);
+          };
+          if(i===3) {
+            railBay(-offset,len);
+          } else for(let j=0;j<n;j++) {
+            const a=station(j);
+            let b=station(j+1);
+            if(i===1 && j===n-1) b=len-(branch ? .9 : offset);
+            // Cut back exactly to the branch rails, including the two short returns.
+            if(i===2 && j===0) railBay(offset,a);
+            if(i===2 && j===n-1) railBay(b,len+offset);
+            if(i===2 && q*s<0 && a<junction+.9 && b>junction-.9) {
+              railBay(a,junction-.9);
+              railBay(junction+.9,b);
+            } else railBay(a,b);
           }
         }
       }
@@ -692,11 +757,12 @@ B.zhengdian = (p, g) => {
     for(let i=0;i<16;i++)
       timber(link,(i+.5)*.35,(i+1)*podium/16-.12,0,.35,.24,1.8);
     for(const z of [-.87,.87]){
-      for(const h of [-.25,.85])
+      for(const h of [-.25,.99])
         timber(link,2.8,podium/2+h,z,Math.hypot(5.6,podium),h<0?.31:.1,.14,
           h<0?MAT.beam:MAT.redRail).rotation.z=climb;
-      for(let i=0;i<=8;i++)
-        timber(link,.7*i,podium*i/8+.36,z,.11,1.1,.11,MAT.redRail);
+      // Share the turn post at x=18. The landing terminates the sloping panel.
+      timber(link,2.8,podium/2+.51,z,Math.hypot(5.6,podium),.72,.085,panel).rotation.z=climb;
+      timber(link,2.8,podium/2+.49,z,.135,1.12,.14,MAT.redRail);
     }
     flyway([[12.9,26-junction],[18.9,26-junction]]);
   }
@@ -817,20 +883,20 @@ function paifangGeometry() {
     lotus.computeVertexNormals();
     plain.push(lotus,new THREE.SphereGeometry(0.15,8,6).translate(cx,hgt+0.65,0));
     // 须弥座承鼓，鼓面朝两山，鼓身前后夹柱。
-    const radius=hgt>6 ? .53 : .47;
+    const radius=hgt>6 ? .38 : .34;
     for (const sign of [-1,1]) {
       const z=sign*(PW/2+radius-.025);
       for (const [y,h,w,d] of [[.09,.22,.81,1.17],[.24,.08,.72,1.08],
         [.39,.22,.57,.92],[.54,.08,.72,1.06],[.615,.09,.79,1.14]]) {
-        boxAt(plain,w,h,d,cx,y,z);
+        boxAt(plain,w*.82,h*.59,d*.71,cx,y*.59,z);
       }
-      const cy=.61+radius;
-      plain.push(new THREE.CylinderGeometry(radius,radius,.62,24).rotateZ(Math.PI/2).translate(cx,cy,z));
+      const cy=.36+radius;
+      plain.push(new THREE.CylinderGeometry(radius,radius,.48,24).rotateZ(Math.PI/2).translate(cx,cy,z));
       for (const face of [-1,1]) {
         const ring = new THREE.TorusGeometry(radius*.81,.027,4,20);
-        plain.push(ring.rotateY(Math.PI/2).translate(cx+face*.31,cy,z));
+        plain.push(ring.rotateY(Math.PI/2).translate(cx+face*.24,cy,z));
         plain.push(new THREE.CylinderGeometry(radius*.54,radius*.64,.05,16)
-          .rotateZ(-face*Math.PI/2).translate(cx+face*.328,cy,z));
+          .rotateZ(-face*Math.PI/2).translate(cx+face*.258,cy,z));
       }
     }
   }

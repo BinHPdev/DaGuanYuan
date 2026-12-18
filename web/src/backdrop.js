@@ -8,13 +8,67 @@ const groundAt = (x, z) => (T.groundHeight || T.heightAt)(x, z);
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-// Keep the aerial horizon fixed to the garden. Low cameras retain local perspective.
+// Shared by the garden cards and the low-poly forest lobes, before tone mapping.
+export const CROWN_ALBEDO = 'vec3(0.080,0.120,0.046)';
+export const CROWN_LIGHT = /* glsl */`
+  reflectedLight.directDiffuse *= ao;
+  reflectedLight.indirectDiffuse *= ao;
+  #if NUM_DIR_LIGHTS > 0
+    float daylight = smoothstep(0.3,6.0,directionalLights[0].color.g);
+    float upDot = clamp((normal*mat3(viewMatrix)).y,-1.0,1.0);
+    float sky = smoothstep(-0.35,0.85,upDot) * daylight;
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * sky * ao * 0.9;
+    float through = max(0.0,-dot(normal,directionalLights[0].direction));
+    vec3 transmission = diffuseColor.rgb * vec3(0.62,0.78,0.30);
+    if (crownDaylight) {
+      transmission *= ao * mix(0.25,1.0,ao);
+      // Card normals describe the crown, independent of triangle winding.
+      vec3 V = normalize(vViewPosition);
+      vec3 leafNormal = normal;
+      #ifdef DOUBLE_SIDED
+        // On the lower shell the outward normal represents the underside.
+        if (upDot < 0.0) leafNormal = -normal;
+      #endif
+      if (dot(-V,leafNormal) > 0.0) {
+        float trans = pow(max(dot(-V,directionalLights[0].direction),0.0),3.0)*0.45+0.18;
+        reflectedLight.directDiffuse += transmission * directionalLights[0].color * trans;
+        // The sky remains a source even when direct sunlight fades.
+        reflectedLight.indirectDiffuse += transmission * smoothstep(-0.35,0.85,abs(upDot)) * 0.35;
+      }
+    } else {
+      reflectedLight.directDiffuse += transmission * (0.18 * through * ao * daylight);
+    }
+    // Ground return arrives below the occluding branches. Leave headroom
+    // above the linear minimum for AgX and the vignette.
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * (0.35*daylight*(1.0-upDot)*0.5);
+    vec3 bounce = vec3(0.017,0.024,0.012)*daylight;
+    reflectedLight.indirectDiffuse += max(vec3(0.0),bounce-reflectedLight.directDiffuse-reflectedLight.indirectDiffuse);
+  #endif
+`;
+
+export const LEAF_SHADE = /* glsl */`
+  vec3 shadeLeaf(vec3 lightRGB, float extra) {
+    float lum = dot(lightRGB,vec3(0.2126,0.7152,0.0722));
+    float shade = 1.0-smoothstep(0.02,0.09,lum);
+    vec3 leaf = mix(lightRGB,lum*vec3(0.92,1.0,0.98),0.45*shade);
+    return mix(leaf,vec3(dot(leaf,vec3(0.2126,0.7152,0.0722))),extra);
+  }
+`;
+
+// The atlas and solid lobes share the same daylight highlight rolloff.
+const FOREST_RETURN = /* glsl */`
+  float value = 0.040 + 0.125*outgoingLight.g/(0.17+outgoingLight.g);
+  value *= mix(0.66,1.06,contact);
+  outgoingLight = value*vec3(0.73+0.045*leafClump,1.0,0.28+0.04*contact);
+  outgoingLight = shadeLeaf(outgoingLight,0.0);
+`;
+
 export const OUTER_HAZE = /* glsl */`
   float wallDistance(vec3 world) {
     return length(max(abs(world.xz) - vec2(180.0, 150.0), vec2(0.0)));
   }
   float outerDepth(vec3 world) {
-    return mix(distance(world, cameraPosition), wallDistance(world), smoothstep(12.0,25.0,cameraPosition.y));
+    return distance(world, cameraPosition);
   }
   float outerMist(vec3 world) {
     return 0.94*smoothstep(205.0,1220.0,outerDepth(world));
@@ -61,7 +115,7 @@ function stripMaterial(shared, { kind, dark, h0, amp, fine, soft }) {
         float h = ${h0.toFixed(1)} + bfbm(q / ${kind ? '390.0' : '95.0'}) * ${amp.toFixed(1)}
                 + bn(q / 9.0) * ${fine.toFixed(1)};
         ${kind ? '' : 'if (uCityDay || uCityDusk) h = max(6.0,h) + 3.5*bn(q/4.5);'}
-        h *= mix(range / length(q), 1.0, smoothstep(12.0, 25.0, cameraPosition.y));
+        h *= range / length(q);
         float a = 1.0 - smoothstep(h - ${soft.toFixed(1)}, h + ${soft.toFixed(1)}, vW.y);
         // Extend both silhouettes down into the ground depth buffer.
         ${kind ? '' : 'a *= (uCityDay || uCityDusk) ? mix(0.62,0.96,bn(q/54.0)) : smoothstep(0.19,0.39,bn(q/54.0));'}
@@ -234,40 +288,42 @@ function hazeify(mat, shared, opts = {}) {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           if (uCityDay || uCityDusk) {
             vec3 worldLeaf = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
-            float clump = bn(worldLeaf.xz * 0.31 + worldLeaf.y * vec2(0.17, -0.23));
-            transformed += normal * (0.17 * clamp((clump - 0.5) * 3.2, -1.0, 1.0));
+            vec2 q = worldLeaf.xz + worldLeaf.y * vec2(0.53,-0.72);
+            float clump = 0.53*bn(q*0.22) + 0.31*bn(q*0.49) + 0.16*bn(q*1.07);
+            transformed += normal * clamp((clump-0.5)*1.12,-0.26,0.26);
+            transformed.y += 0.38*(bn(q*0.38+19.3)-0.5);
           }`)
         .replace('#include <project_vertex>', `#include <project_vertex>
           vEdge = dot(normalize(transformedNormal), normalize(-mvPosition.xyz));`);
       fs = fs.replace('#include <common>', '#include <common>\nvarying float vEdge;\n' + NOISE_GLSL)
-        .replace('#include <opaque_fragment>', `
-          float edge = abs(vEdge);
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          if (uCityDay) diffuseColor.rgb = ${CROWN_ALBEDO} * (diffuseColor.g/0.117);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           vec2 leafUV = vBW.xz + vBW.y * vec2(0.63, -0.81);
           float leafClump = bn(leafUV * 0.82);
-          if (!uCityDusk && edge < 0.42) {
-            float fringe = 0.55 * leafClump + 0.45 * bn(leafUV * 4.8);
-            if (fringe < 0.58 - edge) discard;
-          }
           if (uCityDay) {
-            float sun = 0.0, through = 0.0;
-            #if NUM_DIR_LIGHTS > 0
-              vec3 L = directionalLights[0].direction;
-              sun = smoothstep(-0.14,0.68,dot(normal,L)+0.43*(leafClump-0.5));
-              float back = max(0.0,dot(-normalize(vViewPosition),L));
-              through = back*back*back*smoothstep(0.5,0.9,back);
-            #endif
-            float sky = smoothstep(-0.55,0.94,(normal*mat3(viewMatrix)).y);
-            vec3 light = mix(vec3(0.25,0.31,0.40),vec3(1.52,1.57,1.48),sun);
-            light += 0.27*sky + vec3(0.10,0.14,0.08)*through;
-            outgoingLight = diffuseColor.rgb * light * mix(0.59,1.19,leafClump);
-            // Shelter the lower lobes and recessed clusters up to the start of haze.
-            float nearBelt = 1.0-smoothstep(150.0,235.0,vTreeDepth);
-            float exposed = sky * smoothstep(0.14,0.84,leafClump+0.20*sun);
-            outgoingLight *= mix(1.0,mix(0.32,0.69,exposed),nearBelt);
-            float lum = dot(outgoingLight,vec3(0.2126,0.7152,0.0722));
-            outgoingLight *= min(1.0,mix(0.235,0.132,smoothstep(150.0,520.0,vTreeDepth))/max(lum,0.001));
+            vec3 tilt = vec3(leafClump-0.5,0.0,bn(leafUV*0.61+11.7)-0.5);
+            normal = normalize(normal + mat3(viewMatrix)*tilt*0.82);
+          }`)
+        .replace('#include <opaque_fragment>', `
+          if (uCityDay) {
+            // Diffuse return of a closed canopy, with deeper seams between lobes.
+            float contact = smoothstep(0.15,0.77,leafClump+0.17*elevation);
+            ${FOREST_RETURN}
           }
-          #include <opaque_fragment>`);
+          float edge = abs(vEdge);
+          if (!uCityDusk && edge < 0.54) {
+            float fringe = 0.55 * leafClump + 0.45 * bn(leafUV * 4.8);
+            if (fringe < 0.63 - edge) discard;
+          }
+          #include <opaque_fragment>`)
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+          float elevation = (normal*mat3(viewMatrix)).y;
+          float exposure = 0.58*leafClump
+            + 0.42*smoothstep(-0.6,0.8,elevation);
+          float ao = mix(0.35,1.0,exposure) * (elevation < 0.0 ? 0.7 : 1.0);
+          bool crownDaylight = uCityDay;
+          ${CROWN_LIGHT}`);
     }
     if (opts.tile) {
       // Keep the crown's local height independent of instance size and camera tilt.
@@ -275,15 +331,22 @@ function hazeify(mat, shared, opts = {}) {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vCrown = position.y;`);
       fs = fs.replace('#include <common>', '#include <common>\nvarying float vCrown;')
-        .replace('#include <opaque_fragment>', `
-          if (uCityDay) {
-            float topLight = smoothstep(0.18, 1.0, vCrown);
-            float sunlit = smoothstep(0.0, 0.09, outgoingLight.g);
-            float variation = clamp(diffuseColor.g / 0.04, 0.48, 1.0);
-            vec3 leaf = vec3(0.055, 0.079, 0.039) * variation;
-            outgoingLight = leaf * (0.29 + 1.02 * topLight + 0.46 * sunlit);
-          }
-          #include <opaque_fragment>`);
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          if (uCityDay && vCrown>0.18) {
+            float variation = clamp(diffuseColor.g/0.038,0.62,1.16);
+            diffuseColor.rgb = ${CROWN_ALBEDO}*variation;
+          }`)
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+          float ao = mix(0.35,1.0,smoothstep(0.18,0.96,vCrown));
+          bool crownDaylight = uCityDay;
+          ${CROWN_LIGHT}`);
+      fs = fs.replace('#include <opaque_fragment>', `
+        if (uCityDay && vCrown>0.18) {
+          float leafClump = smoothstep(0.062,0.15,diffuseColor.g);
+          float contact = smoothstep(0.15,0.77,leafClump+0.17*vCrown);
+          ${FOREST_RETURN}
+        }
+        #include <opaque_fragment>`);
       // Opaque screen-door fade keeps the depth buffer correct for overlapping cards.
       vs = vs.replace('#include <common>', '#include <common>\nvarying float vTreeDistance;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -299,7 +362,7 @@ function hazeify(mat, shared, opts = {}) {
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = (vMapUv + vec2(mod(aTile, 2.0), floor(aTile / 2.0))) * 0.5;');
     }
     if (opts.canopy || opts.tile) {
-      fs = fs.replace('#include <opaque_fragment>', `
+      fs = LEAF_SHADE + fs.replace('#include <opaque_fragment>', `
         if (uCityDusk) {
           outgoingLight = 0.55 * mix(vec3(0.0066,0.0105,0.0034),vec3(0.012,0.019,0.006),smoothstep(0.02,0.17,diffuseColor.g));
           #if NUM_DIR_LIGHTS > 0
@@ -581,12 +644,12 @@ function buildCity(shared, distantLine) {
   grp.add(hm);
 
   const stems = [], bushes = [], shifts = [];
-  const dark = new THREE.Color('#475832'), mid = new THREE.Color('#60703e');
+  const dark = new THREE.Color(0.064,0.096,0.037), mid = new THREE.Color(0.079,0.117,0.045);
   const inner = [], outer = [];
-  // Far lobes omit the lower ring, keeping the widest shoulder in silhouette.
+  // Two rings retain the wide shoulder and release triangles for garden sprays.
   function addCanopy(instances, sectors, name) {
     const xyz = [0, 1, 0, 0, -1, 0], colors = [1, 1, 1, 0.76, 0.76, 0.76], indices = [];
-    const rows = instances === outer ? 2 : 3;
+    const rows = 2;
     for (let row = 0; row < rows; row++) for (let j = 0; j < sectors; j++) {
       const angle = (j + row * 0.38) * 2 * Math.PI / sectors;
       const radius = [0.67, 1, 0.73][row] * (0.84 + 0.32 * rnd());
@@ -608,7 +671,7 @@ function buildCity(shared, distantLine) {
     const offsets = [];
     instances.forEach(([x, y, z, r, angle, tint, floor], i) => {
       m4.compose(p.set(x, y, z), q.setFromAxisAngle(up, angle),
-        s.set(r, r * (0.57 + 0.47 * rnd()), r * (0.80 + 0.20 * rnd())));
+        s.set(1.54*r, r * (0.42 + 0.16 * rnd()), r * (1.19 + 0.24 * rnd())));
       if (floor !== undefined) offsets.push([i,y,Math.min(y,floor+s.y)]);
       canopy.setMatrixAt(i, m4);
       canopy.setColorAt(i, c.lerpColors(dark, mid, tint));
@@ -634,16 +697,16 @@ function buildCity(shared, distantLine) {
       bushes.push([x+1.1*Math.cos(angle),z+1.1*Math.sin(angle),1.7+1.15*size,1.7+1.45*tint]);
     }
     for (let j=0; j<count; j++) {
-      const a = angle + j*2.4, off = j ? r*(0.76+0.45*rnd()) : 0;
+      const a = angle + j*2.4, off = j ? r*(0.88+0.51*rnd()) : 0;
       lobes.push([x + off*Math.cos(a), base+height-(j ? r*rnd()*0.77 : 0),
-        z + off*Math.sin(a), j ? 1.6+(r-1.6)*(0.55+0.45*rnd()) : r, a, tint*0.78+0.22*rnd(),
+        z + off*Math.sin(a), j ? r*(0.58+0.36*rnd()) : r, a, tint*0.78+0.22*rnd(),
         small || yard ? undefined : base+(j === 0 ? bottom : j === 1 ? 2.5-1.4*tint : 2.5+1.6*size)]);
     }
     stems.push([x,z,base,base+height,small ? height : bottom+1.1]);
   }
   const spacing = 4.85;
   for (let z=-420; z<420; z+=spacing) for (let x=-450; x<450; x+=spacing) {
-    const px = x + rnd()*spacing, pz = z + rnd()*spacing;
+    const px = x + (0.3+0.4*rnd())*spacing, pz = z + (0.3+0.4*rnd())*spacing;
     const d = Math.max(Math.abs(px)-180, Math.abs(pz)-150);
     if (d < verge(px,pz)+2 || d > 163+98*noise(px/65,pz/65) || approach(px,pz,4)) continue;
     if (onRoad(px,pz) || inVillage(px,pz) || !forest(px,pz) || !clearRoof(px,pz)) continue;
@@ -691,7 +754,7 @@ function buildCity(shared, distantLine) {
   }
   addCanopy(inner, 5, 'outerCanopy');
   addCanopy(outer, 4, 'outerCanopyFar');
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.13, 0.22, 1, 5, 1, true),
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.13, 0.22, 1, 3, 1, true),
     new THREE.MeshLambertMaterial({ color: '#31291f' }), stems.length);
   hazeify(trunks.material, shared);
   trunks.name = 'outerTrunks';
