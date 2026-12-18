@@ -256,3 +256,24 @@
   - roof_close 晴面瓦偏银灰，像金属；绿柱仍偏青。
   - 静止的夜间航拍（camH≥28）倒影不刷新，灯笼倒影会停在缓存帧上，直到相机移动。
   - fps 余量变小（见上），需要在空闲机器上复测。
+
+## R10 第 5 轮整合（2026-12-18，整合者 Opus）
+- 合入五包。副本 /private/tmp/.../dgy/r5-<id>/，每包 4 次 Codex（gpt-6.3-astra），单据与回复在 loop/codex/r5/<id>/。逐文件核对：五个副本的基底与主树 HEAD 逐字节一致，改动不越出 owned_files，互不重叠。没有新增贴图，layout.json 未改（两份 cmp 一致）。
+  - photo-mode（新增 web/src/photo/*.js 六个模块 + loop/photo.mjs）：three-gpu-pathtracer 光追出片模式（WebGPU、BVH、TSL 材质换算、5×5 亮度引导双边降噪、路线序列出 mp4）。包内验收通过（附注：太阳用裁切 HDR+平行光致阴影偏硬；曝光增益 0.7–2 硬钳；暮色田块偏米灰；无体积雾；无 à-trous 联合滤波）。
+  - tone-water（main.js、water.js、terrain.js、grass.js、loop/config.json）：去掉所有随相机高度/俯仰变化的曝光、曲线、雾、色彩分支，改为按距离的雾；倒影横丝打碎、开阔水面中位 53；远档草去条纹；步行 fov 40°；新增 lo_ouxiang / lo_dicui / lo_qinfang / lo_bank / neian_view 五个低机位。包内验收未全过（w_pond_bank 水面标准差 9.5<12；ouxiang/xiaoxiang p50 偏低；overview_n 饱和 0.199；rain_pond 三角 1.059×）。
+  - roof-timber（arch.js、snow.js、places/entrance.js）：筒瓦与板瓦分垄、瓦当滴水齿边、大式脊兽上脊、正门过垄脊、门簪木色、柱面剥落与泥点、雪面分垄。包内验收通过。
+  - flora-canopy（flora.js、seasonalFlora.js、backdrop.js）：乔木 1504→2261 株、246 个树团、林下灌木与地被 1683；柳丝成帘、荷叶成片翻卷、竹秆转绿、墙外村落去白盒。包内验收未全过（w_road_tree 冠 p95≈112<165；墙外近林带偏亮；zhengdian_front 冠 p95 157）。
+  - stone-axis（places/axis.js、pbr.js、rocks.js、wayfinding.js）：大观楼加高台三层（脊高 25.5 m）、缀锦/含芳两阁移位、红柱复道、牌坊抱鼓石与云纹柱、翠嶂镜面题石、铺地逐块色差。包内验收未全过（假山孔洞成豹纹斑点；墙根返潮带只暗 11.3%；cuizhang、w_gate_in 帧率为基线 0.87×）。
+- 整合者在 main.js 的改动：
+  1. 出片模式接线按 photo-mode 实际接口（bindPhoto(ctx) → {enter(opts), exit, renderStill, state, pose}），ctx 带 grade/median/backdrop/walkMap/rain/snowfall；__dgy 加 photo 与 photoLoad；设置面板加「光追出片」按钮；?photo=1 在 skyReady 后进入；tick 开头 photoPaused 时只排下一帧不渲染。不进入出片模式不请求 photo 模块（import.meta.glob 懒加载）。
+  2. 修复 tone-water 第 2 轮误删的室内适应增益：每帧 toneMappingExposure = weather.exp × (1 + adaptation × (夜/雨 0.12，否则 0.31))，不含任何相机高度项。
+- 整合问题与处理：第一次全量（20261218-201316，已删）errors 0、min 34.7，但 flora 加密后站点机位被近景树冠正面挡住：liaoting 主体全被遮、luxue/huajing 前景压树冠（这些就是导览站点镜头）。修改单 loop/codex/r5/integrate/integrate-1.md 交 Codex，只改 flora.js：按 main.js viewFor 同一公式为每个 place 建视线走廊（离主体 8 m 以内不剔），剔除走廊内 22 株。复跑后 liaoting p50 72→106、luxue 清楚、huajing 中路打开（牡丹亭侧仍有部分树冠）。
+- 证据：基线 loop/runs/20261218-155451/（59 视点）；最终 after loop/runs/20261218-202840/（63 视点，tag "R10 r5 after"，--diff 155451），errors 0，global 36.6，min 37.2（预算 30），load1 3.2，noisy:false。最低 cuizhang 37.2、w_gate_in 37.4、zhedai 38。三角形较基线 1.00–1.17×（paifang/zhengdian_front 1.17，大观楼加层所致）。guide：missing、blocked、dry、conflicts 全部为空。主树出片冒烟：photo.mjs --only zhengmen_eye --samples 16 --size 640x360 出图正常（已删）。
+- 抽看（Read）20 张：liaoting（前/后）、huajing（前/后）、luxue（前/后）、yihong、overview、w_road_tree、zhengdian_front、yihong_in、w_pond_bank、dusk、rock_close、roof_close、snow_longcui、night、lo_ouxiang、rain_court、出片 zhengmen_eye。无破图。
+- 遗留（交下一轮规划）：
+  - 中高度俯瞰站点普遍偏暗偏艳：yihong 81/0.32、qiushuang 82/0.33、zhuijin 76/0.36、ouxiang 81/0.32、huajing 87/0.38、luxue 94/0.32（LOOK 要求 p50 110–140、饱和 0.20–0.26）。原因是 tone-water 去掉了按高度的曝光抬升，叠加 flora 加密后树冠占画面比例变大、冠色更饱和。应在不引入相机高度分支的前提下处理（树冠反照率/饱和度、全局曲线或按画面测光）。
+  - w_road_tree p50 42、树冠成团偏黑；huajing 牡丹亭一侧仍被树冠遮挡一部分。
+  - 假山孔洞成豹纹斑点（rock_close 明显），需砍到约 1/4 并做深度渐变；墙根返潮带差 0.7%。
+  - lo_ouxiang 荷叶背面接近纯黑；zhengdian_front 殿后槐树冠从殿脊与大观楼之间冒出，像长在屋顶上（flora.js courtHuai 定高宜压到 15.8–16.2 m）。
+  - places.js 园墙相邻段标高差 15.8 cm 形成黑竖线；翠嶂小径宽约 3 m（需改 paths 模块）。
+  - 出片模式：太阳阴影偏硬、曝光增益硬钳、无体积雾；loop/photo/ 未写进 .gitignore，出片产物需手动清理。

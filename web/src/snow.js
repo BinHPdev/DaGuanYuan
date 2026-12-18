@@ -5,7 +5,7 @@ import { roofMap, roofGLSL, shadeUnderRoof } from './shelter.js';
 import * as THREE from 'three';
 
 // Same linear snow albedo on the frozen margin and the stones above it.
-export const snowAlbedoGLSL = 'vec3(0.776, 0.807, 0.839)';
+export const snowAlbedoGLSL = 'vec3(0.79, 0.80, 0.83)';
 export const snowUniform = { value: 0 };
 
 // Patch a material so that upward-facing fragments blend toward snow. amount scales coverage
@@ -42,9 +42,10 @@ export function snowify(mat, amount = 1, allFaces = false) {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform float uSnow;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          if (uv.y>4.0) {
+          if (uv.y < -10.0) transformed.y += 0.105*uSnow;
+          else if (uv.y>4.0) {
             // The flat end fan shares the curved rim's displacement.
-            float capUp = uv.y>6.5 ? uv.y-7.0 : vSnowUp;
+            float capUp = uv.y>6.5 ? uv.y-7.0 : uv.y-5.0;
             transformed.y += 0.105*uSnow*smoothstep(0.0,0.65,capUp);
           }`);
     }
@@ -95,7 +96,7 @@ export function snowify(mat, amount = 1, allFaces = false) {
               across = normalize(cross(uphill,vertical));
               bed = normalize(vertical+(vSnowSlope-1.0)*cross(across,vertical));
             }
-            vec3 snowN = normalize(bed-0.028*snowRoll*sin(snowPhase)*across);
+            vec3 snowN = normalize(bed-0.043*snowRoll*sin(snowPhase)*across);
             normal = normalize(mix(normal,snowN,snowWeight));
           }
         }
@@ -113,7 +114,7 @@ float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
       .replace(hook, `${hook}
         ${tile || ridge ? 'float snowWeight = 0.0;' : ''}
         ${tile ? `float snowPhase = 6.2831853*vMapUv.x*4.0;
-        float snowRoll = resolvedRoll*(vSnowSlope>0.5 ? 0.32 : 1.0);
+        float snowRoll = resolvedRoll;
         float trough = 0.0;` : ''}
         if (uSnow > 0.0) {
           float up = gl_FrontFacing ? vSnowUp : -vSnowUp;
@@ -121,10 +122,7 @@ float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
           float n1 = snN(vSnowW.xz * 0.21), n2 = snN(vSnowW.xz * 1.7 + 3.1);
           float lo = 0.3 + 0.06 * n1 + 0.12 * n2;
           float cover = (1.0-shelterK) * uSnow * uSnowAmt * max(smoothstep(lo, lo + 0.22, up), uSnowAll);
-          // snow is not paint-white: albedo ~0.8, low-frequency brightness drift, slight blue where
-          // it faces the open sky, a warmer, denser crust on the flats
           vec3 snowC = ${snowAlbedoGLSL} * (0.95 + 0.07 * n1 + 0.03 * n2);
-          snowC = mix(snowC * vec3(0.95, 0.98, 1.04), snowC * vec3(1.03, 1.0, 0.96), smoothstep(0.9, 1.0, up) * n1);
           ${tile ? `if (vMapUv.y < 240.0) {
             // The crown is at half a pitch. Keep this phase across all LODs.
             if (vMapUv.y>=0.0) trough = snowRoll*(0.5+0.5*cos(snowPhase));
@@ -136,10 +134,10 @@ float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
             float rim = smoothstep(0.35,0.85,vMapUv.y-256.0);
             cover = uSnow*uSnowAmt*(1.0-shelterK)*max(cap*rim,smoothstep(0.5,0.85,up));
           }` : ''}
-          ${ridge ? `// Only the continuous cap arcs carry V=5..6. Exclude
-          // the end fans, mouldings and beasts sharing these materials.
-          cover = silkUV.y>4.5 && silkUV.y<6.5
-            ? uSnow*uSnowAmt*smoothstep(0.08,0.55,up) : 0.0;` : ''}
+          ${ridge ? `// The upper third of the hip wall takes a thin windblown frost.
+          float frost = smoothstep(2.61,2.78,silkUV.y)*(0.045+0.065*smoothstep(-0.18,0.35,up));
+          cover = uSnow*uSnowAmt*(silkUV.y>4.5 && silkUV.y<6.5
+            ? smoothstep(0.03,0.53,up) : silkUV.y>=2.0 && silkUV.y<4.5 ? frost : 0.0);` : ''}
           ${tile || ridge ? "snowWeight = clamp(cover,0.0,1.0);" : ""}
           ${rock ? "rockSnow = clamp(cover,0.0,1.0);" : ""}
           diffuseColor.rgb = mix(diffuseColor.rgb, snowC, clamp(cover, 0.0, 1.0));
@@ -147,32 +145,20 @@ float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
     if (tile || ridge) {
       sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
         if (snowWeight > 0.0) {
-          // Broad skylight keeps the lee blue even in a cast shadow.
-          // Limit directional contrast before adding the filtered troughs.
-          float sun = reflectedLight.directDiffuse.g/max(0.01,diffuseColor.g);
-          float lit = smoothstep(0.02,0.34,sun);
-          vec3 lee = vec3(0.50,0.72,1.02);
-          vec3 ice = mix(lee,vec3(1.65,2.38,3.40),lit);
-          ${ridge ? 'ice = max(ice,vec3(1.35,1.65,2.05));' : ''}
+          // Keep the lighting hue and suppress strong blue bounce on the lee.
+          float sky = dot(outgoingLight,vec3(0.22,0.71,0.07));
+          vec3 ice = mix(vec3(sky),outgoingLight,0.12);
+          vec3 lee = vec3(0.92,0.96,1.02);
+          ice = max(ice,lee)*vec3(0.936,1.0,1.082);
           ${tile ? `if (vMapUv.y<0.0) {
             // Negative V follows the rolled front from its crest to the return.
             float edge = clamp(2.0*(vMapUv.y+1.0),0.0,1.0);
             // Hold the white face through the upper two thirds, then shade the return.
-            ice = mix(vec3(1.75,2.24,2.82),lee*0.32,smoothstep(0.60,0.86,edge));
+            ice = mix(vec3(2.02,2.18,2.36),lee*0.32,smoothstep(0.60,0.86,edge));
           } else if (vMapUv.y<240.0) {
-            // A fixed lee target made sunny troughs three times darker than
-            // their neighbours. Keep contrast relative on both exposures.
-            ice *= 1.0+snowRoll*0.085-vec3(0.29,0.25,0.20)*trough;
-            if (vSnowSlope<0.5) {
-              // One stable offset per roll. Two atlas repeats span 2.4 m,
-              // so the even UV offsets at LOD changes preserve the phase.
-              float rollId = floor(vMapUv.x*4.0);
-              float drift = 2.0*snH(vec2(rollId,17.0))-1.0;
-              float wave = sin(3.14159265*vMapUv.y+6.2831853*snN(vec2(rollId*0.16,9.0)));
-              ice *= 1.0+resolvedRoll*(0.04*drift+0.03*wave);
-            }
+            ice *= 1.0+0.058*snowRoll-0.116*trough;
           }` : ''}
-          ice *= clamp(diffuseColor.g/0.807,0.86,1.07);
+          ice *= clamp(diffuseColor.g/0.80,0.95,1.07);
           outgoingLight = mix(outgoingLight,ice,snowWeight);
         }
         #include <opaque_fragment>`);

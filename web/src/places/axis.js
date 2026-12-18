@@ -1,3 +1,5 @@
+import { buildStair } from '../towerStairs.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { entrance } from './entrance.js';
 import { bridge, court, stairs, stepHeight, foot, landing, porch } from '../axisFloors.js';
 // Builders for the axis district (moved verbatim from places.js).
@@ -9,10 +11,10 @@ import { MAT } from '../arch.js';
 import { heightAt, addFlat, GROUND } from '../terrain.js';
 import * as T from '../textures.js';
 import { furnish } from '../interiors.js';
-import { taihuRock, rockMaterial, rockVariants, massifGeometry, mirrorStoneGeometry } from '../rocks.js';
+import { taihuRock, rockMaterial, rockVariants, massifGeometry, mirrorStoneGeometry, bankBlock, prepareRockGeometry } from '../rocks.js';
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { stoneBlockMat, masonry, oldWoodMat } from '../details.js';
+import { stoneBlockMat, masonry } from '../details.js';
 import { triplanarPBR } from '../pbr.js';
 import {
   B, BAMBOO, P, addFlora, addProp, animatedTextures, bambooTexture, collide, colliderOwners, crawlVines, flora, inscription, label, labels, lateFlora, levels, place, props, rockery, sdfGrad, sdfTop, toWorld, tuftGeometry, vineLeafTexture, wineFlag,
@@ -106,38 +108,6 @@ B.zhengmen = (p, g, base) => {
 
 B.houmen = (p, g) => { g.add(A.gateHouse({ pitch: 0.18, w: 4, d: 3, plaque: '' })); label(p, 7); };
 
-// Free-standing timber sign in a stepped stone socket. Two outward-facing
-// boards read top to bottom, including on the return path.
-function pathMarker(text) {
-  const g = new THREE.Group();
-  const block = (mat, w, h, d, y) => {
-    const piece = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    piece.position.y = y;
-    g.add(piece);
-  };
-  block(MAT.stone, 0.51, 0.34, 0.37, 0);
-  block(MAT.marble, 0.45, 0.065, 0.31, 0.194);
-  block(oldWoodMat(), 0.17, 0.24, 0.15, 0.34);
-  block(MAT.beamPlain, 0.414, 0.07, 0.185, 0.47);
-  block(MAT.wood, 0.362, 1.13, 0.125, 1.055);
-  block(MAT.beamPlain, 0.426, 0.064, 0.194, 1.637);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.71, 0.085, 4, 1, false, Math.PI / 4), MAT.wood);
-  cap.scale.set(0.46, 1, 0.23); cap.position.y = 1.705; g.add(cap);
-  const map = T.coupletTexture(text, { style: 'wood', bg: '#493326', fg: '#eadbb2', border: '#ab8950' });
-  const face = new THREE.MeshStandardMaterial({ map, roughness: 0.79 });
-  for (const side of [-1, 1]) {
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.075 * map.userData.aspect, 1.075), face);
-    board.position.set(0, 1.055, side * 0.064);
-    board.rotation.y = side > 0 ? 0 : Math.PI;
-    g.add(board);
-    for (const x of [-0.154, 0.154]) {
-      const stile = new THREE.Mesh(new THREE.BoxGeometry(0.031, 1.1, 0.018), MAT.beamPlain);
-      stile.position.set(x, 1.055, side * 0.065); g.add(stile);
-    }
-  }
-  return g;
-}
-
 B.cuizhang = (p, g) => {
   // 第十七回：遂命開門，只見迎面一帶翠嶂擋在前面……往前一望，見白石峻嶒，或如鬼怪，或如猛獸，縱橫拱立，
   // 上面苔蘚成斑，藤蘿掩映，其中微露羊腸小徑……逶迤進入山口。抬頭忽見山上有鏡面白石一塊，正是迎面留題處。
@@ -165,7 +135,7 @@ B.cuizhang = (p, g) => {
     const carve = (x, y, z) => {
       const px = cx + x * c + z * s, pz = cz - x * s + z * c;
       // a rough V-cleft: wider toward the top, its walls broken by two scales of noise
-      const hw = 1.35 + 0.35 * NS.noise(px * 0.4, pz * 0.4, seed) + 0.3 * NS.noise(px * 1.3, y * 1.1, pz * 1.3) + (tunnel ? 0 : 0.16 * Math.max(0, y - 1.5));
+      const hw = Math.max(0.83, 1.07 + 0.35 * NS.noise(px * 0.4, pz * 0.4, seed) + 0.3 * NS.noise(px * 1.3, y * 1.1, pz * 1.3) + (tunnel ? 0 : 0.16 * Math.max(0, y - 1.5)));
       const dd = pathD(px, pz) - hw;
       if (!tunnel) return dd;
       const ceil = 2.9 - 1.1 * Math.min(1, Math.max(0, pathD(px, pz) / hw)) ** 2 + 0.3 * NS.noise(px * 0.8, pz * 0.8, 3.3);
@@ -199,8 +169,9 @@ B.cuizhang = (p, g) => {
     return best;
   };
   // 太湖立峰: eight variants (different seeds), half as many peaks as before, each scaled differently
-  const taihu = rockVariants(8, 'taihu', 40), huang = rockVariants(2, 'huang', 30), small = [...rockVariants(4, 'huang', 26), ...rockVariants(2, 'taihu', 26)];
-  const vars = [...taihu, ...huang, ...small], TH = [0, 1, 2, 3, 4, 5, 6, 7], HU = [8, 9], SM = [10, 11, 12, 13, 14, 15];
+  const taihu = rockVariants(8,'taihu',40), huang = rockVariants(2,'huang',30);
+  const small = Array.from({length:6},(_,i)=>prepareRockGeometry(bankBlock(321+i,false,false),'#959388'));
+  const vars = [...taihu,...huang,...small], TH = [0,1,2,3,4,5,6,7], HU = [8,9], SM = [10,11,12,13,14,15];
   const R = rockery(vars);
   // [x, z, scale, height mult, variant, on the screen?]
   for (const [lx, lz, sc, tall, vi, onTop] of [
@@ -221,38 +192,64 @@ B.cuizhang = (p, g) => {
   for (let i = 0; i < 46; i++) {
     const front = r() < 0.65, lx = (r() - 0.5) * 32, lz = front ? 3.2 + r() * 2.2 : -4.5 - r() * 2.0 - (lx < -1 && lx > -11 ? 3.5 : 0);
     if (!clear(lx, lz, 0.3)) continue;
-    const s = 0.22 + r() * r() * 0.6;
-    R.add(SM[Math.floor(r() * 6)], lx, gy(lx, lz) - s * 0.3, lz, s * (0.9 + r() * 0.5), s * (0.5 + r() * 0.4), s * (0.9 + r() * 0.5), r() * 6.28, (r() - 0.5) * 0.4, (r() - 0.5) * 0.4);
+    const s = 0.10+0.15*r();
+    R.add(SM[Math.floor(r()*6)],lx,gy(lx,lz)-0.6*s,lz,s,1.5*s,0.84*s,r()*6.28);
   }
-  for (let i = 0; i < 18; i++) {
-    const lz = -12 + r() * 30, side = r() < 0.5 ? -1 : 1, lx = pathX(lz) + side * (1.55 + r() * 0.8);
-    if (!clear(lx, lz, 0.05) || Math.hypot(lx - 1.95, lz - 8.8) < 0.8) continue;
-    const s = 0.18 + r() * 0.3;
-    R.add(SM[Math.floor(r() * 6)], lx, gy(lx, lz) - s * 0.25, lz, s, s * 0.6, s, r() * 6.28);
+  const verge = [];
+  for (let i = 0; i < 28; i++) {
+    const z = -5+i*0.72+0.81*(r()-0.5), side = i%2 ? 1 : -1;
+    const s = 0.12+r()*0.13;
+    let x = pathX(z);
+    while (pathD(x,z) < 0.79 + s) x += side * 0.04;
+    R.add(SM[Math.floor(r()*6)], x, gy(x,z)-s*0.67, z, s, s*1.7, s*0.8, r()*6.28);
+    verge.push([x,z+0.25],[x+side*0.12,z-0.33]);
   }
-  // 镜面白石 on the slope right of the path, its dressed face turned to the gate
+  // 地面承重的立峰，错开前后接缝，西侧留出曲径。
+  for (const [x,z,w,h,d,i] of [[0.45,-1,2.45,8.9,2.1,1],[2.65,-2,1.95,8,2.1,4],[-1.1,-2.6,1.8,7.9,1.9,6]]) {
+    R.add(i,x,gy(x,z)-0.55,z,w,h/R.height(i),d,0);
+  }
   {
-    const geo = mirrorStoneGeometry(13, 3.9, 3.7, 1.9);
-    const m = new THREE.Mesh(geo, mat);
-    const lx = 3.6, lz = 6.2;
-    m.position.set(lx, gy(lx, lz) - 0.4, lz); m.rotation.set(-0.05, -0.28, 0.02);
-    // Leave the white stone uninscribed. The name belongs on the separate waymarker.
-    g.add(m);
-    for (const [dx, dz, s] of [[-2.0, 0.3, 0.75], [1.9, 0.5, 0.6], [0.4, -1.0, 0.9], [-0.7, 1.1, 0.45]]) {
-      const x = lx + dx, z = lz + dz; if (!clear(x, z, s * 0.5)) continue;
-      R.add(HU[Math.floor(r() * 2)], x, gy(x, z) - s * 0.3, z, s, s * 0.7, s, r() * 6.28, (r() - 0.5) * 0.3, 0);
+    const lx = 3.6, lz = 4.95, baseY = gy(lx,lz);
+    const geo = mirrorStoneGeometry(13,1.38,2.04,0.33);
+    // 背石接山，台石与两侧小峰压住边角。
+    for (const [i,x,z,w,h,d] of [[10,0,-1.24,1.46,3.72,1.04],[12,0,-0.12,1.24,1.84,0.81],
+      [14,-0.95,-0.19,0.52,2.76,0.68],[11,0.99,0.04,0.51,3.28,0.61]]) {
+      R.add(i,lx+x,baseY-0.23,lz+z,w,h,d,0);
     }
+    const map = T.coupletTexture(p.plaque, { bg:'#d9d6cf', fg:'#234c3b', border:'#d9d6cf' });
+    const c = map.image, ctx = c.getContext('2d');
+    c.width = 310; c.height = 760;
+    ctx.fillStyle = '#d9d6cf'; ctx.fillRect(0,0,310,760);
+    const dust=ctx.createLinearGradient(0,0,0,760);
+    dust.addColorStop(0,'#726c6080'); dust.addColorStop(.19,'#92887610');
+    dust.addColorStop(.76,'#92887608'); dust.addColorStop(1,'#6863548c');
+    ctx.fillStyle=dust; ctx.fillRect(0,0,310,760);
+    for (let j=0;j<19;j++) {
+      const x = r()*310, len = 65+r()*515;
+      const width = 3+10*r(); // Keep the surrounding rock and grass seed sequence.
+      if (![1,7,14].includes(j)) continue;
+      const wash = ctx.createLinearGradient(x,0,x,len);
+      wash.addColorStop(0,'rgba(76,70,58,0.10)'); wash.addColorStop(1,'rgba(76,70,58,0)');
+      ctx.fillStyle=wash; ctx.fillRect(x,0,width,len);
+    }
+    ctx.font = 'bold 92px "Kaiti SC","STKaiti","KaiTi",serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    [...p.plaque].forEach((ch,i) => {
+      const y = 380+(i-2)*117;
+      ctx.fillStyle = '#faf6ed'; ctx.fillText(ch,157,y+3);
+      ctx.fillStyle = '#172f27'; ctx.fillText(ch,154,y-2);
+      ctx.fillStyle = '#32604d'; ctx.fillText(ch,155,y);
+    });
+    const m = new THREE.Mesh(geo,new THREE.MeshStandardMaterial({
+      map,vertexColors:true,bumpMap:map,bumpScale:0.003,roughness:0.84
+    }));
+    m.position.set(lx,baseY+1.36,lz); m.rotation.set(0.11,-0.28,0,'YXZ');
+    m.castShadow=m.receiveShadow=true; g.add(m);
   }
   g.add(R.build(mat));
-  // The path turns west just beyond this marker. Its base sits clear of the
-  // paving and its face looks back towards people entering from the south.
-  const marker = pathMarker(p.plaque);
-  marker.position.set(1.95, gy(1.95, 8.8), 8.8);
-  marker.rotation.y = -0.48;
-  g.add(marker);
   // 书带草 where stone meets soil: front and back foot of the screen, around the boulders, by the path
   {
-    const pts = [];
+    const pts = [...verge];
     for (const M of masses) for (let i = 0; i < M.len * 9; i++) {
       const x = (r() - 0.5) * (M.len + 1);
       for (const sideZ of [1, -1]) {
@@ -385,6 +382,9 @@ B.qinfangting = (p, g) => {
   const bgeo = new THREE.ExtrudeGeometry(s2, { depth: w, bevelEnabled: false, curveSegments: 20 });
   bgeo.translate(0, 0, -w / 2); bgeo.rotateY(Math.PI / 2);
   g.add(new THREE.Mesh(bgeo, MAT.marble));
+  const paving = new THREE.Mesh(new THREE.PlaneGeometry(w, len), MAT.paving);
+  paving.rotation.x = -Math.PI/2;
+  paving.position.y = deckY+0.004; g.add(paving);
   const mask = archMask(), water = archWater(), K = masonry();
   const rings = [archRing(2.1, rise(7)), archRing(2.6, rise(0))];
   for (const zc of [-7, 0, 7]) for (const side of [-1, 1]) {
@@ -505,27 +505,205 @@ B.zhengdian = (p, g) => {
     couplet: ['天地啟宏慈赤子蒼頭同感戴', '古今垂曠典九州萬國被恩榮'] });
   furnish('zhengdian', hallMain, { w: 26, d: 12, h: 5.2, platform: 1.4 });
   hallMain.position.z = 0; g.add(collide(hallMain));
-  // 大观楼 behind, flanked by 缀锦阁 (east) and 含芳阁 (west)
-  const main = A.lou({ pitch: 0.23, stairSide: 1, w: 22, d: 10, h1: 4.6, h2: 4.0, bays: 7, roofType: 'xieshan', roofMat: MAT.tile, plaque: '大觀樓', paint: 'hexi' });
-  main.position.set(0, 0, -22); g.add(collide(main));
-  const east = A.lou({ stairSide: -1, w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '綴錦閣', paint: 'hexi' });
-  east.position.set(25, 0, -16); east.rotation.y = -Math.PI / 2; g.add(collide(east));
-  const west = A.lou({ stairSide: 1, w: 10, d: 7, h1: 3.8, h2: 3.4, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, plaque: '含芳閣', paint: 'hexi' });
-  west.position.set(-25, 0, -16); west.rotation.y = Math.PI / 2; g.add(collide(west));
-  main.userData.gallery.id = 'daguan';
-  west.userData.gallery.id = 'hanfang';
-  east.userData.gallery.id = 'zhuijin';
-  // 复道萦纡: corridors tie hall, tower and side pavilions together
-  g.add(A.corridor([[-13.5, -2], [-21, -2], [-21, -11]], {crossing:{0:0}}));
-  g.add(A.corridor([[13.5, -2], [21, -2], [21, -11]], {crossing:{0:0}}));
-  g.add(A.corridor([[-25, -21], [-25, -26], [-11, -26]]));
-  g.add(A.corridor([[25, -21], [25, -26], [11, -26]]));
-  g.add(A.corridor([[-17, 8], [-26, 8], [-26, 22], [-12, 24]], {crossing:{0:0,1:2,2:2}}));
-  g.add(A.corridor([[17, 8], [26, 8], [26, 22], [12, 24]], {crossing:{0:0,1:2,2:2}}));
+  // 第十七回「崇閣巍峨，層樓高起，面面琳宮合抱，迢迢复道縈紆」
+  const timber = (parent,x,y,z,w,h,d,mat=MAT.wood) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+    o.position.set(x,y,z); parent.add(o); return o;
+  };
+  const style = { pitch:0.23, paint:'hexi', dougong:true, lattice:'wanzi',
+    roofType:'xieshan', wallMat:MAT.wood, lanterns:'palace' };
+  function balcony(group,w,d,y,stairSide=0) {
+    timber(group,0,y-0.16,0,w+1.8,0.29,d+1.8);
+    if (stairSide) {
+      // Keep the stair foot behind the recessed corner of the main podium.
+      const stairDepth = w>15 ? 6.1 : d;
+      group.userData.gallery = {w,d:stairDepth,y};
+      const stair = buildStair(group,MAT,stairSide);
+      if (w>15) {
+        // Fit the turn between the diagonal path and the overhead link.
+        // Keep the first riser fixed and match upperFloor to the shorter run.
+        const flight = group.children.at(-1);
+        flight.scale.z = .8;
+        flight.position.z = stair.front*(1-flight.scale.z);
+        stair.tread *= flight.scale.z;
+        stair.back = stair.front-stair.n*stair.tread;
+      }
+      group.userData.gallery = {w,d,y,stair};
+    }
+    for (const s of [-1,1]) for (const front of [true,false]) {
+      const rail = new THREE.Group();
+      rail.position.set(front?0:s*(w/2+0.9),y,front?s*(d/2+0.9):0);
+      if (!front) rail.rotation.y = -Math.PI/2;
+      group.add(rail);
+      const half = (front?w:d)/2+0.9;
+      const stairEdge = !front && s===stairSide;
+      const end = stairEdge ? group.userData.gallery.stair.front : half;
+      const opening = stairSide && !front && (w>15 || s!==stairSide);
+      const entry = w>15 ? -4.5 : 0;
+      const spans = opening ? [[-half,entry-1],[entry+1,end]] : [[-half,end]];
+      if (stairEdge && w>15) spans.push([end+1.28,half]);
+      for (const [a,b] of spans) {
+        for (const h of [0.18,0.82]) timber(rail,(a+b)/2,h,0,b-a,0.09,0.1,MAT.redRail);
+        const n = Math.ceil((b-a)/0.42);
+        for (let i=0;i<=n;i++) {
+          const post = i%4===0 || i===n;
+          timber(rail,a+(b-a)*i/n,0.48,0,post?0.11:0.05,post?0.96:0.6,0.09,MAT.redRail);
+        }
+      }
+    }
+  }
+  const main = new THREE.Group();
+  const podium = 2.9;
+  main.position.set(0,podium,-18.5);
+  // Local zero is shared by the stone landing and buildStair's first riser.
+  const slab = (x,y,z,w,h,d,mat) => {
+    const mesh = timber(main,x,y-h/2,z,w,h,d,mat);
+    mesh.userData.walkSlab = {w,h,d};
+  };
+  // Follow the two diagonal approaches with stepped shoulders. The stone
+  // facing and the registered surface end together, including at the corners.
+  function landingStrip(x,w,front) {
+    const depth=6.8+front, z=(front-6.8)/2;
+    timber(main,x,-1.56,z,w,2.76,depth-.18,MAT.brick);
+    slab(x,0,z,w,.18,depth,ashlar);
+  }
+  landingStrip(0,5,6.8);
+  for(const side of [-1,1]) {
+    landingStrip(side*7.05,9.1,5.6);
+    landingStrip(side*13,2.8,3.8);
+    landingStrip(side*14.95,1.1,3.4);
+    landingStrip(side*15.875,.75,2.55);
+    // Approach from the rear so the guided walk never crosses a riser.
+    for(let i=0;i<16;i++){
+      const h=podium*(i+1)/16;
+      slab(side*12.8,h-podium,-6.8-(15.5-i)*.32,3,h,.32,treadStone);
+    }
+  }
+  const bridgeY = 5.6, wingX = 31.8;
+  const lower = A.hall({...style,w:22,d:10,bays:7,h:4.4,roofType:'none'});
+  main.add(collide(lower));
+  const skirt = A.roof(25.2,13.2,1.2,'wudian',MAT.tile,{pitch:0.23,grade:'da'});
+  skirt.position.y = 5; main.add(skirt);
+  balcony(main,22,10,bridgeY,1);
+  // 下扇与上横披共用柱网，梁枋封住腰檐和平座之间的空隙。
+  const middle = A.hall({...style,w:18.8,d:8.6,bays:7,h:4.6,platform:0.3,
+    lanterns:false,steps:false,platMat:MAT.wood,roofType:'none'});
+  middle.position.y = bridgeY-0.3; main.add(middle);
+  const transom = A.hall({...style,w:18.8,d:8.6,bays:7,h:4.1,platform:0.65,
+    frontOpen:true,lanterns:false,steps:false,platMat:MAT.wood,roofType:'none'});
+  transom.position.y = 10.5; main.add(transom);
+  for(let i=-3;i<=3;i++){
+    const x=i*18.8/7;
+    timber(main,x,10.85,4.33,18.8/7,0.65,0.32,MAT.beamHexi);
+    for(let j=-1;j<=1;j++)
+      timber(main,x+j*.78,13.05,4.22,.77,3.8,.12,MAT.lattice);
+    timber(main,x,13.48,4.36,18.8/7,.22,.18,MAT.redRail);
+  }
+  // 两道坡瓦收进平座。只取瓦面、望板和椽头，内侧不做穿楼的正脊。
+  function waist(w,d,y,rise) {
+    const roof = A.roof(w,d,d*.43,'wudian',MAT.tile,{pitch:.23,grade:'da',p:1,lift:.48});
+    for(const mesh of roof.children.slice(0,3)){
+      const pos=mesh.geometry.attributes.position;
+      const cap=rise-(mesh.material===MAT.soffit ? .14 : 0);
+      for(let i=0;i<pos.count;i++) pos.setY(i,Math.min(cap,pos.getY(i)));
+      mesh.position.y+=y;
+      main.add(mesh);
+    }
+  }
+  waist(23.6,14.6,15.38,1.17);
+  waist(21,11.6,16.61,1.09);
+  const deckY = 17.96;
+  timber(main,0,16.88,0,17.4,1.55,7.1,MAT.beamHexi);
+  balcony(main,16,5.6,deckY);
+  const crown = A.hall({...style,w:16,d:5.6,h:2,bays:5,platform:0.3,roofH:1.32,roofType:'none',
+    lanterns:false,steps:false,platMat:MAT.wood,plaque:'大觀樓'});
+  const capRoof=A.roof(19.2,8.8,1.32,'xieshan',MAT.tile,{pitch:.23,grade:'da',p:1.04,overhang:1.6});
+  capRoof.position.y=2.8;
+  crown.add(capRoof);
+  crown.position.y = deckY-0.3; main.add(crown);
+  main.userData.top = crown.position.y+crown.userData.top;
+  main.userData.gallery.id = 'daguan'; g.add(main);
+
+  // 第四十回「回來咱們就在綴錦閣底下吃酒，又寬闊，又聽的近。」
+  // 外梯下口要落在整平区，离中心超过 41 m 时东侧首级高差超出步行阈值。
+
+  for (const s of [-1,1]) {
+    const wing = new THREE.Group();
+    wing.position.set(s*wingX,0,26);
+    const base = A.hall({...style,w:10,d:7,h:3.8,bays:3,frontOpen:true,backWall:false,
+      sideWalls:false,openCenter:true,roofType:'none'});
+    wing.add(collide(base));
+    const waist = A.roof(13.2,10.2,1.2,'wudian',MAT.tile,{pitch:0.23,grade:'da'});
+    waist.position.y = 4.4; wing.add(waist);
+    balcony(wing,10,7,bridgeY,s);
+    const upper = A.hall({...style,w:8.5,d:5.9,h:3.7,lanterns:false,steps:false,bays:3,platform:0.3,platMat:MAT.wood,
+      plaque:s>0?'綴錦閣':'含芳閣'});
+    upper.position.y = bridgeY-0.3; wing.add(upper);
+    wing.userData.gallery.id = s>0?'zhuijin':'hanfang';
+    g.add(wing);
+
+    // 主廊长 49 m，支廊在中间柱南侧的整间接入。
+    const run=49, bay=run/16, junction=(run-bay)/2;
+    function flyway(points) {
+      const path = points.map(([x,z])=>[s*x,z]);
+      const covered = A.corridor(path,{w:1.8,h:2.35,colMat:MAT.column});
+      // 丁字口内侧横凳、栏板让出一间。
+      if (path.length>2) {
+        const long = covered.children[1];
+        for (const o of [...long.children]) {
+          const dim = o.geometry?.parameters;
+          if(o.material!==MAT.redRail || o.position.z*s>=0 || !dim) continue;
+          if(dim.width>40) {
+            long.remove(o);
+            for(const [a,b] of [[0,junction-1],[junction+1,run]])
+              timber(long,(a+b-run)/2,o.position.y,o.position.z,b-a,dim.height,dim.depth,MAT.redRail);
+          } else if(Math.abs(o.position.x+bay/2)<1) long.remove(o);
+        }
+      }
+      for(const seg of covered.children) for(const post of seg.children)
+        if(post.material===MAT.column && post.geometry?.type==='CylinderGeometry')
+          post.scale.x=post.scale.z=1.36;
+      covered.position.y = bridgeY-0.3; g.add(covered);
+      for (let i=1;i<path.length;i++) {
+        const [x,z] = path[i-1], dx = path[i][0]-x, dz = path[i][1]-z;
+        const span = new THREE.Group(), len = Math.hypot(dx,dz), n = Math.max(1,Math.floor(len/3));
+        span.position.set(x,0,z); span.rotation.y = -Math.atan2(dz,dx); g.add(span);
+        for (const q of [-0.9,0.9]) {
+          const openings = i===2 && q*s<0 ? [[0,junction-1],[junction+1,len]] : [[0,len]];
+          for (const [a,b] of openings)
+            timber(span,(a+b)/2,bridgeY+0.89,q,b-a,0.09,0.09,MAT.redRail);
+          timber(span,len/2,bridgeY-0.42,q,len,0.26,0.25,MAT.beam);
+          for (let j=0;j<=n;j++) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.17,0.19,bridgeY-0.4,10),MAT.column);
+            post.position.set(j*len/n,bridgeY/2-0.1,q); span.add(post);
+            timber(span,j*len/n,0.18,q,0.43,0.36,0.43,MAT.stone);
+          }
+        }
+      }
+    }
+    // 共用一条南北廊，正殿山面在丁字口接入。
+    flyway([[wingX-5.9,26],[18.9,26],[18.9,-23],[17.5,-23]]);
+    // The final bay rises to the new gallery. Keep the link above ground open.
+    const link=new THREE.Group();
+    link.position.set(s*17.5,bridgeY,-23);
+    link.scale.x=-s;
+    g.add(link);
+    const climb=Math.atan2(podium,5.6);
+    for(let i=0;i<16;i++)
+      timber(link,(i+.5)*.35,(i+1)*podium/16-.12,0,.35,.24,1.8);
+    for(const z of [-.87,.87]){
+      for(const h of [-.25,.85])
+        timber(link,2.8,podium/2+h,z,Math.hypot(5.6,podium),h<0?.31:.1,.14,
+          h<0?MAT.beam:MAT.redRail).rotation.z=climb;
+      for(let i=0;i<=8;i++)
+        timber(link,.7*i,podium*i/8+.36,z,.11,1.1,.11,MAT.redRail);
+    }
+    flyway([[12.9,26-junction],[18.9,26-junction]]);
+  }
   // 东西配殿
   for (const sx of [-1, 1]) {
     const side = A.hall({ w: 12, d: 6, h: 3.8, bays: 3, roofType: 'xieshan', roofMat: MAT.tile, lanterns: 'palace', paint: 'xuanzi' });
-    side.position.set(sx * 31, 0, 14); side.rotation.y = -sx * Math.PI / 2; g.add(collide(side));
+    side.position.set(sx * 32, 0, 9); side.rotation.y = -sx * Math.PI / 2; g.add(collide(side));
   }
   addProp(p, 'ding', 0, 27, 2.6, 0);
   // 月台上铜鹿、铜鹤各一对（86 版北京大观园顾恩思义殿前陈设，research/refs.md）
@@ -539,7 +717,7 @@ B.zhengdian = (p, g) => {
   // 青松拂檐
   addFlora(p, 'pine', -36, -4, 8, 6);
   addFlora(p, 'pine', 36, -4, 8, 6);
-  addFlora(p, 'pine', 0, -32, 8, 14);
+  addFlora(p, 'pine', -19, -28, 4, 7);
   label(p, 24);
 };
 
@@ -553,7 +731,7 @@ function paifangMaterials() {
   if (_pfMats) return _pfMats;
   // Both plain blocks and carved panels share the same stone and rain streaks.
   const stone = (bumpMap = null) => triplanarPBR(
-    new THREE.MeshStandardMaterial({ bumpMap, bumpScale: 0.011 }), 'marble_rock_02',
+    new THREE.MeshStandardMaterial({ bumpMap, bumpScale: 0.026 }), 'marble_rock_02',
     { scale: 0.45, tint: '#c9c5bb', rough: 0.88, normalScale: 0.31, key: 'pf' }
   );
   // carved faces (额枋、花板): relief drawn into a canvas used as albedo shading + bump
@@ -565,19 +743,17 @@ function paifangMaterials() {
     const t = new THREE.CanvasTexture(c); t.anisotropy = 8; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
     return t;
   };
-  // 额枋: a sunk panel with 旋子-style whorls at each end and a running 螭 scroll in the middle
-  const beamBump = carve(1024, 128, (x, w, h) => {
-    x.strokeStyle = '#d8d8d8'; x.lineWidth = 6; x.strokeRect(10, 10, w - 20, h - 20);
-    x.fillStyle = '#5a5a5a'; x.fillRect(22, 22, w - 44, h - 44);
-    x.lineCap = 'round';
-    for (const cx of [90, w - 90]) for (const r of [40, 27, 14]) { x.strokeStyle = '#c8c8c8'; x.lineWidth = 7; x.beginPath(); x.arc(cx, h / 2, r, 0, Math.PI * 2); x.stroke(); }
-    x.strokeStyle = '#bdbdbd'; x.lineWidth = 9;
-    for (let i = 0; i < 10; i++) { // 卷草 scroll
-      const x0 = 170 + i * 69;
-      x.beginPath(); x.moveTo(x0, h / 2 + 22);
-      x.bezierCurveTo(x0 + 20, h / 2 - 34, x0 + 52, h / 2 - 30, x0 + 46, h / 2 - 2);
-      x.bezierCurveTo(x0 + 42, h / 2 + 18, x0 + 22, h / 2 + 10, x0 + 28, h / 2 - 6);
-      x.stroke();
+  // 中央团云最高，两侧错落收小。
+  const beamBump = carve(1024,128,(x,w,h)=>{
+    x.strokeStyle='#c3c3c3'; x.lineWidth=6; x.strokeRect(8,8,w-16,h-16);
+    for (const [cx,cy,r] of [[512,64,53],[303,66,30],[169,50,20],[68,77,12],
+      [714,57,31],[862,78,21],[960,53,13]]) {
+      for (const [u,v,k] of [[-1.45,.13,.61],[1.36,.18,.72],[0,-.05,1]]) {
+        const a=cx+u*r,b=cy+v*r;
+        const relief=x.createRadialGradient(a,b,0,a,b,r*k);
+        relief.addColorStop(0,'#eeeeee'); relief.addColorStop(.76,'#bcbcbc'); relief.addColorStop(1,'#525252');
+        x.fillStyle=relief; x.beginPath(); x.arc(a,b,r*k,0,Math.PI*2); x.fill();
+      }
     }
   });
   // Keep the silhouette of the braces, with the same dressed finish as the posts.
@@ -590,23 +766,18 @@ function stoneGoldPlaque(text, w, h) {
   const H = 220, W = Math.round(H * w / h);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
-  // Match the adjoining stone after the linear albedo adjustment.
-  x.fillStyle = '#635e55';
-  x.fillRect(0, 0, W, H);
-  for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '90,86,78' : '250,248,240'},${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * W, Math.random() * H, 2 + Math.random() * 10, 1 + Math.random() * 4); }
-  // raised frame with a sunk field
-  x.strokeStyle = 'rgba(255,255,255,0.55)'; x.lineWidth = 5; x.strokeRect(12, 12, W - 24, H - 24);
-  x.strokeStyle = 'rgba(60,56,50,0.45)'; x.lineWidth = 3; x.strokeRect(19, 19, W - 38, H - 38);
+  // Let the carved backing itself show through between the strokes.
+  x.strokeStyle = '#947539'; x.lineWidth = 3; x.strokeRect(12,12,W-24,H-24);
   const cw = Math.min((W - 60) / n, H * 0.82);
   x.font = `bold ${Math.round(cw * 0.8)}px "Kaiti SC","STKaiti","KaiTi",serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
   chars.forEach((ch, i) => {
     const cx = W / 2 + ((n - 1) / 2 - i) * cw; // 右起
     x.fillStyle = 'rgba(40,34,24,0.7)'; x.fillText(ch, cx + 4, H / 2 + 5);   // cut edge in shadow
-    x.fillStyle = '#a07a26'; x.fillText(ch, cx, H / 2);                     // 填金
+    x.fillStyle = '#c29031'; x.fillText(ch, cx, H / 2);                     // 填金
     x.fillStyle = 'rgba(255,236,170,0.35)'; x.fillText(ch, cx - 1.5, H / 2 - 2);
   });
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.9, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2 }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.3, roughness: 0.9, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2 }));
   m.userData.keepSeparate = true;
   return m;
 }
@@ -616,7 +787,7 @@ function paifangGeometry() {
   const PW = 0.66;                                   // 方柱 0.66 m
   const cols = [[-5.05, 5.7], [-2.05, 7.1], [2.05, 7.1], [5.05, 5.7]]; // [x, shaft height]
   for (const [cx, hgt] of cols) {
-    boxAt(plain, PW, hgt, PW, cx, hgt / 2, 0);
+    plain.push(new RoundedBoxGeometry(PW,hgt,PW,1,0.043).translate(cx,hgt/2,0));
     boxAt(plain, PW + 0.5, 0.38, PW + 0.5, cx, 0.11, 0);     // 柱础 / 夹杆石座
     // 仰覆莲共用腰线。每瓣两点托住圆唇、一点收进瓣沟，上下错半瓣。
     boxAt(plain,0.88,0.11,0.88,cx,hgt+0.055,0);
@@ -645,21 +816,22 @@ function paifangGeometry() {
     lotus.setIndex(indices);
     lotus.computeVertexNormals();
     plain.push(lotus,new THREE.SphereGeometry(0.15,8,6).translate(cx,hgt+0.65,0));
-    // 戗石 front and back: a tall wedge whose face rolls into a scroll at the foot
-    const sh = new THREE.Shape();
-    const L = hgt > 6 ? 1.9 : 1.6, Ht = hgt > 6 ? 3.1 : 2.6;
-    sh.moveTo(0, -0.06); sh.lineTo(L, -0.24); sh.lineTo(L, 0.32);
-    sh.bezierCurveTo(L + 0.05, 0.85, L * 0.55, 0.75, L * 0.55, 1.1);
-    sh.bezierCurveTo(L * 0.5, 1.6, 0.25, Ht * 0.7, 0.12, Ht); sh.lineTo(0, Ht); sh.closePath();
-    const ex = new THREE.ExtrudeGeometry(sh, { depth: 0.46, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1, curveSegments: 10 });
-    // shape (u,v) metres → texture 0..1
-    const uv = ex.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / (L + 0.1), uv.getY(i) / Ht);
-    for (const s of [1, -1]) {
-      const g = ex.clone();
-      g.translate(0, 0, -0.23);                 // centre the slab on the column axis
-      g.rotateY(s > 0 ? -Math.PI / 2 : Math.PI / 2); // shape u runs along ±z
-      g.translate(cx, 0, s * PW / 2);
-      plain.push(g);
+    // 须弥座承鼓，鼓面朝两山，鼓身前后夹柱。
+    const radius=hgt>6 ? .53 : .47;
+    for (const sign of [-1,1]) {
+      const z=sign*(PW/2+radius-.025);
+      for (const [y,h,w,d] of [[.09,.22,.81,1.17],[.24,.08,.72,1.08],
+        [.39,.22,.57,.92],[.54,.08,.72,1.06],[.615,.09,.79,1.14]]) {
+        boxAt(plain,w,h,d,cx,y,z);
+      }
+      const cy=.61+radius;
+      plain.push(new THREE.CylinderGeometry(radius,radius,.62,24).rotateZ(Math.PI/2).translate(cx,cy,z));
+      for (const face of [-1,1]) {
+        const ring = new THREE.TorusGeometry(radius*.81,.027,4,20);
+        plain.push(ring.rotateY(Math.PI/2).translate(cx+face*.31,cy,z));
+        plain.push(new THREE.CylinderGeometry(radius*.54,radius*.64,.05,16)
+          .rotateZ(-face*Math.PI/2).translate(cx+face*.328,cy,z));
+      }
     }
   }
   // 明间: 大额枋 · 字牌 · 上枋 (出头 past the columns)
@@ -669,7 +841,11 @@ function paifangGeometry() {
   boxAt(beam, 4.1 + PW + 0.9, 0.42, 0.56, 0, 6.47, 0);
   boxAt(plain, 4.1 + PW + 1.0, 0.1, 0.62, 0, 6.73, 0);
   // 花板 under the 大额枋 (thin openwork-looking slab) and 雀替 at the column heads
-  boxAt(beam, cIn * 2, 0.32, 0.26, 0, 4.58, 0);
+  for (const y of [4.46,4.70]) boxAt(plain,cIn*2,0.08,0.26,0,y,0);
+  for (let i=-5;i<=5;i++) {
+    const knot = new THREE.BoxGeometry(0.19-.023*Math.abs(i),0.19-.023*Math.abs(i),0.22);
+    beam.push(knot.rotateZ(Math.PI/4).translate(i*0.31,4.58,0));
+  }
   for (const s of [-1, 1]) {
     const q = new THREE.Shape(); q.moveTo(0, 0); q.lineTo(0.9, 0); q.bezierCurveTo(0.6, -0.08, 0.3, -0.25, 0, -0.5); q.lineTo(0, 0);
     const qg = new THREE.ExtrudeGeometry(q, { depth: 0.22, bevelEnabled: false, curveSegments: 6 }); qg.translate(0, 0, -0.11);

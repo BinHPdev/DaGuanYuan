@@ -80,7 +80,7 @@ function makeTaihuSDF(seed, fine = true) {
   const dents = [];
   if (fine) for (let i = 0; i < 14; i++) {
     const L = lobes[Math.floor(r() * lobes.length)], th = r() * Math.PI * 2, ph = (r() - 0.5) * 2.2;
-    dents.push([L.c[0] + Math.cos(th) * Math.cos(ph) * L.rr[0], L.c[1] + Math.sin(ph) * L.rr[1] * 0.8, L.c[2] + Math.sin(th) * Math.cos(ph) * L.rr[2], 0.07 + r() * 0.09]);
+    dents.push([L.c[0] + Math.cos(th) * Math.cos(ph) * L.rr[0], L.c[1] + Math.sin(ph) * L.rr[1] * 0.8, L.c[2] + Math.sin(th) * Math.cos(ph) * L.rr[2], 0.04 + r() * 0.06]);
   }
   return (x, y, z) => {
     // domain warp for organic, wrinkled ("皱") forms
@@ -97,7 +97,7 @@ function makeTaihuSDF(seed, fine = true) {
     }
     // vertical erosion grooves and fine pitting
     d += 0.035 * Math.sin(Math.atan2(wz, wx) * 7 + 3 * n3(wx * 2, wy * 0.5, wz * 2));
-    d += (fine ? 0.045 : 0.035) * fbm(wx * 3.1 + o[1], wy * 3.1, wz * 3.1 + o[2], fine ? 3 : 2);
+    d += (fine ? 0.023 : 0.018) * fbm(wx * 3.1 + o[1], wy * 3.1, wz * 3.1 + o[2], fine ? 3 : 2);
     d += beds(x*1.9,y*1.9,z*1.9);
     // tunnels and cellular pits
     const tunnelNoise = 0.3 * n3(wx * 4, wy * 4, wz * 4);
@@ -254,7 +254,7 @@ function shadeSDF(sdf, pos, idx, base, seed, ao = [0.06, 0.14, 0.28], tintF = 3)
     // Warped fields are not unit distance. A shallow gradient on an open
     // face is not occlusion. Require obstruction at the longest probe too.
     const cavity = smoothClamp(o,0.55,1.65)*smoothClamp(farOcclusion,.18,.72);
-    const tint = 0.96 + 0.012 * n3(x * tintF + seed, y * tintF, z * tintF);
+    const tint = 0.98 + 0.006 * n3(x * tintF + seed, y * tintF, z * tintF);
     col[v * 3] = base.r * tint; col[v * 3 + 1] = base.g * tint; col[v * 3 + 2] = base.b * tint;
     uv[v * 2] = (y - y0) / (y1 - y0 || 1);
     uv[v * 2 + 1] = cavity;
@@ -287,6 +287,21 @@ function shadeSDF(sdf, pos, idx, base, seed, ao = [0.06, 0.14, 0.28], tintF = 3)
     // Reserve .75 in the fractional channel for columns without an uphill lip.
     const drop = lips.has(key) ? lips.get(key)-h : 1.5;
     uv[2*v+1] = -(1+Math.round(255*uv[2*v+1])+0.5*drop);
+  }
+  // Average connected SDF gradients without welding across cave walls.
+  const smooth = new Float32Array(n*3);
+  for(let i=0;i<idx.length;i++){
+    const a=3*idx[i], b=3*idx[i%3===2 ? i-2 : i+1];
+    const w=Math.max(0,nor[a]*nor[b]+nor[a+1]*nor[b+1]+nor[a+2]*nor[b+2]);
+    for(let k=0;k<3;k++){
+      smooth[a+k]+=w*nor[b+k];
+      smooth[b+k]+=w*nor[a+k];
+    }
+  }
+  for(let a=0;a<n*3;a+=3){
+    for(let k=0;k<3;k++) nor[a+k]+=smooth[a+k]*.32;
+    const len=length3(nor[a],nor[a+1],nor[a+2])||1;
+    for(let k=0;k<3;k++) nor[a+k]/=len;
   }
   // fix winding against the gradient
   for (let t = 0; t < idx.length; t += 3) {
@@ -402,7 +417,7 @@ function buildVariant(kind, seed, res) {
   const sdf = kind === 'huang' ? makeHuangSDF(seed) : makeTaihuSDF(seed, fine);
   const raw = polygonise(sdf, res || (kind === 'huang' ? 32 : 42), kind === 'huang' ? 1.25 : 1.45);
   const { pos, idx } = largestPiece(raw.pos, raw.idx);
-  const base = kind === 'huang' ? new THREE.Color('#938e82') : new THREE.Color('#8f918f');
+  const base = kind === 'huang' ? new THREE.Color('#938e82') : new THREE.Color('#989384');
   const g = shadeSDF(sdf, pos, idx, base, seed);
   // sit the stone on y = 0 with a little of it buried
   g.computeBoundingBox();
@@ -425,7 +440,7 @@ function buildVariant(kind, seed, res) {
 // metres in its own frame (x along the screen, y up from the ground at 0, z through it); the base runs
 // ~1.4 m below 0 so it can be sunk into the slope. `carve(x, y, z)` (same frame, > 0 outside) cuts a
 // negative volume, e.g. a path corridor or a cave the path threads. Returns { geometry, sdf }.
-export function massifGeometry({ seed = 1, len = 12, height = 6, depth = 6, step = 0.2, caves = 2, carve = null, tint = '#8f918f' } = {}) {
+export function massifGeometry({ seed = 1, len = 12, height = 6, depth = 6, step = 0.2, caves = 2, carve = null, tint = '#989384' } = {}) {
   const start = performance.now();
   step = Math.min(step, 0.16);
   const beds = bedding(seed, Math.min(0.105, 1.5*step));
@@ -507,7 +522,7 @@ export function massifGeometry({ seed = 1, len = 12, height = 6, depth = 6, step
       d = Math.min(d, e) - h * h * K * 0.25;
     }
     // weathering: wrinkles and solution grooves at two scales
-    d += 0.07 * fbm(wx * 1.4 + o[1], wy * 1.4, wz * 1.4 + o[2], 3);
+    d += 0.035 * fbm(wx * 1.4 + o[1], wy * 1.4, wz * 1.4 + o[2], 3);
     d += 0.035 * Math.abs(n3(wx * 3.2, wy * 1.2 + o[0], wz * 3.2));
     d += beds(x,y,z);
     if (d > 1.6) return carve ? Math.max(d, -carve(x, y, z)) : d; // larger than any tunnel or pocket radius
@@ -528,30 +543,23 @@ export function massifGeometry({ seed = 1, len = 12, height = 6, depth = 6, step
 }
 function smoothClamp(v, a, b) { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); }
 
-// A pale stone with one face dressed flat for an inscription (镜面白石): an irregular, weathered
-// block everywhere except an oval on the front (+z) face that has been ground smooth.
-// Units: metres, base at y ≈ 0, face toward +z. Returns geometry for rockMaterial().
-export function mirrorStoneGeometry(seed = 7, w = 3.8, h = 3.6, t = 1.9) {
-  const start = performance.now();
-  const r = mulberry(seed), o = [r() * 40, r() * 40, r() * 40];
-  const fz = t * 0.36; // the dressed face plane
-  const sdf = (x, y, z) => {
-    const wx = x + 0.22 * n3(x * 0.6 + o[0], y * 0.6, z * 0.6), wy = y + 0.18 * n3(x * 0.6, y * 0.6 + o[1], z * 0.6);
-    const dx = wx / (w / 2), dy = (wy - h * 0.46) / (h / 2), dz = z / (t / 2);
-    let d = (length3(dx, dy * 1.05, dz) - 1) * Math.min(w, h, t) * 0.5;
-    d += 0.12 * fbm(x * 1.1 + o[2], y * 1.1, z * 1.1, 3) + 0.05 * Math.sin(y * 7 + 2 * n3(x, y, z)); // weathered, ribbed
-    // the ground face: flat within the oval, blending back into the natural surface outside it
-    const ov = Math.hypot(x / (w * 0.36), (y - h * 0.52) / (h * 0.3));
-    const face = z - fz - 0.35 * smoothClamp(ov, 0.75, 1.35) - 0.08 * smoothClamp(ov, 0.9, 1.3) * n3(x * 2, y * 2, o[0]);
-    d = Math.max(d, face);
-    return d;
-  };
-  const raw = polygoniseBox(sdf, [-w / 2 - 0.6, -0.8, -t / 2 - 0.6], [w / 2 + 0.6, h + 0.5, t / 2 + 0.6], 0.07);
-  const { pos, idx } = largestPiece(raw.pos, raw.idx);
-  const g = shadeSDF(sdf, pos, idx, new THREE.Color('#8f918f'), seed, [0.08, 0.2, 0.4], 1.5);
-  g.computeBoundingBox(); g.computeBoundingSphere();
-  g.userData.faceZ = fz;
-  rockBuildMs.mirror += performance.now() - start;
+// 断口只沿外缘倒角。正面单独展 UV，侧面避开题字。
+export function mirrorStoneGeometry(seed=7,w=1.38,h=2.04,t=0.33) {
+  const r=mulberry(seed);
+  const outline=[[-.42,.08],[-.19,0],[.36,.035],[.48,.19],[.42,.57],[.49,.68],
+    [.39,.72],[.36,.91],[.09,.935],[-.14,1],[-.36,.97],[-.32,.88],
+    [-.5,.82],[-.42,.56],[-.48,.43]];
+  const shape=new THREE.Shape(outline.map(([x,y])=>new THREE.Vector2(w*x,h*y)));
+  const g=new THREE.ExtrudeGeometry(shape,{depth:t-.05,bevelSize:.024,bevelThickness:.025,bevelSegments:1});
+  g.translate(0,0,-t+.025);
+  const {position,uv,normal}=g.attributes, colors=[];
+  for(let i=0;i<position.count;i++){
+    const front=normal.getZ(i)>.999;
+    uv.setXY(i,front ? .5+position.getX(i)/w : .01,position.getY(i)/h);
+    const k=front ? .55 : .18+.06*r();
+    colors.push(k,k,k);
+  }
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   return g;
 }
 
@@ -575,7 +583,7 @@ export function rockMaterial() {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uRkMap: { value: rs.map }, uRkNor: { value: rs.normal }, uRkOrm: { value: rs.orm }, uRkMoss: { value: ms.map }, uRkLich: { value: ls.map }, uWet: wetUniform });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN; varying float vRkH; varying float vRkC, vRkBank; varying vec2 vRkDrop;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN; varying float vRkH, vRkFoot; varying float vRkC, vRkBank; varying vec2 vRkDrop, vRkOrigin;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vRkBank = floor(uv.x*0.5);
         vRkH = uv.x-2.0*vRkBank;
@@ -610,13 +618,15 @@ export function rockMaterial() {
           rkw = instanceMatrix * rkw; rkm = rkm * mat3(instanceMatrix);
         #endif
         vRkW = (modelMatrix * rkw).xyz;
+        vRkOrigin = vRkW.xz-(rkm*transformed).xz;
         vec3 scale2 = vec3(dot(rkm[0],rkm[0]), dot(rkm[1],rkm[1]), dot(rkm[2],rkm[2]));
+        vRkFoot = transformed.y*length(rkm[1]);
         vRkN = normalize(rkm * (objectNormal / max(scale2, vec3(1e-8))));
         vRkC = uv.y<0.0 ? (floor(-uv.y)-1.0)/255.0 : uv.y;
         float fallH = uv.y<0.0 ? 2.0*fract(-uv.y) : 1.5;
         vRkDrop = fallH<=1.0 ? vec2(fallH,1.0) : vec2(0.0);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN; varying float vRkH; varying float vRkC, vRkBank; varying vec2 vRkDrop; uniform sampler2D uRkMap, uRkNor, uRkOrm, uRkMoss, uRkLich;\n#define wpW vRkW\n#define wnW vRkN\n' + WET_GLSL + GLSL_NOISE + `
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRkW; varying vec3 vRkN; varying float vRkH, vRkFoot; varying float vRkC, vRkBank; varying vec2 vRkDrop, vRkOrigin; uniform sampler2D uRkMap, uRkNor, uRkOrm, uRkMoss, uRkLich;\n#define wpW vRkW\n#define wnW vRkN\n' + WET_GLSL + GLSL_NOISE + `
         vec3 rkB(){ vec3 b = pow(abs(normalize(vRkN)), vec3(4.0)); return b / (b.x + b.y + b.z); }
         vec4 rkT(sampler2D t, float s){ vec3 b = rkB(); vec3 p = vRkW * s; return texture2D(t, p.zy) * b.x + texture2D(t, p.xz) * b.y + texture2D(t, p.xy) * b.z; }
         // cheap single lookup on the dominant plane, for secondary layers
@@ -637,22 +647,61 @@ export function rockMaterial() {
         float l2 = dot(rkT1(uRkMap,mix(3.4,1.37,bankK)).rgb,rkLum);
         float meanRock = max(0.02,dot(textureLod(uRkMap,vec2(0.5),14.0).rgb,rkLum));
         float contrast = (l1*0.62+l2*0.38)/meanRock-1.0;
-        float detailK = 1.0+mix(0.32,0.39,bankK)*contrast*inversesqrt(0.018+contrast*contrast);
+        float detailK = 1.0+mix(0.16,0.20,bankK)*contrast*inversesqrt(0.018+contrast*contrast);
         rkOrm = rkT(uRkOrm,scaleA);
         vec3 stoneBase = diffuseColor.rgb;
-        // Jittered centres stay inside their cells. Neighbouring beds
-        // differ by 0.375 +/- 0.225 m, so the nearest seam cannot cross.
         float warp = rk_n(vec3(rp.xz*0.72,rp.y*0.23));
-        float bedY = rp.y+0.30*(warp-0.5)+0.032*rp.x-0.024*rp.z;
-        float row = floor(bedY/0.375);
-        float bedKey = rk_h(vec3(row,5.1,1.7));
-        float offsetY = bedY-0.375*row-0.075-0.225*bedKey;
-        float aaBed = fwidth(bedY);
-        float exposed = smoothstep(0.37,0.51,grain)*(1.0-bankK)
-                      * (1.0-smoothstep(0.04,0.13,aaBed));
-        float lipK = exposed*(1.0-smoothstep(0.009,0.048+0.15*aaBed,abs(offsetY)));
-        float fissure = smoothstep(0.61,0.75,fract(17.7*bedKey));
-        float strata = 1.0+lipK*mix(0.14,-0.24,fissure)*(0.4+0.6*warp);
+        float steep = 1.0-smoothstep(0.29,0.45,abs(Nw.y));
+        float pixelM = max(length(dFdx(rp)),length(dFdy(rp)));
+        float closeK = 1.0-smoothstep(0.018,0.085,pixelM);
+        // Three staggered beds per outcrop, with a narrow shaded core.
+        float metres = clamp(fwidth(rp.y)/max(fwidth(vRkH),0.00001),0.6,12.0);
+        float bedY = 3.0*vRkH;
+        float bedKey = rk_h(vec3(floor(bedY),5.1,1.7));
+        float undulate = (0.035+0.04*bedKey)*sin(dot(rp.xz,vec2(3.7,2.4))+9.0*bedKey+warp*4.0);
+        float offsetY = abs((fract(bedY)-0.32-0.34*bedKey)*metres/3.0+undulate);
+        float lipK = (1.0-smoothstep(0.005,0.021+pixelM,offsetY))*steep;
+        float fissure = smoothstep(0.43,0.62,rk_n(rp*1.9+bedKey))*closeK*smoothstep(0.6,1.3,metres);
+        float strata = 1.0-0.59*lipK*fissure;
+        // Sparse, warped cellular pits on cliff faces. Adjacent cells share the same wash.
+        vec2 cliff = vec2(abs(Nw.x)>abs(Nw.z)?rp.z:rp.x,rp.y);
+        float patchK = smoothstep(0.54,0.62,rk_n(rp*.83+4.3))*steep*closeK;
+        float pit=0.0, rimPit=0.0;
+        if (patchK>0.0) {
+          vec2 pore = cliff/0.145+0.12*vec2(rk_n(rp*24.0),rk_n(rp*29.0+2.4));
+          float best=2.0, low=0.0;
+          for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){
+            vec2 nearCell=vec2(float(i),float(j));
+            vec3 idP=vec3(floor(pore)+nearCell,8.4);
+            float sizeK=rk_h(idP);
+            if (sizeK<0.19) continue;
+            vec2 dc=(fract(pore)-nearCell-0.5-0.77*(vec2(rk_h(idP+2.1),rk_h(idP+4.5))-0.5))*0.145;
+            float rad=0.021+0.037*pow((sizeK-0.19)/0.81,2.0);
+            float edgeP=length(vec2(dc.x+(rk_h(idP+7.8)-.5)*1.6*dc.y,dc.y*(1.3+.7*sizeK)))-rad;
+            if(edgeP<best){best=edgeP; low=smoothstep(0.0,rad,-dc.y);}
+          }
+          float aaP=0.003+0.39*pixelM;
+          // Shadow gathers abruptly under the overhang, fading across the lower wall.
+          float wallWidth=mix(.010,.020,low);
+          pit=patchK*(1.0-smoothstep(-wallWidth-aaP,aaP,best));
+          rimPit=patchK*low*(1.0-smoothstep(0.002,0.009+aaP,abs(best-0.006)));
+        }
+        // Jitter each centre by up to 20 cm either way. Leave dry gaps along the fall.
+        float axisOrigin = abs(Nw.x)>abs(Nw.z) ? vRkOrigin.y : vRkOrigin.x;
+        float across = cliff.x-axisOrigin+.052*(warp-.5)+.025*(grain-.44);
+        // At most five centres per projected face, even on a large standing stone.
+        float slot = clamp(floor(across/.6+.5),-2.,2.);
+        vec3 keyR = vec3(slot,floor(vRkOrigin*10.+.5));
+        float centre = .6*slot+.4*(rk_h(keyR)-.5);
+        float radiusR = .005+.025*rk_h(keyR+9.7);
+        float channel = abs(across-centre)-radiusR;
+        float feed = steep*closeK*smoothstep(.44,.67,rk_n(vec3(slot*3.1+rk_h(keyR+1.7),rp.y*1.64,warp)));
+        float edgeR = .003+.45*pixelM;
+        float runnel = feed*(1.0-smoothstep(-edgeR,edgeR,channel));
+        float bankLip = feed*(1.0-smoothstep(.0,.007+edgeR,abs(channel-.007)));
+        // Continuous bedding perturbs only the normal, never the albedo.
+        vec3 bedP = vec3(rp.x,1.6*rp.y+.48*warp+.12*rp.z,rp.z)*1.65;
+        vec3 tilt = vec3(rk_n(bedP),rk_n(bedP+3.6),rk_n(bedP+7.1))-.5;
         // Use the geometric normal before grain perturbs the lighting.
         float shadeFace = 0.0;
         #if NUM_DIR_LIGHTS > 0
@@ -664,8 +713,8 @@ export function rockMaterial() {
         // The albedo scan itself contains pale blotches. Retain its fine
         // variations without boosting the bright tail on exposed faces.
         float bareFace = (1.0-bankK)*(1.0-shelterK);
-        detailK = mix(detailK,1.0+min(0.10,0.26*contrast*inversesqrt(0.018+contrast*contrast)),bareFace);
-        float reliefK = detailK*(0.96+0.04*rkOrm.r)*strata;
+        detailK = mix(detailK,1.0+min(0.08,0.13*contrast*inversesqrt(0.018+contrast*contrast)),bareFace);
+        float reliefK = (1.0+0.42*rimPit+0.23*bankLip)*detailK*(0.96+0.04*rkOrm.r)*strata;
 
         // Only SDF columns with a real uphill lip can feed a wash. Keep
         // the distance independent of missing neighbours at triangle edges.
@@ -709,11 +758,16 @@ export function rockMaterial() {
         // Thin the exposed colonies spatially, keeping their internal detail.
         float mottling = smoothstep(0.42,0.51,grain+0.24*(warp-0.5));
         lich *= mix(0.62*colony,mottling,bareFace);
-        vec3 weathered = mix(stoneBase*mix(vec3(0.96,1.0,1.025),vec3(1.0),bankK),mc,moss);
+        vec3 weathered = mix(stoneBase,mc,moss);
         vec3 pale = mix(dot(weathered,rkLum)*vec3(1.20,1.22,1.08),weathered*1.10,bareFace);
-        vec3 surface = mix(weathered,pale,lich)*(1.0-0.30*streak);
+        vec3 surface = mix(weathered,pale,lich)*(1.0-0.15*streak);
         // Retain the scan and ambient fill even on backlit concave faces.
-        float cavityAO = 1.0-mix(0.80,0.50,bankK)*cav;
+        float cavityAO = 1.0-mix(0.48,0.34,bankK)*cav;
+        float earth = 1.0-smoothstep(0.20,0.44,vRkFoot+0.08*(grain-0.44));
+        surface *= mix(vec3(1.0),mix(vec3(1.09),vec3(1.14,1.09,1.02),bankK),upRock);
+        surface *= mix(vec3(1.0),mix(vec3(.59,.57,.54),vec3(0.69,0.56,0.43),bankK),earth);
+        surface = mix(surface,mc,0.58*seam*smoothstep(0.28,0.55,mossN));
+        reliefK *= (1.0-0.63*pit)*(1.0-0.35*runnel)*(1.0-0.36*max(-Nw.y,0.0));
         diffuseColor.rgb = surface*reliefK*cavityAO;
         // wetSurface projects the water onto world y=0.
         float soaked = 1.0-smoothstep(0.24,0.26,rp.y+0.018*(grain-0.44));
@@ -730,15 +784,20 @@ export function rockMaterial() {
         vec3 dryLight;
         if (bankK < 0.5) {
           float tintY = clamp(dot(surface,rkLum)/0.25,0.32,1.72);
-          float limitY = 0.175*absorption*reliefK*tintY;
+          float limitY = 0.218*absorption*reliefK*tintY;
           float ratio = litY/limitY;
           vec3 bounced = surface*reliefK*absorption*mix(0.14,0.061,cav);
-          dryLight = (outgoingLight+bounced)*inversesqrt(2.45+ratio*ratio);
+          dryLight = (outgoingLight+bounced)*inversesqrt(2.10+ratio*ratio);
+          // Keep the sunlit limestone close to grey across imported and SDF stones.
+          float stoneY = dot(dryLight,rkLum);
+          vec3 limestone = stoneY*vec3(1.065,1.,.88);
+          dryLight = mix(limestone,dryLight,.14+.48*moss);
+          dryLight = mix(dryLight,vec3(.027,.030,.033)*(.83+.38*grain)*absorption,pit*pit*.92);
         } else {
           float limitY = mix(0.167-0.015*cliffK,0.063,moss)*absorption*min(reliefK,1.10);
           limitY *= 0.55+0.45*min(1.0,dot(diffuseColor.rgb,rkLum)/(0.162*absorption));
           float ratio = litY/limitY;
-          dryLight = outgoingLight*inversesqrt(2.45+ratio*ratio);
+          dryLight = outgoingLight*inversesqrt(2.10+ratio*ratio);
         }
         // Contact under each ledge follows the local height of the block.
         dryLight *= 1.0-0.44*bankK*(1.0-smoothstep(0.06,0.31,vRkH));
@@ -746,12 +805,14 @@ export function rockMaterial() {
         vec3 waterHue = vec3(0.01938,0.03689,0.02624);
         vec3 underwater = waterHue*min(1.0,dot(dryLight,rkLum)/dot(waterHue,rkLum));
         dryLight = mix(dryLight,underwater,submerged*(0.66+0.34*immersion));
+        dryLight *= mix(vec3(1.0),vec3(1.12,1.03,0.89),bankK);
+        dryLight = max(dryLight,vec3(0.021,0.023,0.025)*max(cav,pit)*absorption);
         outgoingLight = mix(dryLight,outgoingLight,rockSnow);
         #include <opaque_fragment>`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           // procedural bump from world-space noise (Mikkelsen surface gradient)
-          float bh = rk_f(vRkW * 5.0) * 0.16;
+          float bh = rk_f(vRkW * 5.0)*0.08 - 0.045*pit - 0.063*runnel - 0.04*seam;
           vec3 dpdx = dFdx(-vViewPosition), dpdy = dFdy(-vViewPosition);
           float dhx = dFdx(bh), dhy = dFdy(bh);
           vec3 r1 = cross(dpdy, normal), r2 = cross(normal, dpdx);
@@ -767,7 +828,8 @@ export function rockMaterial() {
           vec3 p2 = vec3(vRkW.x * 0.8 - vRkW.z * 0.6, vRkW.y, vRkW.x * 0.6 + vRkW.z * 0.8) * 1.63 + 0.37;
           vec3 ux = texture2D(uRkNor, p2.zy).xyz * 2.0 - 1.0, uy = texture2D(uRkNor, p2.xz).xyz * 2.0 - 1.0, uz = texture2D(uRkNor, p2.xy).xyz * 2.0 - 1.0;
           acc += (vec3(0.0, ux.y, ux.x) * b.x + vec3(uy.x, 0.0, uy.y) * b.y + vec3(uz.x, uz.y, 0.0) * b.z) * 0.55;
-          vec3 wN = normalize(N + acc * mix(1.04,1.32,bankK));
+          vec3 facet = normalize(N+0.53*tilt);
+          vec3 wN = normalize(mix(N,facet,mix(0.88,0.5,bankK))+acc*mix(0.28,0.66,bankK));
           normal = normalize(normal + (viewMatrix * vec4(wN - N, 0.0)).xyz * (gl_FrontFacing ? 1.0 : -1.0));
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -782,7 +844,7 @@ export function rockMaterial() {
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
       .replace('(gl_FrontFacing ? 1.0 : -1.0)', '1.0');
   };
-  m.customProgramCacheKey = () => 'rocks-v17';
+  m.customProgramCacheKey = () => 'rocks-v18';
   MATERIAL = m;
   return m;
 }
@@ -790,7 +852,7 @@ export function rockMaterial() {
 // For meshes that did not come from the marching-cubes builder (e.g. the generated 玲珑石 GLB):
 // add the attributes rockMaterial() expects — stone tint, curvature AO in uv.y, and
 // uv.x = height fraction above the base.
-export function prepareRockGeometry(src, tint = '#8f918f') {
+export function prepareRockGeometry(src, tint = '#989384') {
   if (src.userData.rkReady) return src;
   // weld UV seams so the normals (and the curvature estimate) are smooth across the whole stone
   // (GLTF attributes may be interleaved/quantised: copy positions out as plain floats first)
@@ -810,7 +872,7 @@ export function prepareRockGeometry(src, tint = '#8f918f') {
     const k = curvature[v];
     const occ = THREE.MathUtils.clamp(1 + k * 0.9, 0.35, 1.08);
     const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
-    const tint2 = 0.96 + 0.012 * n3(x * 3, y * 3, z * 3);
+    const tint2 = 0.98 + 0.006 * n3(x * 3, y * 3, z * 3);
     col[v * 3] = base.r * tint2; col[v * 3 + 1] = base.g * tint2; col[v * 3 + 2] = base.b * tint2;
     uv[v * 2] = (y - bb.min.y) / hy;
     // Curvature alone gives no depth evidence on imported meshes.

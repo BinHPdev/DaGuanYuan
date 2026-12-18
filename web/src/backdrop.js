@@ -70,9 +70,9 @@ function stripMaterial(shared, { kind, dark, h0, amp, fine, soft }) {
         float shade = mix(0.96, 1.0, smoothstep(h - 12.0, h, vW.y));
         vec3 color;
         if (uCityDusk) {
-          color = ${kind ? 'mix(vec3(0.119,0.101,0.091), duskHorizon(rd,uSun,uFog), 0.45)' : 'mix(vec3(0.006,0.006,0.007),vec3(0.119,0.101,0.091),smoothstep(175.0,1130.0,outerDepth(vW)))'} * shade;
+          color = ${kind ? 'mix(vec3(0.119,0.101,0.091), duskHorizon(rd,uSun,uFog), 0.45)' : 'mix(vec3(0.005,0.008,0.003),vec3(0.044,0.036,0.051),smoothstep(600.0,1150.0,wallDistance(vW)))'} * shade;
         } else if (uCityDay) {
-          color = ${kind ? 'uFog * mix(0.85,0.76,smoothstep(0.0,h,vW.y))' : 'mix(vec3(0.049,0.068,0.079),uFog,outerMist(vW))'};
+          color = ${kind ? 'uFog * mix(0.85,0.76,smoothstep(0.0,h,vW.y))' : 'mix(vec3(0.049,0.068,0.057),min(0.64*uFog,vec3(0.19,0.222,0.255)),smoothstep(150.0,1150.0,wallDistance(vW)))'};
         } else {
           color = mix(uFog * uTint * uDark * shade, uFog, 1.0 - exp(-length(vW - cameraPosition) * uDens));
         }
@@ -102,7 +102,7 @@ function houseGeometry() {
   roof.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   roof.computeVertexNormals();
   const ridge = new THREE.BoxGeometry(1 + 2 * og + 0.02, 0.085, 0.105).translate(0, top, 0).toNonIndexed();
-  const PL = new THREE.Color('#c4b9a6').toArray(), TL = new THREE.Color('#6a6d6e').toArray();
+  const PL = new THREE.Color('#92897e').toArray(), TL = new THREE.Color('#424548').toArray();
   const BR = [0.10, 0.10, 0.09], RG = [0.025, 0.026, 0.03];
   const paint = (g, f) => { const n = g.attributes.position.count, c = new Float32Array(n * 3), P = g.attributes.position.array; for (let i = 0; i < n; i++) c.set(f(P[i * 3 + 1], i), i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); };
   paint(body, (y) => (y < wall * 0.3 ? BR : PL));
@@ -199,9 +199,9 @@ function hazeify(mat, shared, opts = {}) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uCityDay = shared.uCityDay; sh.uniforms.uCityDusk = shared.uCityDusk;
     sh.uniforms.uDens = shared.uDens; sh.uniforms.uFogB = shared.uFog;
-    let vs = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW; flat varying vec2 vHaze;\n' + OUTER_HAZE)
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvec3 anchor = (modelMatrix * instanceMatrix[3]).xyz; vHaze = vec2(outerMist(anchor), outerDepth(anchor)); vBW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
-    let fs = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW; flat varying vec2 vHaze; uniform float uDens; uniform vec3 uFogB; uniform bool uCityDay, uCityDusk;\n' + CROWN_AIR)
+    let vs = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW; flat varying float vTreeDepth;\n')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvec3 anchor = (modelMatrix * instanceMatrix[3]).xyz; vTreeDepth = length(max(abs(anchor.xz)-vec2(180.0,150.0),vec2(0.0))); vBW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
+    let fs = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBW; flat varying float vTreeDepth; uniform float uDens; uniform vec3 uFogB; uniform bool uCityDay, uCityDusk;\n' + CROWN_AIR)
       .replace('#include <fog_fragment>', `
         if (uCityDusk) {
           // Opaque silhouettes share one optical path. Do not stack the garden fog on top.
@@ -217,14 +217,14 @@ function hazeify(mat, shared, opts = {}) {
                               : vec3(0.0045,0.0046,0.0048);
             // Low cameras can see the same village from across the garden.
             silhouette = mix(silhouette + totalEmissiveRadiance, vec3(0.0066,0.0065,0.0062),
-                             smoothstep(255.0,300.0,vHaze.y));` : ''}
-          gl_FragColor = vec4(outerAir(silhouette,uFogB,vHaze.y,vHaze.x,true), 1.0);
+                             smoothstep(255.0,300.0,vTreeDepth));` : ''}
+          gl_FragColor = vec4(outerAir(silhouette,uFogB,vTreeDepth,true), 1.0);
         } else if (!uCityDay) {
           #include <fog_fragment>
           float kb = 1.0 - exp(-max(length(vBW - cameraPosition) - 300.0, 0.0) * uDens * 0.12);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, uFogB, kb);
         } else {
-          gl_FragColor.rgb = outerAir(gl_FragColor.rgb,uFogB,vHaze.y,vHaze.x,false);
+          gl_FragColor.rgb = outerAir(gl_FragColor.rgb,uFogB,vTreeDepth,false);
         }`);
     if (opts.canopy) {
       vs = vs.replace('#include <common>', `#include <common>
@@ -257,11 +257,15 @@ function hazeify(mat, shared, opts = {}) {
               through = back*back*back*smoothstep(0.5,0.9,back);
             #endif
             float sky = smoothstep(-0.55,0.94,(normal*mat3(viewMatrix)).y);
-            vec3 light = mix(vec3(0.57,0.64,0.84),vec3(1.01,1.06,1.02),sun);
-            light += 0.11*sky + vec3(0.10,0.14,0.08)*through;
-            outgoingLight = diffuseColor.rgb * light * mix(0.76,1.10,leafClump);
+            vec3 light = mix(vec3(0.25,0.31,0.40),vec3(1.52,1.57,1.48),sun);
+            light += 0.27*sky + vec3(0.10,0.14,0.08)*through;
+            outgoingLight = diffuseColor.rgb * light * mix(0.59,1.19,leafClump);
+            // Shelter the lower lobes and recessed clusters up to the start of haze.
+            float nearBelt = 1.0-smoothstep(150.0,235.0,vTreeDepth);
+            float exposed = sky * smoothstep(0.14,0.84,leafClump+0.20*sun);
+            outgoingLight *= mix(1.0,mix(0.32,0.69,exposed),nearBelt);
             float lum = dot(outgoingLight,vec3(0.2126,0.7152,0.0722));
-            outgoingLight *= min(1.0,mix(0.114,0.087,smoothstep(90.0,175.0,vHaze.y))/max(lum,0.001));
+            outgoingLight *= min(1.0,mix(0.235,0.132,smoothstep(150.0,520.0,vTreeDepth))/max(lum,0.001));
           }
           #include <opaque_fragment>`);
     }
@@ -277,7 +281,7 @@ function hazeify(mat, shared, opts = {}) {
             float sunlit = smoothstep(0.0, 0.09, outgoingLight.g);
             float variation = clamp(diffuseColor.g / 0.04, 0.48, 1.0);
             vec3 leaf = vec3(0.055, 0.079, 0.039) * variation;
-            outgoingLight = leaf * (0.46 + 0.57 * topLight + 0.19 * sunlit);
+            outgoingLight = leaf * (0.29 + 1.02 * topLight + 0.46 * sunlit);
           }
           #include <opaque_fragment>`);
       // Opaque screen-door fade keeps the depth buffer correct for overlapping cards.
@@ -297,9 +301,9 @@ function hazeify(mat, shared, opts = {}) {
     if (opts.canopy || opts.tile) {
       fs = fs.replace('#include <opaque_fragment>', `
         if (uCityDusk) {
-          outgoingLight = vec3(0.004,0.0042,0.0045);
+          outgoingLight = 0.55 * mix(vec3(0.0066,0.0105,0.0034),vec3(0.012,0.019,0.006),smoothstep(0.02,0.17,diffuseColor.g));
           #if NUM_DIR_LIGHTS > 0
-            float rim = 1.0-smoothstep(0.1,0.62,abs(dot(normal,normalize(vViewPosition))));
+            float rim = 1.0-smoothstep(0.04,0.34,abs(dot(normal,normalize(vViewPosition))));
             outgoingLight += vec3(0.019,0.007,0.002)*rim*max(0.0,dot(normal,directionalLights[0].direction));
           #endif
         }
@@ -320,13 +324,15 @@ function hazeify(mat, shared, opts = {}) {
             } else {
               outgoingLight = diffuseColor.rgb * (0.78 + 0.34 * lightK) * eave;
               if (abs(vLN.y)<0.01 && vLP.y<0.99) {
-                float age = clamp(diffuseColor.g/0.485,0.21,1.07);
-                vec3 lime = vec3(0.354,0.319,0.262)*(0.84+0.42*lightK);
+                float age = clamp(diffuseColor.g/0.255,0.21,1.07);
+                vec3 wallTone = mix(vec3(0.192,0.216,0.232),vec3(0.344,0.272,0.191),
+                  smoothstep(0.98,1.51,diffuseColor.r/max(0.001,diffuseColor.b)));
+                vec3 lime = wallTone*(0.92+0.65*lightK);
                 outgoingLight = min(lime*age*eave,vec3(0.37,0.335,0.276));
               }
             }
-            vec3 farHouse = diffuseColor.g>0.20 ? vec3(0.071,0.066,0.059) : vec3(0.061,0.062,0.064);
-            outgoingLight = mix(outgoingLight,farHouse,smoothstep(255.0,300.0,vHaze.y));
+            vec3 farHouse = diffuseColor.rgb * (diffuseColor.g>0.20 ? 0.65 : 0.79);
+            outgoingLight = mix(outgoingLight,farHouse,smoothstep(255.0,300.0,vTreeDepth));
           }
           #include <opaque_fragment>`);
       sh.uniforms.uWin = shared.uWin;
@@ -357,19 +363,25 @@ export const crownDusk = { value: false };
 export const crownDay = { value: true };
 export const crownFog = { value: new THREE.Color() };
 export const CROWN_AIR = /* glsl */`
-  vec3 outerAir(vec3 rgb, vec3 mist, float depthB, float horizon, bool dusk) {
-    if (dusk) return mix(rgb,vec3(0.119,0.101,0.091),smoothstep(175.0,1130.0,depthB));
-    float grey = dot(rgb,vec3(0.2126,0.7152,0.0722));
-    vec3 distant = grey * vec3(0.92,1.02,1.01);
-    vec3 base = mix(rgb,distant,smoothstep(90.0,200.0,depthB));
-    return mix(base,mist,horizon);
+  float forestDepth(vec3 world) {
+    return length(max(abs(world.xz)-vec2(180.0,150.0),vec2(0.0)));
+  }
+  vec3 outerAir(vec3 rgb, vec3 mist, float depthB, bool dusk) {
+    // Keep the first fields clear regardless of the overview camera altitude.
+    float air = dusk ? 0.0 : 0.42*smoothstep(150.0,600.0,depthB);
+    vec3 layer = mix(rgb,vec3(0.102,0.127,0.151),air);
+    vec3 ridge = dusk ? vec3(0.044,0.036,0.051) : vec3(0.19,0.222,0.255);
+    return mix(layer,min(ridge,0.64*mist),smoothstep(600.0,1150.0,depthB));
   }
 `;
 
 // Only ground surfaces carry the directional afterglow at the distant rim.
 const PLAIN_AIR = /* glsl */`
   vec3 plainAir(vec3 land, vec3 mist, float depthB, float haze, bool dusk, vec3 sky) {
-    vec3 c = outerAir(land,mist,depthB,haze,dusk);
+    // Preserve the ground's existing atmospheric curve independently of foliage.
+    float grey = dot(land,vec3(0.2126,0.7152,0.0722));
+    vec3 c = dusk ? mix(land,vec3(0.119,0.101,0.091),smoothstep(175.0,1130.0,depthB))
+      : mix(mix(land,grey*vec3(0.92,1.02,1.01),smoothstep(90.0,200.0,depthB)),mist,haze);
     return dusk ? mix(c,sky,0.76*smoothstep(680.0,1490.0,depthB)) : c;
   }
 `;
@@ -435,7 +447,7 @@ function landscapeBatch(shared, bushes) {
     const tx=Math.cos(angle), tz=Math.sin(angle);
     const width=8*count+16, height=width/(8+0.5*count);
     const section=[[-1,-1],[-0.96,0.48],[-0.68,0.85],[0,1],[0.68,0.85],[0.96,0.48],[1,-1]];
-    const base=groundAt(u,v);
+
     for (let i=0; i<count; i++) {
       // Retain ten draws per crown so the following courts stay in place.
       const rise=0.14+0.12*rnd(), skew=0.15*(rnd()-0.5);
@@ -450,13 +462,14 @@ function landscapeBatch(shared, bushes) {
         const wave=noise(u/23+along/23,v/23);
         const center=5*(wave-0.5)+offset*bump;
         const radius=taper*(7+2*wave+spread*bump+0.45*ripple);
-        const h=height*taper*(0.64+0.16*wave+rise*bump);
+        const h=height*taper*(0.49+0.34*wave+1.65*rise*bump+0.17*ripple);
+        const base=groundAt(u+tx*along,v+tz*along);
         const k=pos.length/3, stride=section.length;
         for (let n=0; n<stride; n++) {
           const [side,level]=section[n], across=center+side*radius;
           pos.push(u+tx*along-tz*across,base+(level<0 ? -7 : h*level),v+tz*along+tx*across);
-          const light=tint*(0.97+0.03*Math.max(0,level));
-          rgb.push(0.047*light,0.070*light,0.058*light,1);
+          const light=tint*(0.44+0.46*Math.max(0,level)+0.18*bump+0.17*ripple);
+          rgb.push(0.047*light,0.070*light,0.044*light,0);
           if ((i || j) && n) {
             const b=k+n, a=b-stride;
             index.push(a-1,a,b, a-1,b,b-1);
@@ -475,18 +488,21 @@ function landscapeBatch(shared, bushes) {
     const count=4+Math.floor(7*rnd());
     belt(u,v,count,(a-2)*0.20);
     if (d>590 || rnd()>0.22) continue;
-    for (let i=0; i<4; i++) {
-      const t=(i%2-0.5)*18, w=28+Math.floor(i/2)*14+3*rnd();
-      const cx=u+t*cs-w*sn, cz=v+t*sn+w*cs, y=groundAt(cx,cz)-1.5;
-      const width=11+4*rnd();
-      // Skip the ridge moulding. Only the two roof planes need dark tile.
+    const countHomes=15+Math.floor(12*rnd());
+    for (let i=0; i<countHomes; i++) {
+      const t=(i%6-2.5)*13+2*rnd(), w=12+Math.floor(i/6)*10+2*rnd();
+      const cx=u+t*cs-w*sn, cz=v+t*sn+w*cs, y=groundAt(cx,cz)-0.25;
+      const width=7+4*rnd(), depth=5+rnd(), height=5+1.5*rnd();
+      const yaw=a+(rnd()-0.5)*Math.PI/7.5, co=Math.cos(yaw), si=Math.sin(yaw);
+      const gain=0.92+0.16*rnd();
       for (let j=0; j<house.count-36; j++) {
-        const dx=house.getX(j)*width, dz=house.getZ(j)*8;
+        const dx=house.getX(j)*width, dz=house.getZ(j)*depth;
         index.push(pos.length/3);
-        pos.push(cx+dx*cs-dz*sn,y+house.getY(j)*9,cz+dx*sn+dz*cs);
-        if (j>=house.count-54 && j<house.count-42) rgb.push(0.061,0.062,0.064,1);
-        else rgb.push(0.071,0.066,0.059,1);
+        pos.push(cx+dx*co-dz*si,y+house.getY(j)*height,cz+dx*si+dz*co);
+        if (j>=house.count-54 && j<house.count-42) rgb.push(0.09*gain,0.097*gain,0.105*gain,1);
+        else rgb.push(0.28*gain,0.25*gain,0.21*gain,1);
       }
+      grove(cx-4*si,cz+4*co,2.7+1.6*rnd(),5+3*rnd());
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -508,25 +524,19 @@ function landscapeBatch(shared, bushes) {
       varying vec4 vTint;
       uniform vec3 uFog;
       uniform bool uCityDusk;
-      ${OUTER_HAZE}
       ${CROWN_AIR}
       ${NOISE_GLSL}
-      uniform vec3 uSun;
-      ${DUSK_HORIZON}
-      ${PLAIN_AIR}
       void main(){
-        // Alpha identifies the distant batch. Keep its roofs, walls and foliage
-        // within a narrow luminance range before the same air pass as the plain.
+        // Only masonry and roofs carry the building flag.
         if (vTint.a>0.5) {
           float lum=dot(vTint.rgb,vec3(0.2126,0.7152,0.0722));
-          vec3 farColor=uCityDusk ? vec3(0.0066,0.0065,0.0062)*(lum/0.064) : vTint.rgb;
-          gl_FragColor=vec4(plainAir(farColor,uFog,outerDepth(vW),outerMist(vW),uCityDusk,
-            duskHorizon(normalize(vW-cameraPosition),uSun,uFog)),1.0);
+          vec3 farColor=uCityDusk ? vec3(0.0066,0.0065,0.0062)*clamp(lum/0.17,0.62,1.25) : vTint.rgb;
+          gl_FragColor=vec4(outerAir(farColor,uFog,forestDepth(vW),uCityDusk),1.0);
           return;
         }
-        vec3 c=uCityDusk ? vec3(0.003,0.003,0.0032)+0.035*vTint.rgb : vTint.rgb;
+        vec3 c=uCityDusk ? vec3(0.003,0.004,0.0016)+0.064*vTint.rgb : vTint.rgb;
         c*=0.8+0.35*bn(vW.xz*0.57+vW.y*0.38);
-        gl_FragColor=vec4(outerAir(c,uFog,outerDepth(vW),outerMist(vW),uCityDusk),1.0);
+        gl_FragColor=vec4(outerAir(c,uFog,forestDepth(vW),uCityDusk),1.0);
       }`,
   }));
   mesh.name='outerThickets';
@@ -539,21 +549,20 @@ function buildCity(shared, distantLine) {
   seed = 4242;
   const hs = [], list = [];
   for (const [cx,cz] of villages) {
-    const angle = (rnd()-0.5)*0.44, cs = Math.cos(angle), sn = Math.sin(angle);
-    // Two offset courts sharing a crooked lane.
-    for (const side of [-1,1]) {
-      const u0 = side*(16.5+rnd()*2), v0 = (rnd()-0.5)*9;
-      const front = rnd()<0.5 ? -1 : 1;
-      function house(du,dv,w,wing=false) {
-        const u=u0+du, v=v0+front*dv;
-        const x=cx+u*cs+v*sn, z=cz-u*sn+v*cs;
-        if (approach(x,z,8) || onRoad(x,z)) return;
-        hs.push({x,z,y:groundAt(x,z)-0.32,w,d:5+rnd()*3,
-          h:(wing ? 5.3 : 6.1)+rnd()*1.1,rot:angle+(wing ? Math.PI/2 : 0)+(rnd()-0.5)*0.08});
-      }
-      house(rnd()*3-1.5,-11,11+rnd()*5);
-      for (const k of [-1,1]) house(k*(10+rnd()),1+rnd()*2,8+rnd()*4,true);
-      if (rnd()<0.42) house(rnd()*4-2,15,8+rnd()*5);
+    const angle = (rnd()-0.5)*0.42, cs = Math.cos(angle), sn = Math.sin(angle);
+    const target = 15+Math.floor(10*rnd());
+    const lots = [];
+    for (let i=-3; i<=3; i++) for(let j=-2;j<=2;j++) {
+      const u=i*12.8+2*rnd()-1, v=j*9.7+2.4*rnd()-1.2;
+      lots.push([u,v,rnd()+0.02*(i*i+j*j)]);
+    }
+    let built=0;
+    for (const [u,v] of lots.sort((a,b)=>a[2]-b[2])) {
+      const x=cx+u*cs+v*sn, z=cz-u*sn+v*cs;
+      if (approach(x,z,7) || onRoad(x,z) || hs.some(h=>Math.hypot(h.x-x,h.z-z)<7.6)) continue;
+      hs.push({x,z,y:groundAt(x,z)-0.2,w:7+4*rnd(),d:5+rnd(),
+        h:5+1.4*rnd(),rot:angle+(rnd()-0.5)*Math.PI/7.5});
+      if (++built===target) break;
     }
   }
   const hg = houseGeometry();
@@ -565,14 +574,14 @@ function buildCity(shared, distantLine) {
   hs.forEach((h, i) => {
     m4.compose(p.set(h.x, h.y, h.z), q.setFromAxisAngle(up, h.rot), s.set(h.w, h.h, h.d));
     hm.setMatrixAt(i, m4);
-    const v = 0.91 + rnd() * 0.16, warmth = (rnd() - 0.5) * 0.1;
-    hm.setColorAt(i, c.setRGB(v * (1 + warmth), v, v * (1 - warmth)));
+    const v = 0.92 + rnd() * 0.16, warmth = (rnd() - 0.5) * 0.035;
+    hm.setColorAt(i, c.setRGB(v * (1 + 5*warmth), v, v * (1 - 5*warmth)));
   });
   hm.frustumCulled = false; hm.userData.noSnow = false; hm.name = 'cityHouses';
   grp.add(hm);
 
   const stems = [], bushes = [], shifts = [];
-  const dark = new THREE.Color('#48563a'), mid = new THREE.Color('#56643f');
+  const dark = new THREE.Color('#475832'), mid = new THREE.Color('#60703e');
   const inner = [], outer = [];
   // Far lobes omit the lower ring, keeping the widest shoulder in silhouette.
   function addCanopy(instances, sectors, name) {
@@ -610,13 +619,12 @@ function buildCity(shared, distantLine) {
     grp.add(canopy);
     return canopy;
   }
-  // Conservative circle around each roof, including eaves, six metres of
-  // open ground and the maximum lateral reach of a compound crown.
-  const clearRoof = (x,z) => !hs.some(h => Math.abs(x-h.x)<21 && Math.hypot(x-h.x,z-h.z)<21);
+  // Let woodland reach the eaves but keep trunks clear of walls.
+  const clearRoof = (x,z) => !hs.some(h => Math.abs(x-h.x)<8 && Math.hypot(x-h.x,z-h.z)<8);
   function plant(x,z,d,small,yard=false) {
     const base = groundAt(x,z), size = small ? rnd()*0.26 : 0.54+0.46*rnd();
     const r = 1.6 + size*1.6, angle = rnd()*Math.PI*2, tint = rnd();
-    const height = yard ? 2.25 : 2.8 + size*3.1 + rnd()*1.8 + 2.8*noise(x/33,z/33);
+    const height = yard ? 3.2+2.5*rnd() : 2.8 + size*3.1 + rnd()*1.8 + 2.8*noise(x/33,z/33);
     const lobes = d < 155 ? inner : outer;
     const count = 2 + Math.floor(2.35*rnd());
     const bottom = 1.05+1.4*tint;
@@ -629,7 +637,7 @@ function buildCity(shared, distantLine) {
       const a = angle + j*2.4, off = j ? r*(0.76+0.45*rnd()) : 0;
       lobes.push([x + off*Math.cos(a), base+height-(j ? r*rnd()*0.77 : 0),
         z + off*Math.sin(a), j ? 1.6+(r-1.6)*(0.55+0.45*rnd()) : r, a, tint*0.78+0.22*rnd(),
-        small ? undefined : base+(j === 0 ? bottom : j === 1 ? 2.5-1.4*tint : 2.5+1.6*size)]);
+        small || yard ? undefined : base+(j === 0 ? bottom : j === 1 ? 2.5-1.4*tint : 2.5+1.6*size)]);
     }
     stems.push([x,z,base,base+height,small ? height : bottom+1.1]);
   }
@@ -647,7 +655,13 @@ function buildCity(shared, distantLine) {
   function rowTree(x,z) {
     const d = Math.max(Math.abs(x)-180, Math.abs(z)-150);
     if (d<16 || d>224 || approach(x,z,4) || onRoad(x,z) || inVillage(x,z) || !clearRoof(x,z)) return;
-    plant(x,z,d,true);
+    for (const sign of [1,-1]) {
+      const u=x+4*sign, v=z-0.7*sign;
+      if (onRoad(u,v) || approach(u,v,4) || !clearRoof(u,v)) continue;
+      plant(x,z,d,true);
+      plant(u,v,d,true);
+      break;
+    }
   }
   const farmScale = 0.985**2 + 0.174**2;
   for (let row=-16; row<=16; row++) {
@@ -661,19 +675,19 @@ function buildCity(shared, distantLine) {
   for (let x=-386; x<386; x+=10+rnd()*5) {
     if (rnd()<0.62) rowTree(x,176+3*Math.sin(x*0.011));
   }
-  // Keep low fruit trees in the gaps beside the courts.
-  for (const [cx,cz] of villages) {
-    let left = 1 + Number(rnd()<0.6);
-    for (let i=0; i<50 && left; i++) {
-      const x = cx + (rnd()-0.5)*75, z = cz + (rnd()-0.5)*54;
-      if (onRoad(x,z) || approach(x,z,4) || hs.some(h => {
-        const dx=x-h.x, dz=z-h.z, cs=Math.cos(h.rot), sn=Math.sin(h.rot);
-        return Math.hypot(Math.max(0,Math.abs(dx*cs-dz*sn)-0.54*h.w),
-          Math.max(0,Math.abs(dx*sn+dz*cs)-0.57*h.d)) < 6;
-      })) continue;
-      plant(x,z,Math.max(Math.abs(x)-180,Math.abs(z)-150),true,true);
-      left--;
+  // Place fruit trees in the gaps between eaves, with taller copses at the perimeter.
+  for (const h of hs) {
+    const cs=Math.cos(h.rot), sn=Math.sin(h.rot);
+    for (const sign of (rnd()<0.5 ? [1,-1] : [1])) {
+      const u=(rnd()-0.5)*h.w, v=sign*(h.d/2+1.3+rnd());
+      const x=h.x+u*cs+v*sn, z=h.z-u*sn+v*cs;
+      if (!onRoad(x,z) && !approach(x,z,3)) plant(x,z,Math.max(Math.abs(x)-180,Math.abs(z)-150),true,true);
     }
+  }
+  for (const [cx,cz] of villages) for(let k=0;k<28;k++) {
+    const a=k*2.39996, x=cx+(38+11*rnd())*Math.cos(a), z=cz+(24+10*rnd())*Math.sin(a);
+    const d=Math.max(Math.abs(x)-180,Math.abs(z)-150);
+    if(d>9 && !onRoad(x,z) && !approach(x,z,4) && clearRoof(x,z)) plant(x,z,d,false);
   }
   addCanopy(inner, 5, 'outerCanopy');
   addCanopy(outer, 4, 'outerCanopyFar');

@@ -1,5 +1,6 @@
-import { woodlandAt, crownDusk, crownDay, crownFog, CROWN_AIR, OUTER_HAZE } from './backdrop.js';
+import { woodlandAt, crownDusk, crownDay, crownFog, CROWN_AIR } from './backdrop.js';
 import { plumTree, plumBlossoms } from './plum.js';
+import { route, arrivals } from './gardenRoute.js';
 import { paths } from './paths.js';
 import { bindPhenology } from './seasonalFlora.js';
 import { clearLanding, clearHall, herbBed, reedBed, crownLevel, bambooHeight } from './planting.js';
@@ -35,6 +36,7 @@ const WIND = {
   osmanthus: { amp: 0.08, h: 4, freq: 1.1 },
   pear: { amp: 0.11, h: 4.5, freq: 1.1 }, haitang: { amp: 0.12, h: 4.5, freq: 1.05 }, peach: { amp: 0.11, h: 4, freq: 1.15 },
   apricot: { amp: 0.11, h: 4, freq: 1.15 }, plum: { amp: 0.09, h: 3.5, freq: 1.2 },
+  fern: { amp:0.06,h:0.7,freq:1.4 }, privet: { amp:0.06,h:1.4,freq:1 }, bramble: { amp:0.07,h:1.1,freq:1.2 },
   vines: { amp: 0.05, h: 0.8, freq: 2.0 }, crops: { amp: 0.07, h: 0.5, freq: 2.2 },
   tumi: { amp: 0.03, h: 0.5, freq: 2.0 }, muxiang: { amp: 0.03, h: 0.5, freq: 2.0 },
   peony: { amp: 0.06, h: 0.8, freq: 1.8 }, shaoyao: { amp: 0.06, h: 0.7, freq: 1.9 }, rose: { amp: 0.06, h: 1.0, freq: 1.8 },
@@ -166,13 +168,16 @@ function a2c(mat) { mat.alphaToCoverage = true; return mat; }
 // Compact each instance into exactly one level before world matrices update.
 const LODS = [];
 let lodCam = null;
-function lodSet(mats, near, far, dist, jit = [], middle = null) {
+function lodSet(mats, near, far, dist, jit = [], middle = null, omitted = null) {
   const P = mats.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
   const cols = jit.map(([dv, dh]) => mats.map(() => { if (!dv && !dh) return new THREE.Color(1, 1, 1); const v = 1 + (rnd() * 2 - 1) * dv, h = (rnd() * 2 - 1) * dh; return new THREE.Color(v * (1 + h), v * (1 + h * 0.25), v * (1 - h)); }));
   // Stable per-tree thresholds prevent a whole row switching together.
   const levels = middle ? [near, middle.meshes, far] : [near, far];
   const cuts = middle ? [dist, middle.end] : [dist];
-  const d2 = P.map((_, i) => cuts.map(d => (d + (middle ? (i * 0.618034 % 1) * 3 : 0)) ** 2));
+  const stagger = middle && !middle.fixed;
+  const d2 = P.map((_, i) => cuts.map(d => (d + (stagger ? (i * 0.618034 % 1) * 3 : 0)) ** 2));
+  // Keep the original variant, colour draws and LOD thresholds of surviving trees.
+  const indices = mats.map((_, i) => i).filter(i => !omitted?.has(mats[i]));
   const all = levels.flat();
   const capture = (im) => { const prev = im.onBeforeRender; im.onBeforeRender = function (r, sc, cam, geo, mat, grp) {
     if (mat === im.material && cam.isPerspectiveCamera && cam.position.y > 0) lodCam = cam; prev.call(this, r, sc, cam, geo, mat, grp); }; };
@@ -180,7 +185,7 @@ function lodSet(mats, near, far, dist, jit = [], middle = null) {
   const put = (list, idx, i) => list.forEach((im, k) => { im.setMatrixAt(idx, mats[i]); if (cols[k]) im.setColorAt(idx, cols[k][i]); });
   const update = (p, inView) => {
     const counts = levels.map(() => 0);
-    for (let i = 0; i < mats.length; i++) {
+    for (const i of indices) {
       if (inView && !inView(P[i])) continue;
       const distance = P[i].distanceToSquared(p);
       let level = 0;
@@ -296,68 +301,70 @@ function coverageMips(d0, w0, h0, cutoff, smooth) {
 const R = (a, b) => a + Math.random() * (b - a);
 
 // One leaf: a pointed ellipse with a lighter half and a pale midrib (grey values; tinted later).
-function drawLeaf(g, len, wid, v0, curl = 0, vein = true) {
+function drawLeaf(g, len, wid, v0, curl = 0, fine = false) {
   g.beginPath(); g.moveTo(0, 0);
   g.bezierCurveTo(wid, len * 0.25, wid * 0.8 + curl, len * 0.7, curl, len);
   g.bezierCurveTo(-wid * 0.8 + curl, len * 0.7, -wid, len * 0.25, 0, 0);
-  g.fillStyle = `rgb(${v0},${v0},${v0})`; g.fill();
+  if (fine) {
+    const fold = g.createLinearGradient(-wid,0,wid,len*0.28);
+    for (const [at,k] of [[0,0.72],[0.47,0.95],[0.53,1.06],[1,0.85]]) {
+      const v = Math.round(v0*k);
+      fold.addColorStop(at,`rgb(${v},${v},${v})`);
+    }
+    g.fillStyle = fold;
+  } else g.fillStyle = `rgb(${v0},${v0},${v0})`;
+  g.fill();
   g.save(); g.clip();
   g.fillStyle = `rgba(255,255,255,${R(0.04, 0.12)})`; g.fillRect(0, 0, wid * 1.2, len);
   g.restore();
-  if (!vein) return;
   g.strokeStyle = `rgba(${v0 > 200 ? 0 : 255},${v0 > 200 ? 0 : 255},${v0 > 200 ? 0 : 255},${R(0.08, 0.16)})`; g.lineWidth = Math.max(0.6, wid * 0.1);
   g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(curl * 0.3, len * 0.5, curl, len * 0.92); g.stroke();
 }
 
 // Broadleaf cluster: twigs with ovate leaves, denser toward the middle, irregular silhouette.
 const LEAF_TEX = {};
-// A separate silhouette for distant crowns. Layer small leaves until
-// the measured opacity covers at least 55% of the card.
-function clusterTexture() {
-  if (LEAF_TEX.cluster) return LEAF_TEX.cluster;
-  const c = document.createElement('canvas'); c.width = c.height = 512;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  for (let batch = 0; batch < 12; batch++) {
-    for (let i = 0; i < 300; i++) {
-      const a = R(0, Math.PI * 2), r = Math.sqrt(Math.random()) * (215 + 14 * Math.sin(5*a) + 9 * Math.cos(9*a + 1.2) + 6 * Math.sin(13*a));
-      g.save(); g.translate(256 + r*Math.cos(a), 256 + r*Math.sin(a));
-      g.rotate(a - Math.PI/2 + R(-1.6, 1.6));
-      drawLeaf(g, R(26, 42), R(9, 16), Math.floor(169 + 53 * Math.random() ** 1.55), R(-6, 6), false);
+// Near sprays use ten alternating shoots. The atlas proxies retain their smaller layout.
+function leafSpray(g, palm=false, fine=false) {
+  const twig = (x,y,u,v,w) => {
+    g.strokeStyle = '#a59779'; g.lineWidth = w;
+    g.beginPath(); g.moveTo(x,y); g.lineTo(u,v); g.stroke();
+  };
+  twig(243,499,269,69,5);
+  for (let i=0;i<(fine ? 10 : 6);i++) {
+    const sign = i%2 ? 1 : -1, y = 436-i*(fine ? 37 : 55), x = 243+(499-y)*0.06;
+    const dx = sign*R(135,177)*(1-i*(fine ? 0.023 : 0.045)), dy = -R(64,99);
+    twig(x,y,x+dx,y+dy,3);
+    for (let j=0;j<(fine ? 10 : 6);j++) {
+      const f = fine ? 0.07+j*0.103 : 0.15+j*0.15, len = fine ? R(48,60) : R(79,108);
+      g.save(); g.translate(x+dx*f,y+dy*f);
+      g.rotate(Math.PI+sign*((j%2 ? 1.83 : 0.34)+R(-0.27,0.27)));
+      drawLeaf(g,len,len*(palm ? 0.43 : 0.36),Math.floor(fine ? R(213,240) : R(206,247)),R(-8,8),fine);
       g.restore();
     }
-    const pixels = g.getImageData(0, 0, 512, 512).data;
-    let n = 0;
-    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] >= 77) n++;
-    if (n >= 0.55 * 512 * 512) break;
   }
-  return LEAF_TEX.cluster = bledTexture(c);
 }
 
-// Six side shoots, each carrying three pairs of leaves. Keep the gaps
-// between shoots clear even on the larger trees.
-function broadleafTexture(kind = 'leaf') {
-  const key = kind === 'palm' ? 'palm' : 'leaf';
+function broadleafTexture(kind='leaf') {
+  const key = ['palm','cluster','shrub'].includes(kind) ? kind : 'leaf';
   if (LEAF_TEX[key]) return LEAF_TEX[key];
-  const c = document.createElement('canvas'); c.width = c.height = 512;
-  const g = c.getContext('2d');
-  function twig(x, y, u, v, width) {
-    g.strokeStyle = '#a59779'; g.lineWidth = width;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(u, v); g.stroke();
-  }
-  twig(243, 499, 269, 69, 5);
-  for (let i = 0; i < 6; i++) {
-    const sign = i % 2 ? 1 : -1, y = 453 - i * 56, x = 243 + (499 - y) * 0.06;
-    const dx = sign * (171 - i * 9), dy = -R(80, 103);
-    twig(x, y, x + dx, y + dy, 3);
-    for (let j = 0; j < 6; j++) {
-      const f = 0.15 + j * 0.16, len = R(76, 100);
-      g.save(); g.translate(x + dx * f, y + dy * f);
-      g.rotate(Math.PI + sign * ((j % 2 ? 1.83 : 0.34) + R(-0.21, 0.21)));
-      drawLeaf(g, len, len * (key === 'palm' ? 0.43 : 0.35), Math.floor(R(194, 255)), R(-8, 8));
-      g.restore();
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const g = c.getContext('2d'); g.scale(2,2);
+  if (key === 'cluster' || key === 'shrub') {
+    // Bake overlapping sprays into the distant proxy. Stagger the outer
+    // shoots independently so the silhouette never follows a circular mask.
+    const small = key === 'shrub';
+    for (let i=0;i<(small ? 10 : 32);i++) {
+      const a = i*2.39996, r = Math.sqrt(i/(small ? 10 : 32))*R(155,218);
+      const scale = small ? R(0.36,0.46) : R(0.164,0.196);
+      // Offset two shoulders from the long shoot, leaving notches in the proxy.
+      const dx = small ? r*Math.cos(a) : 0.71*r*Math.cos(a)+[56,-57,-21][i%3];
+      const dy = small ? r*Math.sin(a) : 0.65*r*Math.sin(a)+[-30,-42,48][i%3];
+      g.save(); g.translate(256+dx,256+dy);
+      g.rotate(a+R(0.7,2.4)); g.scale(scale,scale); g.translate(-256,-256);
+      leafSpray(g); g.restore();
     }
-  }
-  return LEAF_TEX[key] = bledTexture(c);
+  } else leafSpray(g,key === 'palm',true);
+  return LEAF_TEX[key] = bledTexture(c,{smooth:true});
 }
 
 // Blossom cluster: small five-petal flowers in loose bunches on bare twigs.
@@ -493,7 +500,7 @@ function culmTexture() {
     const ridge = Math.exp(-((v - 0.03) ** 2) / 0.00012);
     const lip = Math.exp(-((v - 0.98) ** 2) / 0.00018);
     const slope = (v - 0.03) * ridge * 115 + (v - 0.98) * lip * 80;
-    const powder = sstep(0.81 + 0.08 * Math.cos(angle * 3), 0.96, v) * (1 - sstep(0.965, 0.99, v)) * (0.65 + 0.35 * Math.random());
+    const powder = sstep(0.952, 0.965, v) * (1 - sstep(0.965, 0.99, v)) * (0.65 + 0.35 * Math.random());
     d[o] = Math.min(255, (s * (1 + ridge * 0.25)) * 230);
     d[o + 1] = Math.round(128 + 126 * slope);
     d[o + 2] = Math.min(255, scar * 255);
@@ -606,78 +613,82 @@ function forkLimb(stem, sides, root, path, radius, widths, bark, gain) {
 }
 // Each lobe has a sparse inner layer and a broken, denser outer shell.
 // Physical twig size is independent of crown radius in the walking LOD.
-function cards(r, color, x, y, z, sy, n, far = false, shrub = false, crown = false, neighbour = null, farScale = 1, mid = false, centerY = y) {
-  const list = [], c = new THREE.Color(color), e = new THREE.Euler();
-  for (let i = 0; i < n; i++) {
-    // Stratify distant outer sprays over the ellipsoid. Tangent planes
-    // overlap in projection without sticking out like radial fins.
-    const u = far ? 2 * (i + rnd()) / n - 1 : rnd() * 2 - 1;
-    const th = far ? i * 2.39996 + y + rnd() * 0.32 : rnd() * Math.PI * 2;
-    // Stratify by volume percentile without changing the shared random stream.
-    const rank = mid ? (i + rnd()) / n : 0;
-    const rf = mid ? 0.25 + 0.75 * Math.cbrt(rank) : i % 6 ? 0.57 + 0.43 * Math.sqrt(rnd()) : 0.6 * Math.cbrt(rnd());
-    const rr = r * (far ? 0.49 + 0.38 * rf : rf) *
-      (0.93 + 0.09 * Math.sin(3 * th + y + u * 4) + 0.055 * Math.cos(th * 5 - u));
-    // Reserve fringe sprays for the walking level.
-    const fringe = !far && !mid && crown && i % 7 === 1;
-    const bridge = !far && !mid && neighbour && i % 7 === 3;
-    const gap = !far && !mid && crown && u < -0.38 && Math.sin(3 * th + y) > 0.35;
-    const spray = mid && rank > 0.55 && Math.abs(Math.sin(th * 11 + u * 7)) < 0.383;
-    const reach = mid ? rr * (u < -0.42 && Math.sin(th * 3 + y) > 0 ? 0.57 : 0.88)
-      + (spray ? 0.45 + 0.15 * Math.sin(th * 17 + y) : 0) : far ? Math.min(0.85 * r, rr) : gap ? rr * 0.54 : fringe ? r * (0.96 + 0.01 * Math.sin(th * 7 + y))
-      : crown && !far ? Math.min(rr, 0.97 * r) : rr;
-    const radial = Math.sqrt(1 - u * u) * reach;
-    const size = mid ? 0.9 + 0.4 * rnd() : far ? Math.min(2, Math.max(1.2, r * 0.87) + rnd() * 0.34)
-      : shrub ? Math.min(0.42, r * 0.95) * (0.8 + rnd() * 0.2) : 0.49 + rnd() * 0.09;
-    const span = size * (fringe ? 0.74 : far ? farScale : 1);
-    const g = new THREE.PlaneGeometry(span, span);
-    e.set(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI);
-    const axis = new THREE.Vector3(Math.cos(th) * radial, u * reach, Math.sin(th) * radial).normalize();
-    if (far) {
-      g.rotateZ(e.z).rotateX((e.x - 1.57) * 0.23).rotateY((e.y - 1.57) * 0.23);
-      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis));
-      g.scale(1, sy, 1);
-    } else g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(e));
-    const offset = new THREE.Vector3(Math.cos(th) * radial, u * reach * sy, Math.sin(th) * radial);
-    if (bridge) {
-      offset.y /= sy;
-      offset.multiplyScalar(0.54).addScaledVector(neighbour, 0.44 + 0.12 * Math.sin(th * 11)).clampLength(0, r * 0.96);
-      offset.y *= sy;
+// A branch tip carries a cup of sprays. At distance each plane represents
+// a whole spray group, using a dense silhouette instead of individual twigs.
+function cards(r, color, x, y, z, sy, n, far=false, shrub=false, crown=false, centerY=y, profile=1, paired=false, shoots=null) {
+  const pos=[], normal=[], uv=[], tint=[], index=[], shadow=[], growth=[];
+  const base = new THREE.Color(color), up = new THREE.Vector3(0,1,0);
+  const groups = far ? n : Math.max(1,Math.round(n/7));
+  const phase = rnd()*6.28;
+  const branch = Math.atan2(z,x);
+  const forward = new THREE.Vector3(Math.cos(branch),0,Math.sin(branch));
+  const lateral = new THREE.Vector3(-forward.z,0,forward.x);
+  for (let j=0; j<groups; j++) {
+    const u = 2*(j+rnd())/groups-1, a = phase+j*2.39996+0.34*rnd();
+    const d = Math.sqrt(1-u*u);
+    const axis = new THREE.Vector3(d*Math.cos(a),u,d*Math.sin(a));
+    const reach = far ? 0.57+0.27*rnd() : (j%6===2 ? 0.32 : 0.52+0.39*rnd()) + 0.07*Math.sin(a*3+y);
+    const anchor = axis.clone().multiplyScalar(r*reach);
+    // Stagger three overlapping shelves along the fork. The outer spur
+    // is narrower and higher than the two shoulders.
+    if (crown) {
+      const spur = j%3, side = [0,-0.36,0.31][spur];
+      const spread = [0.83,0.66,0.49][spur];
+      const run = [0.31,-0.28,-0.12][spur] + reach*spread*axis.x;
+      anchor.copy(forward).multiplyScalar(run*r*profile)
+        .addScaledVector(lateral,r*(side+axis.z*reach*spread));
+      anchor.y = r*(u*reach*0.62/profile + run*0.21 + 0.13*Math.sin(phase+spur*2.4));
     }
-    g.translate(x + offset.x, y + offset.y, z + offset.z);
-    // Reuse random orientation so the planting sequence stays identical.
-    const tilt = new THREE.Vector3(Math.sin(e.z * 2), Math.cos(e.z * 2), Math.sin(e.x * 2)).normalize()
-      .multiplyScalar(crown ? 0.2 : 0);
-    const pa = g.attributes.position, na = g.attributes.normal, col = new Float32Array(12);
-    const face = new THREE.Vector3().fromBufferAttribute(na, 0), dir = new THREE.Vector3();
-    if (bridge) axis.set(offset.x, offset.y / sy, offset.z).normalize();
-    if (face.dot(axis) < 0) face.negate();
-    // Centre depth avoids lighting every corner of a large interior card as a rim.
-    const radius = Math.hypot(offset.x, offset.y / sy, offset.z) / r;
-    const depth = new Float32Array(4).fill(mid ? 1 - rank : 1 - Math.min(1, radius));
-    if (mid) g.setAttribute('aLower', new THREE.BufferAttribute(new Float32Array(4).fill(y + offset.y < centerY ? 1 : 0), 1));
-    const normal = axis.clone().multiplyScalar(0.6).add(tilt);
-    normal.y += 0.5;
-    normal.normalize();
-    for (let k = 0; k < 4; k++) {
-      dir.set(pa.getX(k) - x, (pa.getY(k) - y) / sy, pa.getZ(k) - z);
-      const ao = crown ? 1 : 0.45 + 0.55 * sstep(0, 1, dir.length() / r);
-      if (crown) dir.copy(normal);
-      else dir.normalize().lerp(face, 0.35).normalize();
-      na.setXYZ(k, dir.x, dir.y, dir.z);
-      const v = ao * (0.94 + rnd() * 0.12);
-      col.set([c.r * v, c.g * v, c.b * v], 3 * k);
+    if (shoots && j === Math.floor((shoots.length+0.5)*groups/6))
+      shoots.push(new THREE.Vector3(x+anchor.x,y+anchor.y*sy,z+anchor.z));
+    const count = far ? 1 : 5+Math.floor(5*rnd());
+    const hue = 0.12*rnd()-0.06;
+    for (let i=0; i<count; i++) {
+      const theta = a+6.283*i/count, pitch = -0.21+1.16*rnd();
+      const out = new THREE.Vector3(Math.cos(theta),pitch,Math.sin(theta)).addScaledVector(axis,0.62).normalize();
+      const face = far ? axis.clone() : out.clone().lerp(up,0.22).normalize();
+      if (far && crown) { face.y *= 0.58; face.normalize(); }
+      const right = new THREE.Vector3().crossVectors(face,up).normalize();
+      const along = new THREE.Vector3().crossVectors(right,face);
+      const span = far ? r*(1.12+0.31*rnd()) : shrub ? Math.min(0.61,r*1.1) : (paired ? 0.71 : 0.62)+0.105*rnd();
+      const tip = anchor.clone().addScaledVector(out,far ? 0 : span*(0.31+0.14*Math.sin(theta*3+phase)));
+      const light = out.clone().lerp(axis,far ? 0.84 : 0.32).normalize();
+      const first = pos.length/3;
+      for (const [s,t] of [[0,0],[1,0],[1,1],[0,1]]) {
+        const p = tip.clone().addScaledVector(right,(s-0.5)*span).addScaledVector(along,(t-0.5)*span);
+        const py = y+tip.y*sy+(p.y-tip.y)*(far ? sy*0.74/profile : 1);
+        pos.push(x+p.x,py,z+p.z);
+        uv.push(s,t);
+        const dir = light.clone().addScaledVector(p.clone().sub(anchor),0.55).normalize();
+        if (crown) {
+          const whole = new THREE.Vector3(x+p.x,py-centerY+0.38*r,z+p.z).normalize();
+          growth.push(whole.x,whole.y,whole.z);
+          dir.set(p.x,py-y+0.18*r,p.z).normalize().lerp(whole,0.5).normalize();
+          dir.applyAxisAngle(right,Math.sin(theta*17.1+j*3.7+phase)*Math.PI/12);
+        }
+        normal.push(dir.x,dir.y,dir.z);
+        const depth = 1-THREE.MathUtils.clamp((0.72*tip.length()+0.28*p.length())/r,0,1);
+        const lower = Math.max(-dir.y, sstep(0,1,(centerY-py)/r)*0.72);
+        shadow.push(Math.max(depth*(1-sstep(0.05,0.62,dir.y)),lower));
+        const v = (0.94+0.12*rnd())*(shrub ? 1-0.48*Math.max(depth,sstep(0,0.7,(y-py)/r)) : 1);
+        tint.push(base.r*v*(1+hue),base.g*v,base.b*v*(1-hue));
+      }
+      index.push(first,first+1,first+2,first,first+2,first+3);
     }
-    if (crown) g.setAttribute('aCrownAO', new THREE.BufferAttribute(depth, 1));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    list.push(g);
   }
-  return mergeGeometries(list);
+  const g = new THREE.BufferGeometry();
+  for (const [key,data,size] of [['position',pos,3],['normal',normal,3],['uv',uv,2],['color',tint,3]]) {
+    g.setAttribute(key,new THREE.Float32BufferAttribute(data,size));
+  }
+  if (crown) g.setAttribute('aGrowth',new THREE.Float32BufferAttribute(growth,3));
+  if (crown) g.setAttribute('aCrownAO',new THREE.Float32BufferAttribute(shadow,1));
+  return g.setIndex(index);
 }
 
-// Species: trunk [h, r, bark tint, lean], canopy lobes [r, leaf colour, x, y, z, sy], card texture.
-// fl supplies the blossom tint and species palette.
 const SPEC = {
+  fern: { t: [0.11,0.022], lobes: [[0.75,'#566738',0,0.28,0,0.48]], tex:'leaf', n:24, shrub:true },
+  privet: { t: [0.22,0.035], lobes: [[0.79,'#44572e',0,0.67,0,0.84],[0.53,'#526338',0.58,0.43,0]], tex:'leaf', n:22, shrub:true },
+  bramble: { t: [0.16,0.03], lobes: [[0.68,'#526139',-0.31,0.49,0],[0.6,'#66713e',0.43,0.48,0.19]], tex:'leaf', n:20, shrub:true },
   // flowering shrubs as leaf + blossom clusters (蔷薇/宝相, 牡丹, 芍药, 荼蘼, 木香)
   rose: { t: [0.3, 0.03, '#4a3a26'], lobes: [[0.55, '#3d5030', 0, 0.55, 0, 0.8], [0.3, '#b8384a', 0.22, 0.85, 0.12, 0.7], [0.28, '#e08a9c', -0.22, 0.8, -0.15, 0.7]], tex: 'blossom', n: 16, shrub: true },
   peony: { t: [0.25, 0.03, '#4a3a26'], lobes: [[0.5, '#405431', 0, 0.45, 0, 0.75], [0.26, '#c45a7c', 0.05, 0.8, 0, 0.6], [0.2, '#eab0c2', -0.2, 0.72, 0.15, 0.6]], tex: 'blossom', n: 14, shrub: true },
@@ -701,7 +712,7 @@ const SPEC = {
   apricot: { t: [2.2, 0.2], lobes: [[1.8, '#405431', 0, 3.0, 0], [1.4, '#3d5030', 1, 2.7, 0.5], [1.3, '#405431', -0.9, 2.8, -0.5]], tex: 'small', fl: { c: '#fff4f4', kind: 'apricot' } },
   plum: { fl: { kind: 'plum' } },
   // 成荫: broad, full crowns; layered foliage around the forks
-  pine: { t: [4.5, 0.32, '#c4ae9c', 0.05], lobes: [[2.9, '#2f4c32', 0.4, 5.6, 0, 0.5], [2.5, '#36553a', -1.5, 4.6, 0.6, 0.5], [2.2, '#2a4630', 1.5, 6.6, -0.5, 0.5], [1.8, '#31503a', -0.2, 7.5, 0.2, 0.5], [2.2, '#2d4a33', 0.9, 4.2, 1.2, 0.45]], tex: 'needle', n: 40 },
+  pine: { t: [2.85, 0.32, '#c4ae9c', 0.05], lobes: [[2.9, '#2f4c32', 0.4, 5.6, 0, 0.5], [2.5, '#36553a', -1.5, 4.6, 0.6, 0.5], [2.2, '#2a4630', 1.5, 6.6, -0.5, 0.5], [1.8, '#31503a', -0.2, 7.5, 0.2, 0.5], [2.2, '#2d4a33', 0.9, 4.2, 1.2, 0.45]], tex: 'needle', n: 40 },
   huai: { t: [6.6, 0.51, '#b9ae9c', 0.08], tex: 'small', lobes: [
     [2.25, '#405434', 0.3, 13.6, -0.4, 1], [2.1, '#435632', 3.1, 11, 0.7, 0.86],
     [2.25, '#394e2f', -2.7, 10, 1.7, 0.82], [1.9, '#415432', -1.8, 11.8, -2.8, 0.94],
@@ -712,13 +723,13 @@ const SPEC = {
     [1.85, '#415637', -3.2, 10.2, -0.9, 1.18], [2.05, '#3d5333', 1.5, 9.8, 2.9, 1],
     [1.65, '#435634', -0.8, 9.3, -3.1, 1.07],
   ] },
-  wutong: { t: [4.7, 0.35, '#d2d8c0'], tex: 'palm', lobes: [
+  wutong: { t: [3.15, 0.35, '#d2d8c0'], tex: 'palm', lobes: [
     [2.1, '#455935', 0, 8.75, 0, 0.92], [1.9, '#435634', 2.6, 7.4, 1, 0.87],
     [2, '#3b5031', -2.3, 6.7, 0.4, 0.92], [1.75, '#425635', 0.4, 6.3, -2.65, 0.87],
   ] },
   mulberry: { t: [2.4, 0.22], lobes: [[1.9, '#3d5030', 0, 3.4, 0], [1.4, '#3d5030', 1.0, 3.0, 0.5]], tex: 'leaf' },
   osmanthus: { t: [1.6, 0.2], lobes: [[2.0, '#3d5030', 0, 2.8, 0, 1.1], [1.0, '#3d5030', 0.8, 3.2, 0.6, 0.6]], tex: 'small' },
-  generic: { t: [4.1, 0.31, '#cfc6b8', 0.06], tex: 'leaf', lobes: [
+  generic: { t: [2.72, 0.31, '#cfc6b8', 0.06], tex: 'leaf', lobes: [
     [1.95, '#405331', 0.5, 8.85, -0.6, 0.92], [1.8, '#3e5031', 2.05, 6.7, 1.4, 0.82],
     [1.9, '#415432', -2, 7.25, -0.95, 0.9], [1.55, '#394e30', -1.2, 6, 1.9, 0.85],
   ] },
@@ -863,8 +874,9 @@ function treeTemplate(sp, far = false, mid = false) {
       target.push(cards(lr, col, x, y, z, sy, sp.n, false, true));
     }
     return { core, leaf: mergeGeometries(leaf),
-      flower: flower.length ? mergeGeometries(flower) : null, tex: 'leaf', shrub: true };
+      flower: flower.length ? mergeGeometries(flower) : null, tex: 'shrub', shrub: true };
   }
+  const source = sp.source || sp;
   const stemSalt = sp.fl && !far ? rnd() * 6.28 : 0;
   const limbR = forkRadius(r, sp.lobes.length);
   const broad = !sp.fl && sp.tex !== 'needle' && sp !== SPEC.outer;
@@ -875,9 +887,13 @@ function treeTemplate(sp, far = false, mid = false) {
   const crownHeight = Math.max(...sp.lobes.map(([r,,,y,,sy=1]) => y + r*sy))
     - Math.min(...sp.lobes.map(([r,,,y,,sy=1]) => y - r*sy));
   const lobes = sp.fl ? sp.lobes : sp.lobes.map(([lr, col, x, y, z, sy = 1], i) => {
-    const lift = 0.15 * crownHeight * Math.sin(2.4 * i + 0.55);
+    const lowFork = source === SPEC.generic || source === SPEC.wutong || source === SPEC.pine;
+    const lift = (lowFork ? -1.15 : 0) + 0.13 * crownHeight * Math.sin(2.4 * i + 0.55);
     return [lr, col, x * 1.08, Math.max(h + lr * sy * 0.35, y + lift), z * 1.08, sy];
   });
+  const paired = [SPEC.huai,SPEC.yu,SPEC.courtHuai].includes(source);
+  const profile = source === SPEC.pine ? 1.36 : source === SPEC.yu ? 0.88
+    : source === SPEC.wutong ? 1.23 : paired ? 1.14 : 1;
   const centerY = (Math.max(...lobes.map(([r,,,y,,sy=1]) => y+r*sy))
     + Math.min(...lobes.map(([r,,,y,,sy=1]) => y-r*sy))) / 2;
   for (const [lr, col, x, y, z, sy = 1] of lobes) {
@@ -893,27 +909,24 @@ function treeTemplate(sp, far = false, mid = false) {
       wood.push(forkLimb(wood[0], sides, root, far ? [tip] : [elbow,tip], limbR,
         far ? [limbR*0.55] : [limbR*0.81,limbR*0.55], bark, mid ? 0.62 : 0.96));
     }
-    if (!sp.fl && !far && !mid) {
-      for (let k = 0; k < 6; k++) {
-        const a = k * 2.4 + y, rise = k % 2 ? 0.7 : 0.12;
-        const end = new THREE.Vector3(x + Math.cos(a) * lr * 0.76, y + lr * sy * rise, z + Math.sin(a) * lr * 0.76);
-        const joint = tip.clone().lerp(end, 0.47); joint.y -= lr * 0.14;
-        wood.push(tubeAlong([tip, joint, end], limbR * 0.23, 0.012, 3, bark));
-      }
+    const shoots = !sp.fl && !far && !mid ? [] : null;
+    const n = broad ? Math.ceil(74 * lr * lr * sy) : Math.round(total / sp.lobes.length);
+    const count = far ? (sp.fl ? 10 : 14) : mid ? Math.ceil(n*0.42) : n;
+    const sprays = cards(lr,col,x,y,z,sy,count,far,false,true,centerY,profile,paired,shoots);
+    // Run the fine twigs into actual spray centres on the new shelves.
+    if (shoots) for (const end of shoots) {
+      const joint = tip.clone().lerp(end,0.47);
+      joint.y -= lr*0.14;
+      wood.push(tubeAlong([tip,joint,end],limbR*0.23,0.012,3,bark));
     }
-    const n = broad ? Math.ceil(far ? 12 + 3.9 * lr * lr * sy : 74 * lr * lr * sy)
-      : far ? (sp.fl ? 14 : 22) : Math.round(total / sp.lobes.length);
-    let neighbour = null;
-    if (!sp.fl && !mid && !far) for (const [, , nx, ny, nz] of lobes) {
-      const delta = new THREE.Vector3(nx - x, ny - y, nz - z);
-      if (delta.lengthSq() && (!neighbour || delta.lengthSq() < neighbour.lengthSq())) neighbour = delta;
+    if (paired) {
+      // A second fork fills the inner shoulder at every LOD. Preserve the
+      // planting stream so other species keep the same template seeds.
+      const saved = seed;
+      seed = seed * 48271 % 2147483647;
+      leaf.push(cards(lr*0.94,col,x*0.69,y-lr*0.43,z*0.69,sy,count,far,false,true,centerY,profile,true));
+      seed = saved;
     }
-    // Outside the wall use fewer broad planes with the same aggregate area.
-    const count = mid ? Math.ceil(n * 0.30) : far && !sp.fl
-      ? (sp === SPEC.outer ? 10 : sp === SPEC.outerPine ? 12 : Math.ceil(n * 0.72)) : n;
-    const sprays = cards(lr, col, x, y, z, sy, count, far, false, true, neighbour, far ? Math.min(1.15, Math.sqrt(n / count)) : 1, mid, centerY);
-    // Each omitted far card would have consumed eleven draws from the shared seed.
-    if (far) for (let i = 0; i < (n - count) * 11; i++) rnd();
     if (sp === SPEC.peach) {
       sprays.computeBoundingBox();
       sprays.translate(0, Math.max(0, 1.62 - sprays.boundingBox.min.y), 0);
@@ -924,11 +937,13 @@ function treeTemplate(sp, far = false, mid = false) {
   }
   const foliage = mergeGeometries(leaf);
   // Match crown tops across LODs even when a large distant card tips upward.
-  const tall = sp === SPEC.huai || sp === SPEC.yu || sp === SPEC.courtHuai;
-  const height = sp === SPEC.generic || sp === SPEC.wutong ? 10.8 : tall ? 16.1 : 0;
-  if (height) {
+  const tall = paired;
+  const height = source === SPEC.generic || source === SPEC.wutong ? 9.3 : tall ? 16.1 : 0;
+  if (height || source === SPEC.pine) {
     foliage.computeBoundingBox();
-    const factor = height / foliage.boundingBox.max.y;
+    const box = foliage.boundingBox;
+    const top = height || Math.max(box.max.y,2.35+0.72*Math.max(box.max.x-box.min.x,box.max.z-box.min.z));
+    const factor = top / foliage.boundingBox.max.y;
     let widthScale = 1;
     if (tall) {
       const pos = foliage.attributes.position;
@@ -936,9 +951,22 @@ function treeTemplate(sp, far = false, mid = false) {
       for (let i = 0; i < pos.count; i++) radius = Math.max(radius, Math.hypot(pos.getX(i), pos.getZ(i)));
       widthScale = 5.5 / radius;
     }
+    // Keep the crown top and planted footprint. Extend the lower shoulders
+    // of flatter crowns, remapping the branches continuously down to the root.
+    const size = foliage.boundingBox.getSize(new THREE.Vector3());
+    const spread = widthScale*Math.max(size.x,size.z);
+    const extent = size.y*factor;
+    const target = source === SPEC.courtHuai ? extent : Math.min(top-2.35,THREE.MathUtils.clamp(extent,0.72*spread,spread));
+    const base = top-extent;
+    const remap = y => y < base ? y*(top-target)/base : top+(y-top)*target/extent;
     foliage.scale(widthScale, factor, widthScale);
     for (const branch of wood) branch.scale(widthScale, factor, widthScale);
-    for (const tip of tips) tip.set(tip.x * widthScale, tip.y * factor, tip.z * widthScale);
+    if (extent !== target) for (const part of [foliage,...wood]) {
+      const pos = part.attributes.position;
+      for (let i=0;i<pos.count;i++) pos.setY(i,remap(pos.getY(i)));
+      part.computeBoundingBox();
+    }
+    for (const tip of tips) tip.set(tip.x * widthScale, remap(tip.y * factor), tip.z * widthScale);
   }
   const stem = mergeGeometries(wood);
   stem.userData.tips = tips;
@@ -946,6 +974,24 @@ function treeTemplate(sp, far = false, mid = false) {
     wood: stem, leaf: foliage,
     flower: flower.length ? mergeGeometries(flower) : null, tex: sp.tex,
   };
+}
+// Apply the world-space limit after crown fitting, including instance scale.
+function fitLeafCards(geo, mats) {
+  // Even with shear, the 60-unit blade and 8-unit curl fit within
+  // (60+8)*0.89/512 = 0.1183 m.
+  const limit = 0.89 / Math.max(...mats.map(m => m.getMaxScaleOnAxis()));
+  const p = geo.attributes.position, corners = Array.from({length:4},()=>new THREE.Vector3());
+  const center = new THREE.Vector3();
+  for (let i=0;i<p.count;i+=4) {
+    center.setScalar(0);
+    corners.forEach((v,k)=>center.add(v.fromBufferAttribute(p,i+k)));
+    center.multiplyScalar(0.25);
+    const size = Math.max(...corners.map((v,k)=>v.distanceTo(corners[(k+1)%4])));
+    if (size>limit) corners.forEach((v,k)=>{
+      v.lerp(center,1-limit/size);
+      p.setXYZ(i+k,v.x,v.y,v.z);
+    });
+  }
 }
 const SPECIES = {
   // vines handled as a SPEC entry below (leaf cards)
@@ -957,9 +1003,9 @@ const SPECIES = {
 const WILLOW_COLS = 4;
 const STRAND_TEX = {};
 function strandTexture(dense = false, dormant = false) {
-  const key = dormant ? 'winter:' + dense : 'leafy'; // share the same albedo and mips across LODs
+  const key = (dormant ? 'winter:' : 'leafy:') + dense;
   if (STRAND_TEX[key]) return STRAND_TEX[key];
-  const CW = 64, H = 1920, c = document.createElement('canvas'); c.width = CW * WILLOW_COLS; c.height = H;
+  const CW = 128, H = 1920, c = document.createElement('canvas'); c.width = CW * WILLOW_COLS; c.height = H;
   const g = c.getContext('2d');
   const leafAt = (x, y, dirA, len, wid, v) => {
     g.save(); g.translate(x, y); g.rotate(dirA);
@@ -980,39 +1026,34 @@ function strandTexture(dense = false, dormant = false) {
       g.lineWidth = lw * (1 - 0.6 * f); g.beginPath(); g.moveTo(ox + pts[i - 1][0], pts[i - 1][1]); g.lineTo(ox + pts[i][0], pts[i][1]); g.stroke();
     }
     if (dormant) return;
-    // 400 texels/m on a 16 cm ribbon. Each blade starts before the
-    // preceding one ends. Vary the internodes and the pitch independently.
-    let side = Math.random() < 0.5 ? -1 : 1;
+    // Opposite pairs overlap the next node along the ribbon.
+
     for (let y = y0 + R(2, 6); y < yEnd - 4;) {
       const u = (y - y0) / 8, i = Math.min(pts.length - 2, Math.floor(u));
       const x = ox + pts[i][0] + (pts[i + 1][0] - pts[i][0]) * (u - i);
       const size = R(0.75,1.25);
       const pitch = 0.44 + 0.11*Math.sin(y/67+sway) + R(-1,1)*Math.PI/18;
-      leafAt(x, y, side*pitch, 30*size, 4*size, Math.floor(R(216,245)));
-      y += 14 * R(0.7,1.3);
-      side = -side;
+      const k = dense ? 0.19 : 0.83;
+      for (const sign of [-1,1]) leafAt(x,y+sign*2,sign*pitch*k*1.65,43*size,9*k*size,Math.floor(R(216,245)));
+      y += 21 * R(0.7,1.3);
+
     }
   };
   for (let col = 0; col < WILLOW_COLS; col++) {
     const ox = col * CW, sw = R(0, 6);
     g.save(); g.beginPath(); g.rect(ox + 2, 0, CW - 4, H); g.clip();
-    twig(ox, CW/2, 0, H*0.994, dormant ? 1.6 : 1.35, sw);
+    if (dense) {
+      for (let j=0;j<5;j++) {
+        const bend = (j-2)*0.5;
+        const start = 0.12*bend*bend + R(0,0.035);
+        const end = j === col ? 0.98 : j === col+1 ? 0.53 : R(0.56,0.95);
+        twig(ox,14+j*25,H*start,H*end,1.7,sw+j);
+      }
+    } else twig(ox,CW/2,0,H*0.994,2.5,sw);
     g.restore();
   }
-  const texture = bledTexture(c, { cutoff: 0.45 });
-  // Below two texels per twig, preserve a continuous central stroke along
-  // each drop. Keep the tapered ends and the high resolution atlas untouched.
-  if (!dormant) for (const { data, width, height } of texture.mipmaps) {
-    const cell = width / WILLOW_COLS;
-    if (cell > 8 || cell < 2) continue;
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      const i = 4 * (y * width + x) + 3;
-      const column = x % cell;
-      const spine = column === Math.floor(cell/2);
-      if (spine && data[i] > 0) data[i] = Math.max(data[i], 164);
-    }
-  }
-  return (STRAND_TEX[key] = texture);
+  // Average coverage continuously. Quantile mips fill the gaps between drops.
+  return (STRAND_TEX[key] = bledTexture(c, { smooth:true }));
 }
 
 // Sample only the bank around each willow. Over water, the longest tips
@@ -1040,7 +1081,7 @@ function fadeNearLeaves(im, twigWind = null) {
     const eye = { value: new THREE.Vector3() };
     const willow = im.name.startsWith('willow-');
     const viewport = { value: new THREE.Vector4() };
-    if (willow) mat.onBeforeRender = renderer => renderer.getCurrentViewport(viewport.value);
+    if (twigWind) mat.onBeforeRender = renderer => renderer.getCurrentViewport(viewport.value);
     const depth = new THREE.MeshDepthMaterial();
     // Bark's triplanar shader requires normals absent from MeshDepthMaterial.
     const depthCompile = twigWind ? windify(depth, twigWind).onBeforeCompile : compile;
@@ -1060,7 +1101,7 @@ function fadeNearLeaves(im, twigWind = null) {
           .replace('#include <project_vertex>', '#include <project_vertex>\nvRadius = aRadius * length(instanceMatrix[0].xyz);');
         sh.fragmentShader = 'varying float vRadius;\n' + sh.fragmentShader;
       }
-      if (willow && !shadow) {
+      if (twigWind && !shadow) {
         // Offset from the axis of the twig, in local space. Project both
         // endpoints after wind so FOV, instance scale and render size agree.
         sh.uniforms.uTwigViewport = viewport;
@@ -1074,10 +1115,10 @@ function fadeNearLeaves(im, twigWind = null) {
               float limit = min(1.0,1.5/max(pixels,0.001));
               gl_Position.xy -= offset*gl_Position.w*(1.0-limit)*(1.0-smoothstep(2.5,5.0,length(axis.xyz)));
             }`);
-        if (twigWind) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+        sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
           if (vRadius < 0.1) {
             #if NUM_DIR_LIGHTS > 0
-              outgoingLight = mix(outgoingLight, vec3(0.092,0.111,0.036),
+              outgoingLight = mix(outgoingLight, vec3(0.099,0.080,0.059)*(0.84+0.32*abs(normal.y)),
                 smoothstep(0.3,6.0,directionalLights[0].color.g));
             #endif
           }
@@ -1088,7 +1129,9 @@ function fadeNearLeaves(im, twigWind = null) {
         if (leafD2 < 6.25${twigWind ? ' && vRadius < 0.03' : ''})
           diffuseColor.a *= smoothstep(${willow ? '0.25, 0.85' : '1.2, 2.5'}, sqrt(leafD2));`;
       // Cutout materials must apply distance fade before the alpha test.
-      sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>',
+      if (willow && !twigWind && !shadow) {
+        sh.fragmentShader = sh.fragmentShader.replace('// willowEyeFade',fade);
+      } else sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>',
         shadow || !mat.alphaToCoverage ? fade + '\n#include <alphatest_fragment>' : '#include <alphatest_fragment>\n' + fade);
     };
     mat.onBeforeCompile = patch(false);
@@ -1112,16 +1155,32 @@ const bounceGLSL = `
 `;
 
 function strandMaterial(mask, dense = false) {
-  const mat = new THREE.MeshStandardMaterial({ alphaToCoverage: false, vertexColors: true, map: strandTexture(dense), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9, envMapIntensity: 0.4 });
+  const mat = new THREE.MeshStandardMaterial({ alphaToCoverage: true, vertexColors: true, map: strandTexture(dense), alphaTest: dense ? 0.125 : 0.115, side: THREE.DoubleSide, roughness: 0.9, envMapIntensity: 0.4 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uWillowWater = { value: mask };
+    // Keep a finite transition on coarse mips, even where fwidth vanishes.
+    // Apply the eye fade outside the conditional in fadeNearLeaves.
+    sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', `
+      // Measure a single atlas column perpendicular to the projected
+      // strand before any discard. Distant curtains carry multiple twigs.
+      ${dense ? '' : `float stripPixels = ${1/WILLOW_COLS} / max(length(vec2(dFdx(vMapUv.x),dFdy(vMapUv.x))),0.00001);`}
+      #if defined(ALPHA_TO_COVERAGE) && defined(USE_ALPHATEST)
+        float softness = max(0.26,fwidth(diffuseColor.a));
+        diffuseColor.a = smoothstep(alphaTest-0.07,alphaTest+softness,diffuseColor.a);
+        if (diffuseColor.a == 0.0) discard;
+      #else
+        #include <alphatest_fragment>
+      #endif
+      ${dense ? '' : 'diffuseColor.a *= smoothstep(0.45,2.0,stripPixels);'}
+      // willowEyeFade
+      if (diffuseColor.a < 0.01) discard;`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
       #if NUM_DIR_LIGHTS > 0
         float dayLock = smoothstep(0.3,6.0,directionalLights[0].color.g);
         float sunLock = smoothstep(-0.2,0.8,dot(normal,directionalLights[0].direction));
-        // Bound the diffuse response and remove white specular flashes on thin cards.
-        vec3 lock = diffuseColor.rgb * (1.04 + 0.34*sunLock);
-        outgoingLight = mix(totalDiffuse, min(lock,vec3(0.111,0.128,0.045)), dayLock);
+        float upper = smoothstep(-0.12,0.72,(normal*mat3(viewMatrix)).y);
+        vec3 lock = diffuseColor.rgb * (1.13 + 0.53*sunLock + upper*(0.85+2.25*sunLock));
+        outgoingLight = mix(totalDiffuse,lock,dayLock);
       #endif
       #include <opaque_fragment>`);
     sh.vertexShader = sh.vertexShader
@@ -1132,7 +1191,7 @@ function strandMaterial(mask, dense = false) {
           if (position.y < 2.0) {
             float water = texture2D(uWillowWater, (ww.xz + 256.5) / 512.0).r;
             transformed.y -= water * (1.0 - smoothstep(0.55, 2.0, position.y))
-              * max(ww.y - (0.18 + 0.26 * fract(aPh * 5.7)), 0.0) / instanceMatrix[1].y;
+              * max(ww.y - (0.54 + 0.36 * fract(aPh * 5.7)), 0.0) / instanceMatrix[1].y;
           }
         }
         #endif`);
@@ -1175,7 +1234,6 @@ function tubeAlong(pts, r0, r1, sides, bark, gain, radii = null, stem = null) {
 // Short shoots cover the arched limbs. Hanging shoots twist and narrow
 // below the last bend, with the wind displacement weighted toward the tip.
 function strandGeometry(strands, C) {
-  const offsets = [];
   const pos = [], uv = [], col = [], hangA = [], ph = [], nrm = [], idx = [];
   const c = new THREE.Color();
   for (const s of strands) {
@@ -1187,18 +1245,21 @@ function strandGeometry(strands, C) {
     for (let k = 0; k <= steps; k++) {
       const t = k === 1 && steps === 2 ? 0.7 : k / steps, yw = yaw + twist * t;
       const d = reach * t + 0.1 * Math.sin(t * Math.PI);
-      const px = ax + ox * d, py = ay - drop * t, pz = az + oz * d;
-      const half = Math.min(w, 0.16) * (0.5 - 0.26 * sstep(0.7, 1, t));
+      const px = ax + ox * d, py = ay + (s.crown ? 0.19*(1-t) : 0) - drop * t, pz = az + oz * d;
+      const half = w * (0.5 - 0.16 * sstep(0.7, 1, t));
       const sx = Math.cos(yw) * half, sz = Math.sin(yw) * half;
-      offsets.push(-sx,0,-sz,sx,0,sz);
       pos.push(px - sx, py, pz - sz, px + sx, py, pz + sz);
-      const v = 1 - t * Math.min(1, Math.hypot(drop, reach) / 4.8);
+      const v = 1 - t * (s.curtain ? 1 : Math.min(1, Math.hypot(drop, reach) / 4.8));
       uv.push(colU, v, colU + 1 / WILLOW_COLS, v);
-      // crown-volume normal: from the crown centre, biased up; soft volumetric lighting
+      // Keep volume lighting for the short sprays and distant curtains.
       let nx = px - C[0], ny = (py - C[1]) * 0.6 + 1.2, nz = pz - C[2]; const nl = Math.hypot(nx, ny, nz) || 1;
       nx /= nl; ny /= nl; nz /= nl;
-      nrm.push(nx, ny, nz, nx, ny, nz);
-      c.copy(base).multiplyScalar(lit * (0.97 + 0.06 * t) * (s.outer ? 1 : 0.68));
+      if (s.crown || s.curtain) nrm.push(nx, ny, nz, nx, ny, nz);
+      else {
+        const normal = new THREE.Vector3(Math.sin(yw)*drop, reach*(Math.sin(yw)*ox-Math.cos(yw)*oz), -Math.cos(yw)*drop).normalize();
+        nrm.push(...normal,...normal);
+      }
+      c.copy(base).multiplyScalar(lit * (0.97 + 0.06 * t) * (s.outer ? 1 : 0.68+0.32*sstep(0.15,0.72,ny)));
       col.push(c.r, c.g, c.b, c.r, c.g, c.b);
       hangA.push(s.crown ? 0.42 * t : t, s.crown ? 0.42 * t : t); ph.push(phase, phase);
       if (k) { const a = v0 + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
@@ -1209,7 +1270,6 @@ function strandGeometry(strands, C) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('aOffset', new THREE.Float32BufferAttribute(offsets,3));
   g.setAttribute('aHang', new THREE.Float32BufferAttribute(hangA, 1));
   g.setAttribute('aPh', new THREE.Float32BufferAttribute(ph, 1));
   g.setIndex(idx);
@@ -1221,8 +1281,12 @@ function willowTemplate() {
   const H = 3.25 + rnd() * 0.35, lean = 0.19 + rnd() * 0.16, rT = 0.33;
   const bark = '#b2b2af';
   const salt = rnd() * 10, nL = 3 + Math.floor(rnd() * 3);
-  const forkY = H - 0.35, limbR = forkRadius(rT, nL);
-  const stem = sides => forkStem(forkY, rT, bark, lean * forkY / H, sides, salt, true);
+  // Raise the fork to retain the ~8 m canopy without stretching its limbs.
+  const forkY = H + 2.2, limbR = forkRadius(rT, nL);
+  const sampleY = H-0.35, stemLean = lean*sampleY/H;
+  const stem = sides => forkStem(forkY, rT, bark, stemLean, sides, salt, true);
+  const root = forkRoot(forkY, stemLean, rT);
+  const extend = (p,a,e,d) => p.clone().add(new V3(Math.cos(a)*Math.cos(e),Math.sin(e),Math.sin(a)*Math.cos(e)).multiplyScalar(d));
   const solid = [stem(9)], solidFar = [stem(5)];
   const top = new V3(lean * H, H, 0);
   const base = new THREE.Color('#5a6238'), distantBase = new THREE.Color('#555f35');
@@ -1245,11 +1309,15 @@ function willowTemplate() {
   };
   const at = (pts, f) => { const li = f * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(li)); return pts[i].clone().lerp(pts[i + 1], li - i); };
   for (let k = 0; k < nL; k++) {
-    // main limbs: 50–72° up from the fork in the trunk, each forking again about halfway
+    // Sample the original spread for strand selection so later trees keep
+    // their random sequence. Fit the wood separately in metres, without
+    // stretching it again to meet a crown-height target.
     const az = a0 + (k / nL) * Math.PI * 2 + (rnd() - 0.5) * 0.7;
     const el0 = (52 + rnd() * 20) * Math.PI / 180, len = 4.1 + rnd() * 0.8;
-    const lower = bend(new V3(lean * forkY * forkY / H, forkY, 0), az, el0, len * 0.45, 2, 0.05);
-    const root = forkRoot(forkY, lean*forkY/H, rT);
+    const sampleFork = bend(new V3(lean*sampleY*sampleY/H,sampleY,0),az,el0,len*0.45,2,0.05)[2];
+    const pitch = Math.min(el0,Math.PI/3);
+    const joint = extend(root,az,pitch,0.96);
+    const lower = [root,joint,extend(joint,az,pitch-0.12,0.94)];
     solid.push(forkLimb(solid[0], 9, root, lower.slice(1), limbR, [0.86*limbR,0.72*limbR], bark, 1.06));
     solidFar.push(forkLimb(solidFar[0], 5, root, lower.slice(-1), limbR, [0.72*limbR], bark, 1.06));
     const fork = lower[lower.length - 1];
@@ -1257,27 +1325,38 @@ function willowTemplate() {
     const kids = [];
     for (const sgn of [-1, 1]) {
       const kaz = az + sgn * (0.25 + rnd() * 0.3), kel = el0 - 0.1 + (rnd() - 0.5) * 0.25;
-      const kp = bend(fork, kaz, kel, len * (0.5 + rnd() * 0.25), 3, 0.12);
+      const sample = bend(sampleFork, kaz, kel, len * (0.5 + rnd() * 0.25), 3, 0.12);
+      const kp = [fork];
+      for (const angle of [pitch-0.25,0.44,0.08]) kp.push(extend(kp.at(-1),kaz,angle,0.63));
       solid.push(tubeAlong(kp, limbR * 0.5, 0.023, 5, bark, 1.06));
       solidFar.push(tubeAlong([kp[0], kp[1], kp[kp.length - 1]], limbR * 0.5, 0.023, 3, bark, 1.06));
-      kids.push([kp, kaz]);
+      kids.push([kp, kaz, sample]);
       for (const f of [0.28, 0.62, 0.94]) backs.push([at(kp, f), kaz]);
     }
     // secondary branches from the upper limbs: arch outward, then bend down
-    for (const [kp, kaz] of kids) {
-      const nS = 2 + Math.floor(rnd() * 2);
+    for (const [kp, kaz, sample] of kids) {
+      const nS = 3 + Math.floor(rnd() * 2);
       for (let j = 0; j < nS; j++) {
-        const P0 = at(kp, 0.2 + 0.8 * (j + rnd() * 0.6) / nS);
+        const f = 0.39 + 0.61 * (j + rnd() * 0.6) / nS;
+        const P0 = at(kp,f), delta = at(sample,f).sub(P0);
         const baz = kaz + (rnd() - 0.5) * 1.6, bx = Math.cos(baz), bz = Math.sin(baz);
         const bl = 2.0 + rnd() * 1.6, rise = 0.4 + rnd() * 0.6;
         const P1 = P0.clone().add(new V3(bx * bl * 0.45, rise + bl * 0.15, bz * bl * 0.45));
         const P2 = P0.clone().add(new V3(bx * bl, rise * 0.35 - bl * 0.55, bz * bl));
+        // Shorten the whole curve around its fork, retaining the original
+        // distribution of attachment parameters along the shoot.
+        const derivative = u => P1.clone().sub(P0).multiplyScalar(2*(1-u)).addScaledVector(P2.clone().sub(P1),2*u);
+        let length = 0;
+        for (let q=0;q<8;q++) length += derivative((q+0.5)/8).length()/8;
+        const ratio = (1.88+0.60*(bl-2))/length;
+        P1.lerp(P0,1-ratio);
+        P2.lerp(P0,1-ratio);
         const bz2 = (u) => { const m = 1 - u; return new V3(m * m * P0.x + 2 * m * u * P1.x + u * u * P2.x, m * m * P0.y + 2 * m * u * P1.y + u * u * P2.y, m * m * P0.z + 2 * m * u * P1.z + u * u * P2.z); };
         const arc = [];
         for (let q = 0; q <= 4; q++) arc.push(bz2(q / 4));
-        const shoot = tubeAlong(arc, 0.04, 0.01, 4, '#999b96', 1.06);
+        const shoot = tubeAlong(arc, 0.03, 0.005, 4, '#a18e78', 1.06);
         const radii = new Float32Array(shoot.attributes.position.count);
-        for (let k = 0; k < arc.length; k++) radii.fill(0.04 - 0.03 * k / (arc.length - 1), k * 5, k * 5 + 5);
+        for (let k = 0; k < arc.length; k++) radii.fill(0.03 - 0.025 * k / (arc.length - 1), k * 5, k * 5 + 5);
         const offsets = shoot.attributes.position.clone();
         for (let i=0; i<offsets.count; i++) {
           const p = arc[Math.floor(i/5)];
@@ -1288,44 +1367,43 @@ function willowTemplate() {
         solid.push(shoot);
         backs.push([bz2(0.31), baz]);
         // locks hang from the whole arc
-        for (let u = 0.1 + rnd() * 0.08; u <= 1.0; u += 0.09 + rnd() * 0.06) {
-          const m = 1 - u, pt = bz2(u);
-          const tg = new V3(2 * m * (P1.x - P0.x) + 2 * u * (P2.x - P1.x), 0, 2 * m * (P1.z - P0.z) + 2 * u * (P2.z - P1.z)).normalize();
-          anchors.push([pt, tg, Math.hypot(pt.x - top.x, pt.z - top.z)]);
+        for (let u=0.03; u<=1;) {
+          const pt = bz2(u), tg = derivative(u);
+          u += ratio*(0.25+0.15*rnd())/tg.length();
+          tg.setY(0).normalize();
+          anchors.push([pt, tg, Math.hypot(pt.x+delta.x-top.x, pt.z+delta.z-top.z)]);
         }
       }
       const tip = kp[kp.length - 1];
-      anchors.push([tip.clone(), new V3(Math.cos(kaz), 0, Math.sin(kaz)), Math.hypot(tip.x - top.x, tip.z - top.z)]);
+      anchors.push([tip.clone(), new V3(Math.cos(kaz), 0, Math.sin(kaz)), Math.hypot(sample[3].x-top.x, sample[3].z-top.z)]);
     }
   }
   let Rmax = 0, Ymax = 0;
   for (const [p, , r] of anchors) { Rmax = Math.max(Rmax, r); Ymax = Math.max(Ymax, p.y); }
-  const heightScale = 9.1 / (Ymax + 1.05);
-  for (const [p] of anchors) p.y *= heightScale;
-  const C = [top.x, (H + (Ymax - H) * 0.45) * heightScale, 0];
+  const C = [top.x, H + (Ymax - H) * 0.45, 0];
   const make = (far) => {
     const strands = [];
     for (const [p, tg, r] of anchors) {
-      if (far && rnd() > 0.88) continue;
+      if (far && rnd() > 0.48) continue;
       const rr = r / Rmax;                                   // 0 inner … 1 outer
-      const n = 1 + Number(rnd() < (far ? 0.28 : 0.56) + rr * 0.32);
+      const n = far ? 1 : 3+Number(rnd()>rr);
       const phase = rnd() * 6.28, lit = 0.91 + 0.09 * sstep(0.1, 0.95, rr) * (0.75 + 0.25 * sstep(H, Ymax, p.y));
       const yaw0 = Math.atan2(tg.z, tg.x) + (rnd() - 0.5) * 0.5;
-      const lockC = (far ? distantBase : base).clone().offsetHSL((rnd() - 0.5) * 0.025, (rnd() - 0.5) * 0.04, (rnd() - 0.5) * 0.05);
+      const lockC = (far ? distantBase : base).clone().offsetHSL((rnd() - 0.5) * 0.018, (rnd() - 0.5) * 0.025, (rnd() - 0.5) * 0.014);
       for (let i = 0; i < n; i++) {
-        const w = 0.175 + rnd() * 0.064;
+        const w = far ? 0.63+0.26*rnd() : 0.26+0.07*rnd();
         const ang = yaw0 + (rnd() - 0.5) * 2;
-        const longest = Math.min(4.78, p.y - 0.36 - rnd() * 0.25);
+        const longest = Math.min(5, p.y - 0.73 - rnd() * 0.41);
         const L = rr > 0.62 && i === 0 ? longest : 1.6 + (longest - 1.6) * rnd();
         strands.push({
           ax: p.x + (rnd() - 0.5) * 0.2, ay: p.y + (rnd() - 0.5) * 0.08, az: p.z + (rnd() - 0.5) * 0.2,
-          ox: Math.cos(ang), oz: Math.sin(ang), L, far, w, outer: rr > 0.62,
-          yaw: yaw0 + (rnd() - 0.5) * 2.7, twist: (rnd() - 0.5) * 1.4, colU: Math.floor(rnd() * WILLOW_COLS) / WILLOW_COLS,
+          ox: Math.cos(ang), oz: Math.sin(ang), L, far, curtain:far, w, outer: rr > 0.62,
+          yaw: yaw0 + (rnd() - 0.5) * (far ? 0.36 : 2.7), twist: (rnd() - 0.5) * 1.4, colU: Math.floor(rnd() * WILLOW_COLS) / WILLOW_COLS,
           base: lockC, lit: lit * (0.9 + rnd() * 0.15), phase: phase + rnd() * 0.25,
         });
       }
       // Short sprays start at the arch and trail below it.
-      const nc = far ? 1 : 3;
+      const nc = far ? 0 : 3;
       for (let i = 0; i < nc; i++) {
         const w = 0.21 + rnd() * 0.029;
         const ang = Math.atan2(tg.z, tg.x) + (rnd() - 0.5) * 1.6;
@@ -1338,65 +1416,93 @@ function willowTemplate() {
         });
       }
     }
-    // Stratify across all branch anchors.
-    const limit = far ? 330 : 735;
-    const selected = strands.length <= limit ? strands : Array.from({ length: limit },
-      (_, i) => strands[Math.floor((i + rnd()) * strands.length / limit)]);
-    // Keep the original locks and atlas. Offset one short companion for
-    // every two outer locks, without consuming the shared planting RNG.
-    const fringe = selected.filter(s => s.outer);
-    for (let i = 0; i < fringe.length; i += 2) {
-      const s = fringe[i], side = i % 4 ? 0.17 : -0.17;
-      selected.push({ ...s, ax: s.ax - side*s.oz, az: s.az + side*s.ox,
-        L: s.L * 0.81, yaw: s.yaw + 1.2, phase: s.phase + 0.7, far: true });
+    if (far) {
+      for (const [p,a] of backs) strands.push({
+        ax:p.x,ay:p.y,az:p.z,ox:Math.cos(a),oz:Math.sin(a),L:2.1,crown:true,
+        th0:0.85,bend:3.1,w:0.72,yaw:a+1.57,twist:0.36,colU:0,base:distantBase,lit:0.92,phase:a,
+      });
+      return strandGeometry(strands,C);
     }
-    // Alternate short outward sprays and hanging tips along the branch backs.
-    const greyGreen = new THREE.Color('#57683e');
-    backs.forEach(([p, az], j) => {
-      for (let i = 0; i < (far ? 2 : 4); i++) {
-        const ang = az + j * 2.4 + i * 1.57;
-        const crown = i % 2 === 0;
-        selected.push({ ax: p.x, ay: p.y * heightScale, az: p.z,
-          ox: Math.cos(ang), oz: Math.sin(ang), L: 0.82 + 0.39 * Math.sin(ang * 4.3),
-          crown, th0: 0.85, bend: 3.1, far: true, w: 0.23, yaw: ang + 1.57,
-          twist: 0.36, colU: (j + i) % WILLOW_COLS / WILLOW_COLS,
-          base: greyGreen, lit: 0.65 + 0.33 * p.y / Ymax, phase: ang });
-      }
-    });
-    // Fan out hanging bundles without advancing the garden RNG.
-    const original = selected.length;
-    let state = 739 + original;
-    const draw = () => (state = state*16807 % 2147483647) / 2147483647;
-    for (let j=0; j+4<original; j+=5) {
-      const bundle = selected.slice(j,j+5);
-      const s = bundle.find(b=>!b.crown) || bundle[0];
-      const n = 2 + Math.floor(draw()*4);
-      for (let k=0; k<n; k++) {
-        const angle = Math.atan2(s.oz,s.ox) + (draw()-0.5)*1.7;
-        const lateral = (k-(n-1)/2)*0.105 + (draw()-0.5)*0.06;
-        selected.push({...s, crown:false, far:true,
-          ax:s.ax-lateral*s.oz, az:s.az+lateral*s.ox,
-          ox:Math.cos(angle), oz:Math.sin(angle), L:s.L*(0.54+0.45*draw()),
-          yaw:s.yaw+3*draw(), phase:s.phase+0.65*draw(),
-          colU:Math.floor(draw()*WILLOW_COLS)/WILLOW_COLS});
-      }
+    // Short leafy fans cover the branch backs from the first fork onwards.
+    for (const [p,az] of backs) for (let j=0;j<6;j++) {
+      const a = az+2.4*j;
+      strands.push({ax:p.x,ay:p.y,az:p.z,ox:Math.cos(a),oz:Math.sin(a),
+        L:1.5+rnd()*0.9,crown:j%2===0,th0:0.85,bend:3.1,w:0.31,yaw:a+1.57,
+        twist:0.36,colU:(j%WILLOW_COLS)/WILLOW_COLS,base,lit:0.89,phase:a});
     }
-    return strandGeometry(selected, C);
+    const fans = strands.filter(s=>s.crown), drops = strands.filter(s=>!s.crown);
+    const silk = [];
+    for (let i=0;i<2320;i++) {
+      const s = drops[i%drops.length];
+      // Keep the template random stream stable for the other species.
+      if (i<drops.length) {
+        if (i%2===0) silk.push({...s,w:s.w*0.46});
+        continue;
+      }
+      const d = (rnd()-0.5)*(s.outer ? 0.32 : 0.58);
+      const yaw=s.yaw+2.4*rnd(), L=1.5+(s.L-1.5)*rnd(), phase=s.phase+rnd();
+      if (i%2===0) silk.push({...s,ax:s.ax-d*s.oz,az:s.az+d*s.ox,yaw,L,phase,w:s.w*0.46});
+    }
+    // Keep the original middle-distance subset. Only the foreground
+    // gets the intervening crossed drops and two segments per plane.
+    const cross = silk.map(s=>({...s,yaw:s.yaw+Math.PI/2}));
+    const sprays = fans.map(s=>({...s,w:s.w*0.72}));
+    const ribbons = [...sprays,...silk,...cross];
+    const mid = [...sprays,...silk.filter((_,i)=>i%2===0),...cross.filter((_,i)=>i%2===0)];
+    return {
+      cards:strandGeometry(ribbons,C),
+      cardsMid:strandGeometry(mid.map(s=>({...s,far:true})),C),
+    };
   };
-  const cards = make(false), cardsFar = make(true);
+  const {cards,cardsMid} = make(false), cardsFar = make(true);
   for (const part of solid) if (!part.attributes.aRadius) {
     const count = part.attributes.position.count;
     part.setAttribute('aRadius', new THREE.BufferAttribute(new Float32Array(count).fill(1), 1));
     part.setAttribute('aOffset', new THREE.BufferAttribute(new Float32Array(count*3), 3));
   }
-  const upright = geo => geo.scale(1, heightScale, 1);
-  return { solid: upright(mergeGeometries(solid)), solidFar: upright(mergeGeometries(solidFar)),
-    cards, cardsFar, strand: true };
+  return { solid: mergeGeometries(solid), solidFar: mergeGeometries(solidFar),
+    cards, cardsMid, cardsFar, strand: true };
 }
 
 const LAND_TREE = new Set(['huai', 'yu', 'courtHuai', 'willow', 'pear', 'haitang', 'peach', 'apricot', 'plum', 'pine', 'wutong', 'mulberry', 'osmanthus', 'generic', 'outer', 'outerPine']);
 // rough crown radius per species (for the canopy shade map on the ground)
 const CROWN = { courtHuai: 5.5, huai: 5.4, yu: 5.2, willow: 4.4, pine: 3.8, wutong: 5.4, generic: 4.6, mulberry: 2.8, osmanthus: 2.4, pear: 2.6, haitang: 3.0, peach: 2.2, apricot: 2.4, plum: 1.8, bamboo: 1.2, banana: 1.6 };
+
+function stationObstructions(buckets) {
+  // Keep target, heading, slope and default distance in sync with main.js viewFor.
+  const corridors = L.places.map(p => {
+    const ty = (p.id === 'qinfangting' ? 2 : heightAt(p.x, p.z)) + 3;
+    const target = new THREE.Vector3(p.x, ty, p.z);
+    const a = (p.rot || 0) + 0.35;
+    const d0 = p.type === 'scene' ? 7 : p.w ? Math.max(p.w, p.d) * 1.15 + 14 : 30;
+    const dir = new THREE.Vector3(Math.sin(a), 0.55, Math.cos(a));
+    return new THREE.Line3(target, target.clone().addScaledVector(dir, Math.max(d0, 42)));
+  });
+  // Approximate local crown centres from the lifted lobes in treeTemplate.
+  // The willow sphere extends down to the longest strand tips in willowTemplate.
+  const centres = {
+    huai: 12, yu: 11.8, courtHuai: 14.3, pine: 4.8, wutong: 6.6, generic: 6.5,
+    willow: 0.73 + CROWN.willow, mulberry: 3.4, osmanthus: 2.8, pear: 3.6,
+    haitang: 3.6, peach: 3.5, apricot: 3, plum: 3, outer: 4.6, outerPine: 6
+  };
+  const omitted = new Set(), centre = new THREE.Vector3(), nearest = new THREE.Vector3();
+  for (const type of LAND_TREE) {
+    for (const m of buckets[type] || []) {
+      const e = m.elements, scale = Math.hypot(e[0], e[2]);
+      if (type === 'osmanthus' && centres[type] * e[5] < 2.5) continue; // low hedges
+      centre.set(0, centres[type], 0).applyMatrix4(m);
+      const clearance = (CROWN[type] ?? (type === 'outer' ? 4.8 : 4.2)) * scale + 1.5;
+      for (const line of corridors) {
+        line.closestPointToPoint(centre, true, nearest);
+        if (nearest.distanceToSquared(line.start) > 8 ** 2 && nearest.distanceToSquared(centre) < clearance ** 2) {
+          omitted.add(m);
+          break;
+        }
+      }
+    }
+  }
+  return omitted;
+}
 
 // Rasterise crowns into a soft 1 texel / m density map consumed by the terrain and grass shaders.
 function buildCanopyMap(buckets) {
@@ -1406,7 +1512,7 @@ function buildCanopyMap(buckets) {
     const cr = CROWN[type]; if (!cr) continue;
     for (const m of mats) {
       m.decompose(p, q, s);
-      const r = cr * s.x, cx = p.x + W / 2, cz = p.z + D / 2, k = type === 'bamboo' ? 0.35 : 0.85;
+      const r = cr * s.x, cx = p.x + W / 2, cz = p.z + D / 2, k = type === 'bamboo' ? 0.35 : 0.63;
       if (cx < -r || cz < -r || cx > W + r || cz > D + r) continue;
       for (let z = Math.max(0, Math.floor(cz - r)); z <= Math.min(D - 1, Math.ceil(cz + r)); z++)
         for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(W - 1, Math.ceil(cx + r)); x++) {
@@ -1486,7 +1592,7 @@ export function buildFlora(requests, exclusions) {
   function emit(type, x, z, { y, scale = 1, onTop = 0, pathBuffer = 3.8 } = {}) {
     // Low hedge requests must stay low when raising the canopy of mature trees.
     if (type === 'generic' && scale < 0.6) type = 'osmanthus';
-    if (type === 'generic' || type === 'wutong') scale = 0.89 + 0.22 * sstep(0.6, 1.3, scale);
+    if (type === 'generic' || type === 'wutong') scale = THREE.MathUtils.clamp(scale, 0.75, 1.3);
     if (type === 'willow') scale = 0.96 + 0.08 * sstep(0.75, 1.3, scale);
     const tree = LAND_TREE.has(type);
     // Keep the designed low peony bed visible from the turn in 花径.
@@ -1502,7 +1608,7 @@ export function buildFlora(requests, exclusions) {
       // Reserve trunk space, allowing the upper crowns to interlock. Designed
       // courtyard requests arrive before the background woodland.
       const ix = Math.floor(x / 6), iz = Math.floor(z / 6);
-      const radius = Math.min(3, scale * (type === 'willow' ? 2.68 : 0.42 * CROWN[type]));
+      const radius = pathBuffer === 2.2 ? (type === 'willow' ? 3 : 1.78) : Math.min(3, scale * (type === 'willow' ? 2.68 : 0.42 * CROWN[type]));
       for (let i = ix - 1; i <= ix + 1; i++) for (let j = iz - 1; j <= iz + 1; j++) {
         const list = trees.get(i * 128 + j);
         if (list?.some(([a, b, r]) => (x - a) ** 2 + (z - b) ** 2 < (r + radius) ** 2)) return;
@@ -1524,6 +1630,7 @@ export function buildFlora(requests, exclusions) {
     if (type === 'peach') S.y = THREE.MathUtils.clamp(scale, 0.96, 1.06);
     Pv.set(x, yy - (LAND_TREE.has(type) ? 0.15 : 0), z);
     push(type, M.compose(Pv, Q, S).clone());
+    return true;
   }
 
   function scatter(req) {
@@ -1576,17 +1683,23 @@ export function buildFlora(requests, exclusions) {
   // Garden-wide planting ------------------------------------------------------
   // Do not let a change in a courtyard move the woodland across the garden.
   seed = 1976;
-  // 绕堤柳: willows along every stream and the pond rim
-  for (const s of L.water.streams) {
-    for (const [x, z] of scatter({ pts: s.pts, n: Math.round(s.pts.length * 5), off: s.width / 2 + 3 })) {
-      if (onLand(x, z) && !blocked(x, z, 2) && Math.abs(x) < 176 && Math.abs(z) < 146) emit('willow', x, z, { scale: 0.8 + rnd() * 0.5 });
-    }
+  const axis = [[0,148],[0,76],[10,-84]], lakeView = [[-26,-36],[52,-58]];
+  const reserve = (x,z) => polyDist(x,z,axis) < 12 || polyDist(x,z,lakeView) < 8;
+  const walks = [0,...arrivals].map((start,i,starts)=>route.slice(start,starts[i+1]));
+  const clearRoad = (x,z) => pathNear(x,z)>=2.2 && walks.every(p=>polyDist(x,z,p)>=2.2)
+    && L.paths.every(p=>polyDist(x,z,p)>=2.2);
+  const okTree = (x,z,pad=3) => Math.abs(x)<172 && Math.abs(z)<142 && !reserve(x,z)
+    && !blocked(x,z,pad) && onLand(x,z) && clearLanding(x,z) && clearHall(x,z) && clearRoad(x,z)
+    && !(x > -131 && x < -115 && Math.abs(z+38)<3.2);
+  // Trace the actual waterline, including inlets and both banks of narrow runs.
+  const banks = [];
+  for (let z=-141; z<142; z+=1.65) for (let x=-171; x<172; x+=1.65) {
+    const d = waterDepthMetric(x,z);
+    if (d < -1.5 && d > -3.8) banks.push([x,z,rnd()]);
   }
-  const pd = L.water.pond;
-  for (let i = 0; i < 46; i++) {
-    const a = rnd() * Math.PI * 2, k = 1.12 + rnd() * 0.12;
-    const x = pd.cx + Math.cos(a) * pd.rx * k, z = pd.cz + Math.sin(a) * pd.rz * k;
-    if (onLand(x, z) && !blocked(x, z, 2)) emit(rnd() < 0.7 ? 'willow' : 'peach', x, z, { scale: 0.8 + rnd() * 0.5 });
+  banks.sort((a,b)=>a[2]-b[2]);
+  for (const [x,z] of banks) if (okTree(x,z)) {
+    emit('willow',x,z,{scale:0.8+0.5*rnd(),pathBuffer:2.2});
   }
   // hills: pines and mixed woods
   for (const h of L.hills) {
@@ -1594,7 +1707,7 @@ export function buildFlora(requests, exclusions) {
     for (let i = 0; i < n; i++) {
       const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * h.r * 1.1;
       const x = h.x + Math.cos(a) * r, z = h.z + Math.sin(a) * r;
-      if (!onLand(x, z) || blocked(x, z, 3) || Math.abs(x) > 175 || Math.abs(z) > 145) continue;
+      if (!okTree(x,z)) continue;
       if (h.id === 'cuizhang_hill' && Math.abs(x) < 16 && z > 110) continue;
       emit(rnd() < 0.5 ? 'pine' : 'generic', x, z, { scale: 0.7 + rnd() * 0.5 });
     }
@@ -1602,10 +1715,8 @@ export function buildFlora(requests, exclusions) {
   // Groves instead of an even sprinkle: real gardens mass trees in clumps with an understorey,
   // leaving open lawns only in front of halls and by the water.
 
-  const okTree = (x, z) => onLand(x, z) && !blocked(x, z, 4) && pathNear(x, z) > 3.5 && Math.abs(x) < 172 && Math.abs(z) < 142;
-  // Reserve twelve sites in each belt before the smaller background groves.
   const skyline = [], donors = [], halls = L.places.filter(p => p.w && p.d);
-  for (let i = 0; i < 1800 && skyline.length < 36; i++) {
+  for (let i = 0; i < 1800 && skyline.length < 70; i++) {
     const zone = skyline.length % 3, a = rnd() * Math.PI * 2;
     const h = L.hills[Math.floor(rnd() * L.hills.length)], p = halls[Math.floor(rnd() * halls.length)];
     const d = h.r * (0.5 + 0.65 * rnd());
@@ -1620,7 +1731,7 @@ export function buildFlora(requests, exclusions) {
       x = p.x + side * Math.cos(p.rot || 0) - back * Math.sin(p.rot || 0);
       z = p.z - side * Math.sin(p.rot || 0) - back * Math.cos(p.rot || 0);
     }
-    if ((Math.abs(x) < 19 && z > 109) || !okTree(x, z) || skyline.some(([u, v]) => Math.hypot(x-u, z-v) < 13)) continue;
+    if ((Math.abs(x) < 19 && z > 109) || !okTree(x,z,4) || skyline.some(([u, v]) => Math.hypot(x-u, z-v) < 9)) continue;
     const type = skyline.length % 2 ? 'yu' : 'huai', count = buckets[type]?.length || 0;
     emit(type, x, z, { scale: 0.94 + rnd() * 0.14 });
     if (buckets[type]?.length > count) {
@@ -1628,26 +1739,45 @@ export function buildFlora(requests, exclusions) {
       skyline.push([x, z]);
     }
   }
-  for (let g = 0; g < 110; g++) {
-    const cx = (rnd() * 2 - 1) * 168, cz = (rnd() * 2 - 1) * 138;
-    if (!okTree(cx, cz)) continue;
-    const kind = rnd(), n = 6 + Math.floor(rnd() * 12), Rr = 7 + rnd() * 10;
-    for (let i = 0; i < n; i++) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * Rr, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
-      if (!okTree(x, z)) continue;
-      const q = rnd();
-      const type = kind < 0.35 ? (q < 0.8 ? 'generic' : 'wutong') : kind < 0.55 ? (q < 0.75 ? 'pine' : 'generic') : kind < 0.7 ? (q < 0.6 ? 'mulberry' : 'generic') : kind < 0.85 ? (q < 0.6 ? 'peach' : 'generic') : (q < 0.5 ? 'willow' : 'generic');
-      emit(type, x, z, { scale: 0.65 + rnd() * 0.65 });
-      // understorey under the grove
-      if (rnd() < 0.8) emit(rnd() < 0.6 ? 'osmanthus' : 'generic', x + (rnd() - 0.5) * 5, z + (rnd() - 0.5) * 5, { scale: 0.3 + rnd() * 0.2 });
+  const groves = [];
+  for (let attempt=0; attempt<6000 && groves.length<246; attempt++) {
+    const cx = 336*rnd()-168, cz = 276*rnd()-138;
+    if (!okTree(cx,cz) || groves.some(([x,z]) => (cx-x)**2+(cz-z)**2 < 81)) continue;
+    const n = 9 + Math.floor(14*rnd()), spacing = 3.65 + 2.1*rnd(), angle = 6.28*rnd();
+    const dominant = ['pine','generic','wutong','generic','mulberry'][Math.floor(5*rnd())];
+    // Neighbouring groves share edge trees. Reserve a whole group before
+    // adding trunks so a narrow gap cannot seed an isolated specimen.
+    const nearby = [], slots = [];
+    const ix = Math.floor(cx/6), iz = Math.floor(cz/6);
+    for(let i=ix-3;i<=ix+3;i++) for(let j=iz-3;j<=iz+3;j++) {
+      for(const tree of trees.get(i*128+j)||[]) nearby.push(tree);
+    }
+    const edge = nearby.filter(([x,z])=>(x-cx)**2+(z-cz)**2<90)
+      .map(([x,z])=>[x,z,Math.atan2(z-cz,x-cx)]);
+    for (let i=0; i<n && edge.length<n; i++) {
+      const a = angle+i*2.39996, radius = i ? spacing*Math.sqrt((i+1.7)/Math.PI) : 0;
+      const x = cx+radius*Math.cos(a), z = cz+radius*Math.sin(a);
+      if (nearby.some(([u,v,r])=>(u-x)**2+(v-z)**2<(r+1.78)**2) || (i && !okTree(x,z))) continue;
+      slots.push([x,z]);
+      nearby.push([x,z,1.78]);
+      edge.push([x,z,a]);
+    }
+    if (edge.length<9 || !slots.length) continue;
+    for (const [x,z] of slots) {
+      const q = rnd(), kind = q<0.62 ? dominant : q<0.69 ? 'peach' : q<0.74 ? 'pear' : 'generic';
+      emit(kind,x,z,{scale:0.75+0.55*rnd(),pathBuffer:2.2});
+    }
+    edge.sort(([x,z],[u,v])=>Math.hypot(x-cx,z-cz)-Math.hypot(u-cx,v-cz));
+    groves.push([cx,cz]);
+    const count = 4+Math.floor(7*rnd());
+    for (let i=0, left=count; i<count*6 && left; i++) {
+      const [u,v,a] = edge[edge.length-1-Math.floor(rnd()*Math.ceil(edge.length/2))];
+      const theta = a+3*rnd()-1.5, d = 2+2*rnd(), x = u+d*Math.cos(theta), z = v+d*Math.sin(theta);
+      if (!reserve(x,z) && !blocked(x,z,1) && onLand(x,z) &&
+          emit(['fern','privet','bramble'][i%3],x,z,{scale:0.8+0.47*rnd()})) left--;
     }
   }
-  for (let i = 0; i < 290; i++) {
-    const x = (rnd() * 2 - 1) * 172, z = (rnd() * 2 - 1) * 142;
-    if (!okTree(x, z)) continue;
-    const r = rnd();
-    emit(r < 0.45 ? 'generic' : r < 0.6 ? 'pine' : r < 0.72 ? 'peach' : r < 0.82 ? 'willow' : r < 0.9 ? 'wutong' : 'pear', x, z, { scale: 0.7 + rnd() * 0.6 });
-  }
+  seed = 1573224533; // Keep verge and perimeter candidates independent of grove retries.
   // shrub hedges along path verges and at the foot of the garden walls
   for (const p of paths) for (let k = 0; k < p.length - 1; k++) {
     const [ax, az] = p[k], [bx, bz] = p[k + 1], len = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / len, nz = (bx - ax) / len;
@@ -1662,6 +1792,7 @@ export function buildFlora(requests, exclusions) {
     const x = t < 2 ? u * 172 : (t < 3 ? -1 : 1) * (172 - rnd() * 4), z = t < 2 ? (t < 1 ? -1 : 1) * (142 - rnd() * 4) : u * 142;
     if (onLand(x, z) && !blocked(x, z, 2)) emit(rnd() < 0.3 ? 'pine' : rnd() < 0.6 ? 'osmanthus' : 'generic', x, z, { scale: 0.3 + rnd() * 0.5 });
   }
+  seed = 477301608;
   // 墙外: a loose fringe of field trees and scrub 20–120 m outside the wall, as a middle distance
   // (not the garden's planting — kept clear of the main gate approach and the two dirt roads).
   {
@@ -1726,7 +1857,7 @@ export function buildFlora(requests, exclusions) {
       if (z < L.bounds.z[0] + 2) break;
       for (let offset = 0; offset < hw && placed < 2 && donors.length; offset += 1) {
         const x = p.x + (placed ? 1 : -1) * ((Math.floor(hw*0.48) + offset) % Math.floor(hw));
-        if (!onLand(x,z) || blocked(x,z,3) || skyline.some(([a,b]) => Math.hypot(x-a,z-b) < 10)) continue;
+        if (!onLand(x,z) || !clearRoad(x,z) || blocked(x,z,4) || reserve(x,z) || skyline.some(([a,b]) => Math.hypot(x-a,z-b) < 10)) continue;
         const { index, type, matrix } = donors.at(-1);
         const list = buckets[type], count = list.length;
         emit(type, x, z, { scale: 1.02 });
@@ -1754,16 +1885,16 @@ export function buildFlora(requests, exclusions) {
     if (buckets.courtHuai?.length > count) skyline.push([x,z]);
   }
   const plantTall = (x, z, spacing) => {
-    if (!onLand(x, z) || blocked(x, z, 3) || skyline.some(([a,b]) => Math.hypot(x-a,z-b) < spacing)) return;
+    if (!onLand(x, z) || !clearRoad(x,z) || blocked(x, z, 4) || reserve(x,z) || skyline.some(([a,b]) => Math.hypot(x-a,z-b) < spacing)) return;
     const type = skyline.length % 2 ? 'yu' : 'huai';
     const count = buckets[type]?.length || 0;
     emit(type, x, z, { scale: 0.89 + rnd() * 0.11 });
     if (buckets[type]?.length > count) skyline.push([x,z]);
   };
   for (const dx of [-34, -25, -8, 0, 8, 26, 35]) {
-    plantTall(palace.x + dx, -146 + Math.cos(dx * 1.7), 7.5);
+    plantTall(palace.x + dx, -146 + Math.cos(dx * 1.7), 9);
   }
-  for (let i = 0; i < 500 && skyline.length < 54; i++) {
+  for (let i = 0; i < 500 && skyline.length < 77; i++) {
     if (i % 2) plantTall(rnd() * 326 - 163, -144 + 12 * rnd(), 10);
     else {
       const a = i * 2.4, d = hill.r * (0.3 + rnd() * 0.7);
@@ -1778,14 +1909,30 @@ export function buildFlora(requests, exclusions) {
     const scale = Math.hypot(m.elements[0], m.elements[2]);
     m.scale(S.set(radius / (5.5 * scale), (height + 0.15) / (16.1 * scale), radius / (5.5 * scale)));
   }
+  // Original stream scatter root at the bridge overlook. Restore it after
+  // procedural planting so the rest of the bank keeps its seed and spacing.
+  emit('willow', 9.55682447, 40.68688461);
+  // Reeds in the openings on the near stream bank, clear of the landing.
+  for (const [x,z] of [[0.35,34],[0.6,33.4],[0.24,32.9],[0.88,28],[1.12,27.5],[1.2,26.7]]) {
+    if (Math.abs(waterDepthMetric(x,z)) < 0.55 && pathNear(x,z)>2 && !blocked(x,z)) {
+      emit('reed',x,z,{scale:0.63+0.22*rnd(),y:Math.max(0,heightAt(x,z)-0.12)});
+    }
+  }
   seed = layoutSeed;
-  buildCanopyMap(buckets);
+  // Final placement pass, after grove reservations and skyline scaling.
+  const omitted = stationObstructions(buckets);
+  console.info('[flora] 站点视线走廊剔除', omitted.size, '株');
+  const planted = { ...buckets };
+  for (const type of LAND_TREE) {
+    if (buckets[type]) planted[type] = buckets[type].filter(m => !omitted.has(m));
+  }
+  buildCanopyMap(planted);
 
   // Record flowering trees and flower beds for petals / butterflies.
   const BLOSSOM = { peach: '#efc7cf', apricot: '#f2dcd6', pear: '#f5f3ec', haitang: '#f0d2d4', plum: '#cf3048' };
   const pe = new THREE.Vector3(), ps = new THREE.Vector3(), pq = new THREE.Quaternion();
   for (const [type, color] of Object.entries(BLOSSOM)) {
-    for (const m of buckets[type] || []) {
+    for (const m of planted[type] || []) {
       m.decompose(pe, pq, ps);
       floraInfo.blossoms.push({ x: pe.x, y: pe.y, z: pe.z, color, s: ps.x, type });
     }
@@ -1831,38 +1978,57 @@ export function buildFlora(requests, exclusions) {
     return barkLight(windify(wettable(m), wind));
   };
   const cardMat = (map, wind, extra = {}, trans = 0.10) => foliageLit(windify(new THREE.MeshStandardMaterial({
-    vertexColors: true, map, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.94, envMapIntensity: 0.32, ...extra,
+    vertexColors: true, map, alphaToCoverage: true, alphaTest: 0.23, side: THREE.DoubleSide, roughness: 0.94, envMapIntensity: 0.32, ...extra,
   }), wind), { trans });
   const broadMat = (map, wind, level = 'near') => {
-    const mid = level === 'mid', near = level === 'near';
+    const near = level === 'near';
     const mat = cardMat(map, wind);
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat);
     mat.onBeforeCompile = (sh, renderer) => {
       compile.call(mat, sh, renderer);
-      if (mid) {
-        sh.vertexShader = 'attribute float aLower; varying float vLower;\n' + sh.vertexShader
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLower = aLower;');
-        sh.fragmentShader = 'varying float vLower;\n' + sh.fragmentShader;
-      }
-      sh.vertexShader = 'attribute float aCrownAO; varying float vCrownAO;\n' + sh.vertexShader
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrownAO = aCrownAO;');
-      sh.fragmentShader = bounceGLSL + 'varying float vCrownAO;\n' + sh.fragmentShader.replace('#include <aomap_fragment>', `
+      sh.vertexShader = 'attribute float aCrownAO; attribute vec3 aGrowth; varying vec3 vGrowth; varying float vCrownAO;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrownAO = aCrownAO; vGrowth = mat3(modelViewMatrix)*mat3(instanceMatrix)*aGrowth;');
+      sh.fragmentShader = bounceGLSL + 'varying vec3 vGrowth; varying float vCrownAO;\n' + sh.fragmentShader.replace('#include <aomap_fragment>', `
         #include <aomap_fragment>
-        float ao = 1.0 - smoothstep(0.12, 0.49, vCrownAO);
+        float ao = 1.0 - smoothstep(0.26, 0.73, vCrownAO);
         float upDot = (normal * mat3(viewMatrix)).y;
-        float crownLight = ${mid ? '(vCrownAO < 0.25 ? 1.0 : vCrownAO < 0.65 ? 0.414 : 0.34)' : 'mix(0.28, 1.0, ao)'};
-        float ambient = ${mid ? 'crownLight * mix(1.0, 0.7, vLower)' : near ? 'mix(0.45, 1.0, ao)' : 'mix(0.38, 1.0, ao)'};
-        ambient *= mix(0.68, 1.0, smoothstep(-0.7, 0.0, upDot));
+        float crownLight = mix(0.50,1.0,ao);
+        float ambient = mix(0.52,1.0,ao);
         reflectedLight.directDiffuse *= crownLight;
         reflectedLight.indirectDiffuse *= ambient;
         reflectedLight.directSpecular *= 0.24 * crownLight;
         reflectedLight.indirectSpecular *= 0.24 * crownLight;
         #if NUM_DIR_LIGHTS > 0
-          float sky = smoothstep(0.15, 0.95, upDot);
+          float sky = smoothstep(-0.04, 0.79, upDot);
+          float facingSun = smoothstep(-0.36,0.74,dot(normalize(vGrowth),directionalLights[0].direction));
           float day = smoothstep(0.3, 6.0, directionalLights[0].color.g);
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * day * sky * ${mid ? 'crownLight' : 'ao'} * 0.62 * ambient;
-          leafBounce(reflectedLight.indirectDiffuse, reflectedLight.directDiffuse, diffuseColor.rgb, day, ${near ? 'mix(0.036, 0.021, ao)' : '0.021'});
+          float aerialLeaf = uOuterDay ? smoothstep(8.0,20.0,cameraPosition.y) : 0.0;
+          float directional = 0.66+0.81*facingSun;
+          reflectedLight.directDiffuse *= mix(1.0,mix(directional,min(1.0,directional),aerialLeaf),day);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * day * (1.0-aerialLeaf) * sky * ao * (0.65+2.82*facingSun);
+          leafBounce(reflectedLight.indirectDiffuse, reflectedLight.directDiffuse, diffuseColor.rgb, day, mix(0.006,0.031,ao));
         #endif`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+        #if NUM_DIR_LIGHTS > 0
+          if (aerialLeaf > 0.0) {
+            // Roll off only the sunlit shoulder before AgX compresses leaf chroma.
+            float g = outgoingLight.g;
+            float excess = max(g-0.095,0.0);
+            float green = min(g,0.095+excess/(1.0+excess/0.095));
+            vec3 oliveLeaf = min(outgoingLight,green*vec3(0.70,1.0,0.22));
+            outgoingLight = mix(outgoingLight,oliveLeaf,aerialLeaf*smoothstep(0.042,0.115,g));
+          }
+          ${near ? `
+          float closeLeaf = day*(1.0-smoothstep(8.0,18.0,length(vViewPosition)));
+          float highEye = smoothstep(8.0,15.0,cameraPosition.y);
+          vec3 localLeaf = outgoingLight * mix(0.54,0.38,highEye);
+          float value = localLeaf.g;
+          float ceilingG = mix(0.112,0.079,highEye)*crownLight;
+          localLeaf *= ceilingG / max(ceilingG,0.62*ceilingG+0.84*value);
+          if (!gl_FrontFacing) localLeaf = mix(localLeaf,vec3(localLeaf.g),0.18)*1.075;
+          outgoingLight = mix(outgoingLight,localLeaf,closeLeaf);` : ''}
+        #endif
+        #include <opaque_fragment>`);
     };
     mat.customProgramCacheKey = () => key() + '|crown' + level;
     return mat;
@@ -1883,9 +2049,9 @@ export function buildFlora(requests, exclusions) {
   for (const [type, mats] of Object.entries(buckets)) {
     if (type === 'willow') {
       // One batch per variant across the garden.
-      const NV = 2, parts = Array.from({ length: NV }, (_, v) => mats.filter((_, i) => i % NV === v));
-      const mask = willowWaterMask(mats);
-      const smat = foliageLit(windify(strandMaterial(mask), { ...WIND.willow, hangAttr: true }), { trans: 0.08 });
+      const NV = 3, parts = Array.from({ length: NV }, (_, v) => mats.filter((_, i) => i % NV === v));
+      const mask = willowWaterMask(planted.willow);
+      const smat = foliageLit(windify(strandMaterial(mask), { ...WIND.willow, hangAttr: true }), { keepFaces:true, trans: 0.08 });
       const fmat = foliageLit(windify(strandMaterial(mask, true), { ...WIND.willow, hangAttr: true }), { trans: 0.08 });
       const twigWind = { ...WIND.willow, droop: 0, amp: 0.05 };
       const wmat = a2c(barkMat('willow', twigWind)), wfar = farBarkMat('willow', twigWind);
@@ -1896,43 +2062,60 @@ export function buildFlora(requests, exclusions) {
         const wf = add(tpl.solidFar, wfar, part, { snow: 0.7, name: 'willow-wood-far' });
         const sn = add(tpl.cards, smat, part, { name: 'willow-strands' });
         const sf = add(tpl.cardsFar, fmat, part, { name: 'willow-strands-far' });
+        const sm = add(tpl.cardsMid, smat, part, { name:'willow-strands-mid' });
+        const wm = add(tpl.solid,wmat,part,{ snow:0.7,name:'willow-wood-mid' });
+        fadeNearLeaves(sm);
+        fadeNearLeaves(wm,twigWind);
         fadeNearLeaves(sn);
         fadeNearLeaves(wn, twigWind);
-        lodSet(part, [sn, wn], [sf, wf], 27, [[0.08, 0.05], [0, 0]]);
+        lodSet(part, [sn, wn], [sf, wf], 14, [[0.08, 0.05], [0, 0]], {meshes:[sm,wm],end:45,fixed:true}, omitted);
       }
     } else if (SPEC[type]) {
       const sp = SPEC[type], outer = type === 'outer' || type === 'outerPine';
-      const tpl = treeTemplate(sp, type === 'outerPine');
+      const variants = ['generic','wutong','pine','yu','huai','mulberry'].includes(type) ? 3 : 1;
+      const variant = v => variants === 1 ? sp : { ...sp, source:sp,
+        lobes:sp.lobes.map(([r,c,x,y,z,sy=1],i) => {
+          const f = Math.sin(2.4*i+v*2.09);
+          return [r*(1+0.06*f),c,x+0.38*f,y+0.44*f,z-0.32*f,sy];
+        }) };
+      const tpl = treeTemplate(variant(0), type === 'outerPine');
       if (tpl.shrub) {
-        add(tpl.core, windify(vcBase.clone(), WIND[type]), mats, { snow: 0.7, name: type + '-core' });
+        add(tpl.core, windify(a2c(vcBase.clone()), WIND[type]), mats, { snow: 0.7, name: type + '-core' });
         add(tpl.leaf, cardMat(texFor(tpl.tex), WIND[type]), mats, { jitter: 0.06, snow: 0.55, name: type + '-leaf' });
         if (tpl.flower) add(tpl.flower, cardMat(blossomTexture('pear'), WIND[type]), mats, { snow: 0.5, name: type + '-flower' });
         continue;
       }
       if (type !== 'outerPine' && type !== 'plum' && type !== 'haitang') {
-        const low = treeTemplate(sp, true), wood = barkMat(type, WIND[type]), distant = farBarkMat(type, WIND[type]);
-        const savedSeed = seed;
-        const mid = treeTemplate(sp, false, true);
-        seed = savedSeed; // Extra LOD must not reseed the other plants.
+        const wood = barkMat(type,WIND[type]), distant = farBarkMat(type,WIND[type]);
         const leaves = broadMat(texFor(tpl.tex), WIND[type]);
-        const midLeaves = broadMat(tpl.tex === 'needle' ? broadleafTexture() : texFor(tpl.tex), WIND[type], 'mid');
-        const farLeaves = broadMat(clusterTexture(), WIND[type], 'far');
+        const midLeaves = broadMat(texFor(tpl.tex), WIND[type], 'mid');
+        const farLeaves = broadMat(broadleafTexture('cluster'), WIND[type], 'far');
         const flowers = sp.fl && cardMat(blossomTexture(type), WIND[type]);
-        const level = (model, suffix, bark, foliage) => {
-          const part = (geo, mat, name, snow) => add(geo, mat, mats, { name: type + '-' + name + suffix, snow });
+        const level = (partMats, model, suffix, bark, foliage) => {
+          const part = (geo, mat, name, snow) => add(geo, mat, partMats, { name: type + '-' + name + suffix, snow });
           const meshes = [part(model.wood, bark, 'wood', 0.7), part(model.leaf, foliage, 'leaf', 0.55)];
           if (flowers) meshes.push(part(model.flower, flowers, 'flower', 0.4));
           return meshes;
         };
-        lodSet(mats, level(tpl, '', wood, leaves), level(low, '-far', distant, farLeaves), 45,
-          [[0, 0], [0.08, 0.06], [0.05, 0.02]], { meshes: level(mid, '-mid', distant, midLeaves), end: 160 });
+        for (let v=0; v<variants; v++) {
+          const part = variants===1 ? mats : mats.filter((_,i)=>i%variants===v);
+          if (!part.length) continue;
+          const model = variant(v);
+          const near = v ? treeTemplate(model) : tpl;
+          fitLeafCards(near.leaf,part);
+          const low = treeTemplate(model,true), mid = treeTemplate(model,false,true);
+          lodSet(part,level(part,near,'',wood,leaves),level(part,low,'-far',distant,farLeaves),24,
+            [[0,0],[0.19,0.13],[0.05,0.02]], {meshes:level(part,mid,'-mid',distant,midLeaves),end:60}, omitted);
+        }
         // Preserve the two colour draws per omitted instance for later templates.
         if (outer) for (let i=0; i<2*skippedOuter[type]; i++) rnd();
         continue;
       }
-      const trunkMesh = add(tpl.wood, outer ? farBarkMat(type, WIND[type]) : barkMat(type, WIND[type]), mats, { snow: type === 'plum' ? 1 : 0.7, name: type + '-wood' });
-      const leafMesh = tpl.leaf && add(tpl.leaf, broadMat(outer ? clusterTexture() : texFor(tpl.tex), WIND[type], outer ? 'far' : 'near'), mats, { jitter: outer ? 0 : 0.08, snow: 0.55, name: type + '-leaf' });
-      if (outer) lodSet(mats, [], [trunkMesh, leafMesh], 0, [[0, 0], [0.08, 0.04]]);
+      const fixed = outer ? mats : planted[type];
+      if (type === 'haitang') fitLeafCards(tpl.leaf,fixed);
+      const trunkMesh = add(tpl.wood, outer ? farBarkMat(type, WIND[type]) : barkMat(type, WIND[type]), fixed, { snow: type === 'plum' ? 1 : 0.7, name: type + '-wood' });
+      const leafMesh = tpl.leaf && add(tpl.leaf, broadMat(outer ? broadleafTexture('cluster') : texFor(tpl.tex), WIND[type], outer ? 'far' : 'near'), fixed, { jitter: outer ? 0 : 0.08, snow: 0.55, name: type + '-leaf' });
+      if (outer) lodSet(fixed, [], [trunkMesh, leafMesh], 0, [[0, 0], [0.08, 0.04]], null, omitted);
       if (outer) for (let i=0; i<2*skippedOuter[type]; i++) rnd();
       if (tpl.flower) {
         const plum = type === 'plum';
@@ -1954,7 +2137,7 @@ export function buildFlora(requests, exclusions) {
           };
           petals.customProgramCacheKey = () => key() + '|plum';
         }
-        add(tpl.flower, petals, mats, { jitter: 0.07, snow: plum ? 0 : 0.4, name: type + '-flower' });
+        add(tpl.flower, petals, fixed, { jitter: 0.07, snow: plum ? 0 : 0.4, name: type + '-flower' });
       }
     } else if (SPECIES[type]) {
       const geo = SPECIES[type]();
@@ -1971,7 +2154,7 @@ export function buildFlora(requests, exclusions) {
     // leaves, flowers and seed heads is independent of that parent switch.
     const bed = new THREE.Group();
     bed.userData.lotus = true;
-    bed.add(...lotusMeshes(buckets.lotus, requests.filter(r => r.type === 'lotus'), blocked));
+    bed.add(...lotusMeshes(requests.filter(r => r.type === 'lotus'), blocked));
     group.add(bed);
   }
   if (buckets.petals) {
@@ -1988,43 +2171,51 @@ export function buildFlora(requests, exclusions) {
     if (shaded.has(mat)) return;
     shaded.add(mat);
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat);
-    const outside = mesh.name.startsWith('outer');
-    mat.customProgramCacheKey = () => key() + '|crownRim' + outside;
+    const flower = mesh.name.includes('-flower');
+    const shrub = SPEC[mesh.name.split('-')[0]]?.shrub && !flower;
+    const pale = mesh.name.startsWith('reed-') || flower;
+    mat.customProgramCacheKey = () => key() + '|crownRim' + flower + pale + Boolean(shrub);
     mat.onBeforeCompile = (sh, renderer) => {
       compile.call(mat, sh, renderer);
-      if (outside) {
-        sh.uniforms.uOuterDay = crownDay;
-        sh.uniforms.uCrownFog = crownFog;
-        sh.fragmentShader = 'uniform bool uOuterDay; uniform vec3 uCrownFog;\n' + sh.fragmentShader
-          .replace('#include <common>', '#include <common>\n' + OUTER_HAZE + CROWN_AIR)
-          .replace('#include <fog_fragment>', `
-            #ifdef USE_FOG
-              if (uOuterDay || uCrownDusk) {
-                vec3 leaf = gl_FragColor.rgb;
-                if (uOuterDay) {
-                  float lum = dot(leaf,vec3(0.2126,0.7152,0.0722));
-                  leaf = vec3(0.074,0.099,0.047)*clamp(0.59+2.6*lum,0.63,1.18);
-                }
-                gl_FragColor.rgb = outerAir(leaf,uCrownFog,outerDepth(vFogW),outerMist(vFogW),uCrownDusk);
-              } else {
-                #include <fog_fragment>
-              }
-            #endif`);
-      }
+      // Use the same optical path for adjacent trees across the wall.
+      sh.uniforms.uOuterDay = crownDay;
+      sh.uniforms.uCrownFog = crownFog;
+      sh.fragmentShader = 'uniform bool uOuterDay; uniform vec3 uCrownFog;\n' + sh.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + CROWN_AIR)
+        .replace('#include <fog_fragment>', `
+          #ifdef USE_FOG
+            if (uOuterDay || uCrownDusk) {
+              gl_FragColor.rgb = outerAir(gl_FragColor.rgb,uCrownFog,forestDepth(vFogW),uCrownDusk);
+            } else {
+              #include <fog_fragment>
+            }
+          #endif`);
       sh.uniforms.uCrownDusk = crownDusk;
       sh.fragmentShader = 'uniform bool uCrownDusk;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
         if (uCrownDusk) {
-          gl_FragColor.rgb = vec3(0.0035,0.0037,0.004) + min(gl_FragColor.rgb,vec3(0.006))*0.22;
+          vec3 olive = mix(vec3(0.0066,0.0105,0.0034),vec3(0.012,0.019,0.006),
+            smoothstep(0.025,0.19,diffuseColor.g));
+          vec3 pigment = clamp(diffuseColor.rgb/max(0.01,diffuseColor.g),vec3(0.32),vec3(1.25));
+          gl_FragColor.rgb = 0.55*(mix(olive,olive.g*pigment,0.22) + 0.19*min(gl_FragColor.rgb,vec3(0.009)));
           #if NUM_DIR_LIGHTS > 0
-            float rim = 1.0-smoothstep(0.1,0.62,abs(dot(normal,normalize(vViewPosition))));
+            float rim = 1.0-smoothstep(0.04,0.34,abs(dot(normal,normalize(vViewPosition))));
             gl_FragColor.rgb += vec3(0.019,0.007,0.002)*rim*max(0.0,dot(normal,directionalLights[0].direction));
           #endif
         }
+        ${shrub ? `if (!uCrownDusk) {
+          float value = min(gl_FragColor.g, diffuseColor.g*1.05);
+          gl_FragColor.rgb = value * vec3(clamp(diffuseColor.r/max(diffuseColor.g,0.001),0.59,0.76),1.0,0.235);
+        }` : ''}
+        ${flower ? `if (!uCrownDusk) gl_FragColor.rgb = min(gl_FragColor.rgb*vec3(0.69,0.58,0.53),vec3(0.54,0.45,0.39));` : ''}
+        ${pale ? `
+        #if NUM_DIR_LIGHTS > 0
+          if (!uCrownDusk) gl_FragColor.rgb *= mix(0.29,1.0,smoothstep(0.12,2.1,directionalLights[0].color.g));
+        #endif` : ''}
         #include <tonemapping_fragment>`);
     };
   });
   const changePlants = bindPhenology(group, {
-    spec: SPEC, leafMap: () => texFor('small'), winterWillow: dense => strandTexture(dense, true),
+    spec: SPEC, leafMap: shrub => texFor(shrub ? 'shrub' : 'small'), winterWillow: dense => strandTexture(dense, true),
     bareWood, seedHead: () => colored(lotusPodGeo(), '#8c7344'),
   });
   const blossoms = floraInfo.blossoms.slice();
@@ -2050,7 +2241,7 @@ function bambooTemplate(v) {
   // node heights: short internodes at the base, ~38 cm mid-culm, a little shorter near the top
   const ys = [-0.3, 0]; let y = 0;
   while (y < H - 0.1) { const t = y / H; y += Math.max(0.18, 0.2 + 0.18 * Math.sin(Math.min(1, t * 1.8) * Math.PI / 2) - 0.08 * Math.max(0, t - 0.7) / 0.3 + (rnd() - 0.5) * 0.04); ys.push(Math.min(y, H)); }
-  const cLow = new THREE.Color('#616b4c'), cMid = new THREE.Color('#485f3d'), cTop = new THREE.Color('#354f34'), cc = new THREE.Color();
+  const cLow = new THREE.Color('#5d6b3e'), cMid = new THREE.Color('#657641'), cTop = new THREE.Color('#6f8048'), cc = new THREE.Color();
   const tint = (t) => (t < 0.45 ? cc.copy(cLow).lerp(cMid, sstep(0.0, 0.45, t)) : cc.copy(cMid).lerp(cTop, sstep(0.45, 1, t)));
   const G = () => ({ pos: [], nrm: [], uv: [], col: [], at: [], idx: [] });
   // culm tube through the given node rings (one ring per node near, every few nodes far)
@@ -2067,33 +2258,39 @@ function bambooTemplate(v) {
     });
   };
   const near = G(), far = G();
-  tube(near, ys.map((_, k) => k), 5);
+  // Keep node UVs in internode units even when one span crosses two nodes.
+  tube(near, ys.map((_, k) => k).filter(k => k<=1 || k%2===0 || k===ys.length-1), 5);
   const farKs = ys.map((_, k) => k).filter((k) => k <= 1 || k === ys.length - 1 || k % 4 === 0);
   tube(far, farKs, 3);
-  // branchlets (3-sided, 6 tris) from the nodes of the upper half, alternating sides
+  // Arched branchlets from the upper two thirds, alternating sides
   const leafSpots = [];
   let side = rnd() * Math.PI * 2;
   for (let k = 2; k < ys.length; k++) {
-    const yy = ys[k]; if (yy < H * (0.245 + v * 0.055)) continue;
+    const yy = ys[k]; if (yy < H * 0.35) continue;
     side += Math.PI + (rnd() - 0.5) * 0.9;
     const [cx, cy, cz] = center(yy), t = yy / H;
-    const len = (0.57 + rnd() * 0.66) * (1.07 - 0.55 * t), el = 0.23 + rnd() * 0.45;
+    const len = (0.39 + rnd() * 0.30) * (1.02 - 0.45 * t), el = 0.23 + rnd() * 0.45;
     const dx = Math.cos(side) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(side) * Math.cos(el);
     const p1 = [cx + dx * len, cy + dy * len - len * len * 0.15, cz + dz * len];
     const g = near, b = g.pos.length / 3, tw = 0.006;
     tint(t);
-    for (let e = 0; e < 2; e++) {
-      const P = e ? p1 : [cx, cy, cz], w = e ? tw * 0.4 : tw;
+    const point = f => [cx+(p1[0]-cx)*f,cy+(p1[1]-cy)*f+0.74*len*f*(1-f),cz+(p1[2]-cz)*f];
+    const segments = 2;
+    for (let e = 0; e <= segments; e++) {
+      const P = point(e/segments), w = tw*(1-0.62*e/segments);
       for (let j = 0; j < 3; j++) {
         const a = j / 3 * Math.PI * 2; const ox = -Math.sin(side) * Math.cos(a) * w, oz = Math.cos(side) * Math.cos(a) * w, oy = Math.sin(a) * w;
-        g.pos.push(P[0] + ox, P[1] + oy, P[2] + oz); g.nrm.push(ox / w, oy / w, oz / w); g.uv.push(0.5, 0.5); g.col.push(cc.r * 0.9, cc.g * 0.9, cc.b * 0.9); g.at.push(t);
+        g.pos.push(P[0] + ox, P[1] + oy, P[2] + oz); g.nrm.push(ox / w, oy / w, oz / w); g.uv.push(0.5, 0.5); g.col.push(cc.r * 0.9, cc.g * 0.9, cc.b * 0.9); g.at.push(-t);
       }
     }
-    for (let j = 0; j < 3; j++) { const j1 = (j + 1) % 3; g.idx.push(b + j, b + 3 + j, b + j1, b + j1, b + 3 + j, b + 3 + j1); }
+    for (let ring=b; ring<b+3*segments; ring+=3) for(let j=0;j<3;j++) {
+      const a=ring+j, c=ring+(j+1)%3;
+      g.idx.push(a,a+3,c,c,a+3,c+3);
+    }
     const nS = 3 + Math.floor(rnd() * 2);
     for (let s = 0; s < nS; s++) {
       const f = s === nS - 1 ? 1 : 0.25 + 0.75 * (s + rnd() * 0.5) / nS;
-      leafSpots.push([cx + (p1[0] - cx) * f, cy + (p1[1] - cy) * f, cz + (p1[2] - cz) * f, t, side + (s % 2 ? -0.83 : 0.83)]);
+      leafSpots.push([...point(f), t, side + (s % 2 ? -0.83 : 0.83)]);
     }
   }
   // crown tip sprays
@@ -2122,7 +2319,7 @@ function bambooTemplate(v) {
       const dX = -rz * out, dZ = rx * out, dY = -1, dl = Math.hypot(dX, dY, dZ);
       const cell = Math.floor(rnd() * 4), u0 = (cell % 2) * 0.5, v1 = 1 - Math.floor(cell / 2) * 0.5;
       // Only long sprays need a second quad to resolve their bend.
-      const rows = mul === 1 && s > 0.465 ? 2 : 1;
+      const rows = mul === 1 && s > 0.51 ? 2 : 1;
       const b = lp.length / 3;
       let ox = px - ax, oz = pz - az; const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol;
       const n = new THREE.Vector3(ox * 0.8, 0.55, oz * 0.8).normalize();
@@ -2158,12 +2355,12 @@ function bambooTemplate(v) {
 
 // Culm shading: lichen-grey mottling on the lower culm, node scars, the white powder ring under each node.
 function culmMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ map: culmTexture(), vertexColors: true, roughness: 0.5, envMapIntensity: 0.8 });
+  const mat = new THREE.MeshStandardMaterial({ map: culmTexture(), vertexColors: true, roughness: 0.97, envMapIntensity: 0.08, alphaToCoverage:true });
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aT; varying float vT; varying float vSeed; varying vec3 vCulmAxis;')
       .replace('#include <uv_vertex>', `#include <uv_vertex>
-        vT = aT;
+        vT = aT; // Negative values mark only the fine branches.
         #ifdef USE_INSTANCING
           vSeed = dot(instanceMatrix[3].xz, vec2(0.173, 0.291));
           vCulmAxis = normalize(mat3(modelViewMatrix) * instanceMatrix[1].xyz);
@@ -2181,33 +2378,43 @@ function culmMaterial() {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize(normal + vCulmAxis * ((cuT.g - 0.50196) * 1.35));`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        if (vT < 0.0) {
+          float twigDist = length(vViewPosition);
+          if (twigDist >= 11.0) discard;
+          diffuseColor.a *= 1.0-smoothstep(8.0,11.0,twigDist);
+        }
         { vec2 sp = vec2(vMapUv.x * 7.0 + vSeed * 3.1, vMapUv.y * 2.2 + vSeed * 7.7);
           float spot = smoothstep(0.58, 0.78, cuN(sp) * 0.7 + cuN(sp * 3.1) * 0.3) * (1.0 - smoothstep(0.12, 0.5, vT));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.20, 0.16), spot * 0.75);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.20, 0.16), spot * 0.22);
           diffuseColor.rgb *= 1.0 - cuT.b * 0.45;
-          float pw = 0.25 + 0.3 * cuH(vec2(floor(vMapUv.y), vSeed));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.29, 0.32, 0.28), cuT.a * pw * (1.0 - 0.7 * smoothstep(0.5, 1.0, vT))); }`);
+          float pw = 0.13 + 0.12 * cuH(vec2(floor(vMapUv.y), vSeed));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.29, 0.32, 0.28), cuT.a * pw * (1.0 - 0.7 * smoothstep(0.5, 1.0, vT))); }`)
+      .replace('#include <opaque_fragment>', `
+        // Bound daylight gain while retaining the node and longitudinal grain.
+        float gain = totalDiffuse.g / max(0.001,diffuseColor.g);
+        outgoingLight = diffuseColor.rgb * vec3(0.97,1.0,0.75) * (1.38*gain/(gain+0.65));
+        #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'bamboo-culm';
   return mat;
 }
 // Leaf sprays thin out with distance (each survivor grows to keep the canopy's coverage).
 function bambooLeafMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ map: bambooLeafTexture(), color: 0x8fa87c, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.7, envMapIntensity: 0.6 });
+  const mat = new THREE.MeshStandardMaterial({ map: bambooLeafTexture(), color: 0x698348, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.7, envMapIntensity: 0.6 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uBambooWet = wetUniform;
     sh.fragmentShader = 'uniform float uBambooWet;\n' + sh.fragmentShader
       .replace('#include <opaque_fragment>', `
         vec3 dryLeaf = outgoingLight * vec3(1.02, 0.85, 1.0);
-        dryLeaf.b = mix(dryLeaf.b, dryLeaf.g, 0.18);
+        dryLeaf.g *= 1.17;
         #if NUM_DIR_LIGHTS > 0
           float daylight = smoothstep(0.3,6.0,directionalLights[0].color.g);
           float back = 1.0-smoothstep(-0.55,0.3,dot(normal,directionalLights[0].direction));
           vec3 transmitted = diffuseColor.rgb * vec3(1.07,1.10,0.68) * (0.35+0.15*back);
-          vec3 shade = clamp(transmitted,vec3(0.035,0.048,0.022),vec3(0.064,0.081,0.041));
+          vec3 shade = clamp(transmitted,vec3(0.054,0.081,0.027),vec3(0.095,0.13,0.049));
           float shadow = 1.0-smoothstep(0.052,0.103,dryLeaf.g);
           shade *= vec3(1.0+0.07*back,1.0+0.05*back,1.0);
-          dryLeaf = mix(dryLeaf,min(mix(dryLeaf,max(dryLeaf,shade),shadow),vec3(0.098,0.125,0.071)),daylight);
+          dryLeaf = mix(dryLeaf,min(mix(dryLeaf,max(dryLeaf,shade),shadow),vec3(0.168,0.253,0.076)),daylight);
         #endif
         outgoingLight = mix(dryLeaf,
           totalDiffuse * vec3(0.82, 1.14, 0.68) + totalSpecular * vec3(0.22, 0.32, 0.20), uBambooWet);
@@ -2301,9 +2508,22 @@ function cardMesh(mats, kind) {
   }
   const lm0 = new THREE.MeshStandardMaterial({
     map: kind === 'banana' ? bananaLeafTexture() : leafTexture(kind), alphaTest: 0.4, side: THREE.DoubleSide,
-    roughness: kind === 'banana' ? 0.93 : 0.65, envMapIntensity: kind === 'banana' ? 0.3 : 1,
+    roughness: kind === 'banana' ? 0.93 : 0.91, envMapIntensity: kind === 'banana' ? 0.3 : 0.14,
   });
-  const leafMat = windify(kind === 'banana' ? a2c(lm0) : lm0, WIND[kind]);
+  if (kind === 'reed') {
+    lm0.onBeforeCompile = sh => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>',`
+        #include <map_fragment>
+        float plume = smoothstep(0.65,0.79,vMapUv.y)*smoothstep(0.36,0.73,sampledDiffuseColor.g);
+        vec3 blade = vec3(0.069,0.113,0.038)*(0.57+sampledDiffuseColor.g);
+        diffuseColor.rgb = diffuse * mix(blade,vec3(0.391,0.332,0.223),plume);`)
+        .replace('#include <opaque_fragment>',`
+          outgoingLight = min(totalDiffuse, mix(vec3(0.125,0.173,0.068),vec3(0.228,0.190,0.125),plume));
+          #include <opaque_fragment>`);
+    };
+    lm0.customProgramCacheKey = ()=> 'reed-blades';
+  }
+  const leafMat = windify(a2c(lm0), WIND[kind]);
   const im = new THREE.InstancedMesh(geo, kind === 'banana' ? foliageLit(leafMat, { keepFaces: true, trans: 0.22 }) : foliageLit(leafMat, { trans: 0.12 }), mats.length);
   im.name = kind + '-leaf';
   mats.forEach((m, i) => im.setMatrixAt(i, m));
@@ -2391,15 +2611,15 @@ function petalMesh(mats, wind) {
 }
 
 // ---------------------------------------------------------------- 荷叶
-// Two layers: floating leaves (浮叶) lying on the water, and standing leaves (立叶) held 0.3–1.1 m up on
-// stalks as shallow, wavy-rimmed dishes. Low-saturation blue-green with radiating veins, a paler
+// Two layers: floating leaves (浮叶) lying on the water, and standing leaves (立叶) held at varied heights on
+// stalks as shallow, wavy-rimmed dishes. Olive green with radiating veins, a dark
 // underside; a few withered, curled brown leaves, seed heads (莲蓬) and pink buds. Sizes vary, they overlap.
 function lotusTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 512;
   const g = c.getContext('2d');
   const C = 256, Rr = 252;
   const gr = g.createRadialGradient(C, C, 6, C, C, Rr);
-  gr.addColorStop(0, '#405d2d'); gr.addColorStop(0.12, '#567d42'); gr.addColorStop(0.6, '#5f8a4a'); gr.addColorStop(0.95, '#78964f'); gr.addColorStop(1, '#809d56');
+  gr.addColorStop(0, '#405d2d'); gr.addColorStop(0.12, '#567d30'); gr.addColorStop(0.6, '#5f8a33'); gr.addColorStop(0.95, '#789637'); gr.addColorStop(1, '#809d3d');
   g.fillStyle = gr; g.beginPath(); g.arc(C, C, Rr, 0, Math.PI * 2); g.fill();
   // mottling
   for (let i = 0; i < 60; i++) {
@@ -2469,14 +2689,21 @@ function lotusPodGeo() {
   g.translate(0, 0.04, 0);
   return g;
 }
-function lotusLeafMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ map: lotusTexture(), color: 0x889d91, roughness: 0.83, side: THREE.DoubleSide, envMapIntensity: 0.26 });
-  // underside: paler, greyer, the veins stand out less
-  mat.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      if (!gl_FrontFacing) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.239, 0.352, 0.162), 0.78);`);
+function lotusLeafMaterial(map = lotusTexture(), vertexColors = false) {
+  const mat = new THREE.MeshStandardMaterial({
+    map, vertexColors, color: 0xf4f4eb, roughness: 0.89,
+    side: THREE.DoubleSide, envMapIntensity: 0.10,
+  });
+  mat.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+      // Preserve the map's radial veins and the instance/age tints. Limit
+      // the sun response without lifting shadows or adding white sky glare.
+      float gain = totalDiffuse.g / max(diffuseColor.g,0.001);
+      outgoingLight = diffuseColor.rgb * (1.25*gain/(gain+0.73));
+      if (!gl_FrontFacing) outgoingLight *= 0.055;
+      #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'lotus-leaf2';
+  mat.customProgramCacheKey = () => 'lotus-leaf3';
   return windify(mat, WIND.lotus);
 }
 // Add finer winter shoots at the existing forks. Built lazily once.
@@ -2511,8 +2738,8 @@ function bareWood(sp, trunkGeo) {
 function openLotus() {
   const pos = [], col = [], idx = [];
   const ivory = new THREE.Color('#fff4de'), rose = new THREE.Color('#d5577b'), tint = new THREE.Color();
-  for (let k = 0; k < 23; k++) {
-    const a = k * 2.39996, u = k / 22, reach = 0.055 + u * 0.117;
+  for (let k = 0; k < 15; k++) {
+    const a = k * 2.39996, u = k / 14, reach = 0.055 + u * 0.117;
     const dx = Math.cos(a), dz = Math.sin(a), start = pos.length / 3;
     for (let i = 0; i <= 5; i++) {
       const t = i / 5, rad = 0.014 + reach * t ** 1.25;
@@ -2538,9 +2765,8 @@ function openLotus() {
   return mergeGeometries([petals, heart]);
 }
 
-// The original scatter defines the habitat. Pick separated centres from it
-// and fill only their scalloped footprints, clipping again after jitter.
-function lotusPatches(mats, beds, blocked) {
+// Clip the irregular drifts against the actual shore and bridge alignments.
+function lotusPatches(beds, blocked) {
   const bridges = [
     ['ouxiang', [[3,5],[5,12],[-2,18],[-8,26],[-9,28]]],
     ['zhuijin', [[0,7],[-3,10],[-8,7],[-11,8],[-16,5]]],
@@ -2554,37 +2780,34 @@ function lotusPatches(mats, beds, blocked) {
       p.id !== 'zhuijin' || Math.hypot(x-p.x,z-p.z) > 9);
   const result = [];
   for (const bed of beds) {
-    const inside = (x,z) => Math.hypot(x-bed.x,z-bed.z) < bed.r - 0.38;
-    const cells = [];
-    for (let i = -bed.r; i < bed.r; i += 0.47) for (let j = -bed.r; j < bed.r; j += 0.47) {
-      const x = bed.x + i + (rnd()-0.5)*0.38, z = bed.z + j + (rnd()-0.5)*0.38;
-      if (inside(x,z) && clear(x,z)) cells.push({ x, z, edge: Infinity });
-    }
-    // Grow separate drifts from the original seeds. Count each occupied
-    // cell once even where two lobes overlap. Leave the bridge lanes clear.
-    let occupied = 0;
-    for (const m of mats) {
-      const { x, z } = new THREE.Vector3().setFromMatrixPosition(m);
-      if (!inside(x,z) || !clear(x,z)) continue;
-      const radius = 4.8 + rnd()*2.25;
-      const reach = cell => {
-        const a = Math.atan2(cell.z-z, cell.x-x);
-        return Math.hypot(cell.x-x, cell.z-z) / (radius*(0.94+0.1*Math.sin(3*a+x)+0.07*Math.sin(7*a+z)));
-      };
-      const added = cells.filter(cell => cell.edge > 1 && reach(cell) <= 1);
-      if (added.length < 55) continue;
-      occupied += added.length;
-      for (const cell of cells) cell.edge = Math.min(cell.edge, reach(cell));
-      if (occupied >= cells.length * 0.83) break;
-    }
-    for (const { x, z, edge } of cells) {
-      if (edge <= 1) result.push([x,z,sstep(0.52, 1, edge)]);
+    // Keep contiguous pools of reflected sky between drifts. Sample freely
+    // within a ragged shoreline and suppress close duplicates with a hash grid.
+    const cells = new Map();
+    const field = (x,z) => 0.24*Math.sin(0.52*x+Math.sin(z*0.42))
+      + 0.22*Math.cos(0.65*z+0.27*x) + 0.14*Math.sin(1.63*x-1.27*z);
+    for (let i=0;i<bed.r*bed.r*34;i++) {
+      const x = bed.x+(rnd()-0.5)*2.5*bed.r, z = bed.z+(rnd()-0.5)*2.5*bed.r;
+      const d = Math.hypot(x-bed.x,z-bed.z)/bed.r, wave = field(x,z);
+      if (d>0.94+0.46*wave || !clear(x,z)) continue;
+      const shore = 1-sstep(2,10,waterDepthMetric(x,z));
+      const pier = Math.max(...bridges.map(line=>1-sstep(2,7,polyDist(x,z,line))));
+      const density = 0.55+0.38*(1-sstep(0.4,0.8,d))+wave+0.24*shore+0.31*pier-0.26*d;
+      if (density < 0.1 || rnd()>density) continue;
+      const u=Math.floor(x*3), v=Math.floor(z*3);
+      let close=false;
+      for(let a=u-1;a<=u+1;a++) for(let b=v-1;b<=v+1;b++) {
+        const pt=cells.get(a*4096+b);
+        if(pt && (x-pt[0])**2+(z-pt[1])**2<0.105) close=true;
+      }
+      if(close) continue;
+      cells.set(u*4096+v,[x,z]);
+      result.push([x,z,Math.max(sstep(0.57,1.03,d),1-sstep(0.05,0.49,density))]);
     }
   }
   return result;
 }
 
-function lotusMeshes(mats, beds, blocked) {
+function lotusMeshes(beds, blocked) {
   const leafMat = lotusLeafMaterial();
   const floatM = [], standM = [], rollM = [], rimM = [], witherM = [], stalkM = [], budM = [], podM = [];
   const E = new THREE.Euler();
@@ -2593,21 +2816,24 @@ function lotusMeshes(mats, beds, blocked) {
     const l = Math.hypot(tx, h + 0.4, tz), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(tx, h + 0.4, tz).normalize());
     stalkM.push(new THREE.Matrix4().compose(new THREE.Vector3(x - tx, -0.4, z - tz), q, new THREE.Vector3(1, l, 1)));
   };
-  for (const [x,z,edge] of lotusPatches(mats, beds, blocked)) {
+  let nextHead = 6+Math.floor(5*rnd());
+  for (const [x,z,edge] of lotusPatches(beds, blocked)) {
     const q = rnd(), size = rnd();
-    const r = 0.175 + 0.275 * (1 - size ** 1.35) * (1 - edge * 0.32 * rnd());
-    const standing = q < 0.44, curled = q >= 0.88;
-    const h = standing ? 0.3 + 0.8*rnd() : curled ? 0.18 + 0.34*rnd() : 0.027 + rnd()*0.023;
-    E.set((rnd()-0.5) * (q < 0.09 ? 2.05 : standing || curled ? 1.22 : 0.05), rnd()*6.28, 0, 'YXZ');
-    const list = q < 0.09 ? rollM : standing ? standM : curled ? (q >= 0.96 ? witherM : rimM) : floatM;
+    const r = 0.18+0.37*size**0.78+0.17*(1-edge);
+    const standing = q<0.70;
+    const h = standing ? 0.22+1.04*rnd()+(q<0.13 ? 0.24 : 0) : 0.025+rnd()*0.018;
+    E.set((rnd()-0.5)*(q<0.13 ? 1.9 : standing ? 1.04 : 0.05),rnd()*6.28,0,'YXZ');
+    const list = q<0.13 ? rollM : q<0.25 ? rimM : q<0.35 ? witherM : standing ? standM : floatM;
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x,h,z), new THREE.Quaternion().setFromEuler(E),
       new THREE.Vector3(r, r*(0.9+rnd()*0.18), r*(0.89+0.11*rnd()))));
-    if (standing || curled) stalk(x,z,h,(rnd()-0.5)*0.26,(rnd()-0.5)*0.26);
-    if (standing && rnd() < 0.045) {
-      const heads = rnd() < 0.62 ? budM : podM;
-      if (heads.length >= 36) continue;
-      const y = h + 0.26;
-      heads.push(new THREE.Matrix4().makeRotationY(x*7).setPosition(x+0.24,y,z-0.22));
+    if (standing) stalk(x,z,h,(rnd()-0.5)*0.26,(rnd()-0.5)*0.26);
+    if (--nextHead === 0) {
+      nextHead = 6+Math.floor(5*rnd());
+      const state = rnd(), heads = state<0.19 ? podM : budM;
+      const y = Math.max(1.14,h+0.32)+rnd()*0.23;
+      const head = new THREE.Matrix4().makeRotationY(x*7).setPosition(x+0.24,y,z-0.22);
+      if (state>=0.19 && state<0.51) head.scale(new THREE.Vector3(0.34,1.28,0.34));
+      heads.push(head);
       stalk(x+0.24,z-0.22,y);
     }
   }
@@ -2630,10 +2856,7 @@ function lotusMeshes(mats, beds, blocked) {
   };
   const distantLeaf = distant(0.16, 0.105);
   const distantBowl = distant(0.36, 0.14);
-  const distantMat = windify(new THREE.MeshStandardMaterial({
-    map: leafMat.map, color: 0x839b90, vertexColors: true, roughness: 1,
-    side: THREE.DoubleSide, envMapIntensity: 0.12,
-  }), WIND.lotus);
+  const distantMat = lotusLeafMaterial(leafMat.map,true);
   const mk = (name, geo, mat, list, order, tint) => {
     if (!list.length) return;
     const level = (geometry, suffix) => {
@@ -2648,30 +2871,28 @@ function lotusMeshes(mats, beds, blocked) {
     // The colour array is indexed by original placement before LOD compaction.
     lodSet(list, [near], far, 36, tint ? [tint] : []);
   };
-  const green = [0.36, 0.16];
+  const green = [0.15, 0.07];
   // Compensate for the green vein map in linear RGB. Share the same
   // geometry at both ages, using only vertex colour for patchy dry rims.
   const dry = new THREE.Color('#7d734a');
-  const mapMean = new THREE.Color('#70934d');
+  const mapMean = new THREE.Color('#709337');
   dry.setRGB(dry.r / mapMean.r, dry.g / mapMean.g, dry.b / mapMean.b);
-  const curled = lotusLeafGeo(0.22, 0.12, 1.12);
-  const agedMat = windify(new THREE.MeshStandardMaterial({ map: leafMat.map, side: THREE.DoubleSide,
-    roughness: 0.96, vertexColors: true, envMapIntensity: 0.14 }), WIND.lotus);
-  const ageLeaf = (geo, full) => {
+  const curled = lotusLeafGeo(0.22, 0.12, 0.83, 0.3);
+  const ageLeaf = (geo) => {
     const uv = geo.attributes.uv, colors = [];
     for (let i = 0; i < uv.count; i++) {
       const x = uv.getX(i) - 0.5, y = uv.getY(i) - 0.5, a = Math.atan2(y, x);
       const spot = sstep(0.31, 0.49, Math.hypot(x, y) + 0.12 * Math.sin(5*a) + 0.09 * Math.cos(3*a));
-      const c = leafMat.color.clone().lerp(dry, full ? 1 : spot * 0.86);
+      const c = new THREE.Color(1,1,1).lerp(dry, spot * 0.86);
       colors.push(c.r, c.g, c.b);
     }
     return geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   };
   mk('float', lotusLeafGeo(0.08, 0.057), leafMat, floatM, 2, green);
   mk('stand', lotusLeafGeo(0.36, 0.14), leafMat, standM, 0, green);
-  mk('roll', lotusLeafGeo(0.23, 0.11, 1.14, 0.08), leafMat, rollM, 0, green);
-  mk('rim', ageLeaf(curled.clone(), false), agedMat, rimM, 0, [0.14, 0.04]);
-  mk('wither', ageLeaf(curled, true), agedMat, witherM, 0, [0.12, 0.03]);
+  mk('roll', lotusLeafGeo(0.32, 0.11, 1.85, 0.18, 5), leafMat, rollM, 0, green);
+  mk('rim', lotusLeafGeo(0.2,0.14,0.58,0.12), leafMat, rimM, 0, [0.14, 0.04]);
+  mk('wither', ageLeaf(curled), distantMat, witherM, 0, [0.12, 0.03]);
   mk('stem', new THREE.CylinderGeometry(0.011, 0.016, 1, 4, 1, true).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#5d6e45', roughness: 0.8 }), stalkM, 0);
   const bud = openLotus();
   mk('bud', bud, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.6 }), budM, 0);

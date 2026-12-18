@@ -130,7 +130,25 @@ function bankDistances(terrain) {
     if (j < nz) crossing(k,k+stride,i,j);
     if (i < nx && j < nz) crossing(k+1,k+stride,i,j);
   }
-  return distances;
+  // Largest nearby inscribed water disc touching each bank cell. Its radius
+  // estimates channel half-width, saturated at 4 m (1.2 m of shade).
+  const radii = new Float32Array(p.count);
+  for (let k = 0; k < p.count; k++) {
+    const r = distances[k];
+    if (p.getY(k) >= 0 || r < 0.1) continue;
+    const x = k % stride, z = Math.floor(k / stride);
+    if (r < 4 && (distances[k-1] > r || distances[k+1] > r) &&
+        (distances[k-stride] > r || distances[k+stride] > r)) continue;
+    if (r === 4 && distances[k-1] === 4 && distances[k+1] === 4 &&
+        distances[k-stride] === 4 && distances[k+stride] === 4) continue;
+    for (let j = Math.max(0,z-rz); j <= Math.min(nz,z+rz); j++)
+      for (let i = Math.max(0,x-rx); i <= Math.min(nx,x+rx); i++) {
+        const id = j*stride+i;
+        if (distances[id] <= 1.8 && Math.hypot((i-x)*width/nx,(j-z)*height/nz) <= r+0.5)
+          radii[id] = Math.max(radii[id], r);
+      }
+  }
+  return { distances, radii };
 }
 
 // The terrain is built after the water material. Once both are in the scene, copy
@@ -138,7 +156,7 @@ function bankDistances(terrain) {
 // zero at the terrain intersection, including steep banks and the small inlets.
 function wetSurface(terrain) {
   const p = terrain.attributes.position, faces = terrain.index.array;
-  const distances = bankDistances(terrain), banks = [];
+  const { distances, radii } = bankDistances(terrain), banks = [], widths = [];
   const ids = new Int32Array(p.count).fill(-1), positions = [], depths = [], indices = [];
   for (let i = 0; i < faces.length; i += 3) {
     if (p.getY(faces[i]) > 0 && p.getY(faces[i+1]) > 0 && p.getY(faces[i+2]) > 0) continue;
@@ -149,6 +167,7 @@ function wetSurface(terrain) {
         positions.push(p.getX(k), 0, p.getZ(k));
         depths.push(-p.getY(k));
         banks.push(p.getY(k) > 0 ? -distances[k] : distances[k]);
+        widths.push(0.30 * Math.min(4, radii[k] || 4));
       }
       indices.push(ids[k]);
     }
@@ -157,6 +176,7 @@ function wetSurface(terrain) {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('bedDepth', new THREE.Float32BufferAttribute(depths, 1));
   geo.setAttribute('bankDistance', new THREE.Float32BufferAttribute(banks, 1));
+  geo.setAttribute('shadeWidth', new THREE.Float32BufferAttribute(widths, 1));
   geo.setIndex(indices);
   return geo;
 }
@@ -172,7 +192,6 @@ export function buildWater(sunDir) {
       {
         uTime: { value: 0 },
         uDayWater: { value: false }, uDuskWater: { value: false },
-        uDayMirror: { value: new THREE.Color() },
         uSun: { value: sunDir.clone() },
         uDeep: { value: new THREE.Color('#182a22') },
         uShallow: { value: new THREE.Color('#26362d') },
@@ -181,6 +200,7 @@ export function buildWater(sunDir) {
         // writes them from the HDRI's zenith / horizon in setTime (as uSkyTop / uSkyHor, aliases below).
         uSkyZenith: { value: new THREE.Color('#6d8fae') }, uSkyHorizon: { value: new THREE.Color('#c9d3d6') },
         uSnow: { value: 0 }, uRain: { value: 0 },
+        uDayMirror: { value: new THREE.Color(0.062, 0.079, 0.069) },
         uRefl: { value: null }, uReflMat: { value: new THREE.Matrix4() }, uReflK: { value: 0 },
         uCover: { value: null }, uCoverSize: { value: null },
         uFlow: { value: null },
@@ -189,23 +209,21 @@ export function buildWater(sunDir) {
       },
     ]),
     vertexShader: /* glsl */ `
-      attribute float bedDepth, bankDistance; varying float vBed, vBank;
+      attribute float bedDepth, bankDistance, shadeWidth; varying float vBed, vBank, vShadeWidth;
       varying vec3 vWorld; varying vec4 vReflUv; uniform mat4 uReflMat;
       #include <fog_pars_vertex>
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vBed = bedDepth; vBank = bankDistance;
+        vBed = bedDepth; vBank = bankDistance; vShadeWidth = shadeWidth;
         vWorld = wp.xyz; vReflUv = uReflMat * wp;
         vec4 mvPosition = viewMatrix * wp;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      varying float vBed, vBank;
+      varying float vBed, vBank, vShadeWidth;
       uniform float uTime; uniform vec3 uSun; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uSkyZenith; uniform vec3 uSkyHorizon; uniform float uSnow; uniform float uRain;
       uniform bool uDayWater, uDuskWater;
-      uniform vec3 uDayMirror;
-      uniform float uDayAerial;
       uniform sampler2D uCover, uWaterCanopy;
       uniform vec2 uCoverSize;
       // The grass pass has already rasterised all overhead geometry at 25 cm.
@@ -235,48 +253,24 @@ export function buildWater(sunDir) {
         return hit;
       }
       uniform sampler2D uFlow; uniform vec4 uFlowRect; uniform float uFlowSpeed;
-      varying vec3 vWorld; varying vec4 vReflUv; uniform mat4 uReflMat; uniform sampler2D uRefl; uniform float uReflK;
+      varying vec3 vWorld; varying vec4 vReflUv; uniform mat4 uReflMat; uniform sampler2D uRefl; uniform float uReflK; uniform vec3 uDayMirror;
       #include <fog_pars_fragment>
-      // The mirror is single-sampled. Replace its clear colour BEFORE bilinear
-      // filtering so no mixture of sky and roof can become a bright third colour.
-      vec3 mirrorTap(ivec2 at, ivec2 last, vec3 sky) {
-        vec3 c = texelFetch(uRefl, clamp(at, ivec2(0), last), 0).rgb;
+      // Daylight uses the filtered linear mirror directly. Other skies keep
+      // their procedural horizon in place of the fog background.
+      vec3 mirrorAt(vec2 uv, vec3 sky) {
+        vec3 c = texture2D(uRefl,uv).rgb;
         #ifdef USE_FOG
-          vec3 clearRGB = uDayWater ? uDayMirror : fogColor;
-          vec3 d = (c-clearRGB) / max(vec3(0.01),clearRGB);
-          c = mix(sky,c,smoothstep(0.0005,0.02,dot(d,d)));
+          if (!uDayWater) {
+            vec3 d = (c-fogColor) / max(vec3(0.01),fogColor);
+            c = mix(sky,c,smoothstep(0.0005,0.02,dot(d,d)));
+          }
         #endif
         return c;
-      }
-      vec3 mirrorAt(vec2 uv, vec3 sky) {
-        ivec2 size = textureSize(uRefl,0), last = size-1;
-        vec2 p = uv*vec2(size)-0.5, f = fract(p);
-        ivec2 i = ivec2(floor(p));
-        return mix(mix(mirrorTap(i,last,sky), mirrorTap(i+ivec2(1,0),last,sky), f.x),
-                   mix(mirrorTap(i+ivec2(0,1),last,sky), mirrorTap(i+1,last,sky), f.x), f.y);
       }
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vnoise(vec2 p) {
         vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
         return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-      }
-      // Jitter boundaries by up to 1/6 period. Each interval gives a
-      // quarter of its width to the blend on either side of a boundary.
-      float rippleEdge(float i) {
-        return i + (hash(vec2(i,13.7))-0.5)/3.0;
-      }
-      vec2 rippleBand(vec2 pixel, float period) {
-        float y = pixel.y/period;
-        float i = floor(y+0.5);
-        float edgeY = rippleEdge(i);
-        float widthY = y < edgeY ? edgeY-rippleEdge(i-1.0) : rippleEdge(i+1.0)-edgeY;
-        float t = smoothstep(-0.25,0.25,(y-edgeY)/widthY);
-        float x = pixel.x/57.0+uTime*0.30;
-        vec2 a = vec2(x,i-1.0), b = vec2(x,i);
-        float shear = mix(vnoise(a),vnoise(b),t)-0.5;
-        float fine = vnoise(vec2(x*1.7,y*1.4)+8.3)-0.5;
-        float crest = mix(vnoise(a+137.0),vnoise(b+137.0),t);
-        return vec2(shear+0.17*fine,smoothstep(0.60,0.91,crest));
       }
       // Differentiate the cubic interpolant directly. Four lattice samples per octave
       // instead of sixteen, and no offsets crossing cell boundaries.
@@ -286,14 +280,17 @@ export function buildWater(sunDir) {
         return 6.0 * f * (1.0 - f) * vec2(mix(b-a, d-c, u.y), mix(c-a, d-b, u.x));
       }
       vec2 grad(vec2 q, float footprint) {
-        float fine = 1.0 - smoothstep(0.15, 0.55, footprint);
-        return slope(q) + (0.5 * 2.13 * fine) * slope(q * 2.13 + 3.7);
+        float fine = 1.0 - smoothstep(0.08, 0.23, footprint);
+        return slope(q)*(1.0-smoothstep(0.16,0.5,footprint)) + (0.5 * 2.13 * fine) * slope(q * 2.13 + 3.7);
       }
       // raindrop rings: one drop per cell per cycle, expanding ring whose slope perturbs the normal
-      vec2 drops(vec2 p, float t) {
+      vec2 drops(vec2 p, float t, float footprint) {
         vec2 g = vec2(0.0);
         for (int L = 0; L < 2; L++) {
           float sc = L == 0 ? 1.6 : 2.9;
+          // Fade each ring before its wavelength spans fewer than two pixels.
+          float resolvedRing = 1.0 - smoothstep(0.025, 0.08, footprint * sc);
+          if (resolvedRing <= 0.0) continue;
           vec2 q = p * sc + float(L) * 7.3, c = floor(q);
           for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
             vec2 cc = c + vec2(i, j);
@@ -302,7 +299,7 @@ export function buildWater(sunDir) {
             vec2 dv = q - ctr; float d = length(dv);
             float r = ph * 0.9, w = d - r;
             float ring = sin(w * 38.0) * exp(-w * w * 160.0) * (1.0 - ph) * (1.0 - ph);
-            g += dv / max(d, 1e-3) * ring * 0.9;
+            g += dv / max(d, 0.06) * ring * 0.9 * resolvedRing;
           }
         }
         return g;
@@ -310,7 +307,8 @@ export function buildWater(sunDir) {
       vec2 wave(vec2 p, vec2 dir, float freq) {
         // Gravity waves, metres and seconds. The pond bed is at -1.6 m.
         float ph = dot(p, dir) * freq + uTime * sqrt(9.81 * freq);
-        return dir * cos(ph) * freq;
+        float projected = freq * max(length(dFdx(p)),length(dFdy(p)));
+        return dir * cos(ph) * freq * (1.0-smoothstep(0.82,3.14,projected));
       }
       void main() {
         vec2 p = vWorld.xz;
@@ -349,13 +347,20 @@ export function buildWater(sunDir) {
         vec2 g = chop * (0.25 + 0.75 * wind) * (1.0 - 0.6 * speed)
                + cats * 0.0012 * wind * (1.0 - smoothstep(0.08, 0.22, footprint))
                + gf * (0.006 + 0.027 * speed) + gf2 * (0.006 + 0.022 * speed + 0.05 * foamMask);
-        g *= 1.0 - 0.8 * smoothstep(0.25, 1.3, footprint);
-        float slopeLimit = mix(0.046, 0.10, smoothstep(0.22, 0.85, speed));
-        g *= min(1.0, slopeLimit / max(length(g), 1e-5));
+        // Rotated noise fields avoid periodic crests at map scale.
+        mat2 rot = mat2(0.8,0.6,-0.6,0.8);
+        vec2 slow = p + uTime*vec2(0.19,-0.09);
+        float resolved = 1.0-smoothstep(0.055,0.29,footprint);
+        vec2 swell = 0.043*slope(slow/8.4)
+                   + 0.036*transpose(rot)*slope(rot*(p-uTime*0.16)/5.2+8.7);
+        if (uDayWater) swell *= 3.18;
+        g = g*resolved + swell*mix(0.14,1.0,resolved);
+        float slopeLimit = mix(0.085, 0.10, smoothstep(0.22, 0.85, speed));
+        if (uDayWater) g *= inversesqrt(1.0 + dot(g,g)/0.0324);
+        else g *= min(1.0, slopeLimit / max(length(g), 1e-5));
         if (uRain > 0.0) {
           g *= 1.0 - 0.35 * uRain;
-          float rings = 1.0 - smoothstep(0.025, 0.12, footprint);
-          if (rings > 0.0) g += drops(p, uTime) * 0.13 * uRain * rings;
+          g += drops(p, uTime, footprint) * 0.085 * uRain;
         }
         // Sheltered shallows and solid ice do not carry open-water chop.
         g *= (1.0 - frozen) * mix(0.22, 1.0, smoothstep(0.0, 0.54, column));
@@ -378,29 +383,25 @@ export function buildWater(sunDir) {
         vec3 deepC = mix(uDeep, scatD, 0.25);
         vec3 midC = mix(uShallow, scatS, 0.25);
         vec3 bedC = vec3(0.13, 0.105, 0.065) * lvl * (column < 0.4 ? 0.8 + 0.4 * vnoise(p * 0.7) : 1.0);
-        vec3 base = mix(bedC, midC, smoothstep(0.0, 0.4, column));
-        base = mix(base, deepC, smoothstep(0.12, 0.6, depth));
+        vec3 base = mix(bedC, midC, smoothstep(0.0, 0.6, column));
+        base = mix(base, deepC, smoothstep(0.6, 1.55, column));
         base *= 0.92 + 0.08 * vnoise(p * 0.08);
-        float nearView = smoothstep(0.10,0.35,v.y);
-        base *= mix(vec3(1.0),vec3(0.92,0.88,0.78),nearView*lvl);
         float bodyY = dot(base,vec3(0.2126,0.7152,0.0722));
         base = mix(base,bodyY*vec3(1.025,0.997,0.956),0.38);
-        // reflect the actual sky gradient (same curve as the dome, pre-linearised): blue overhead, pale at the horizon
-        // Anchor the sunset and the high view's projected silhouettes to
-        // the plane. Periodic capillary waves must not steer either ray.
+        // Reflected sky follows the wave normal.
         vec3 flatRay = vec3(-v.x,v.y,-v.z);
-        vec3 rv = uDuskWater ? flatRay : reflect(-v, n);
+        vec3 rv = reflect(-v, n);
         vec3 skyG = mix(skyH, skyZ, pow(clamp(rv.y, 0.0, 1.0), 0.45));
         float down = smoothstep(0.02,0.92,rv.y);
         float openWater = smoothstep(1.65,3.0,vBank);
-        float grazing = 1.0-smoothstep(0.12,0.46,rv.y);
-        vec3 skyGain = mix(vec3(0.60),vec3(0.39,0.41,0.39),nearView);
+        vec3 skyGain = vec3(0.5);
         if (uDayWater) {
-          vec3 lake = mix(vec3(0.064,0.092,0.074),vec3(0.032,0.056,0.040),uDayAerial);
-          base = lake * (1.04-0.15*down);
-          skyGain = mix(vec3(0.46,0.54,0.39),vec3(0.20,0.26,0.18),down);
-          // Keep the horizon grey-green even on facets facing the clear sky.
-          skyGain = mix(skyGain,vec3(0.155,0.205,0.145),1.0-uDayAerial);
+          // Broad slopes vary both sky reflection and underwater illumination.
+          float face = dot(swell,vec2(0.8,0.6));
+          float light = smoothstep(-0.095,0.095,face)-0.5;
+          base = mix(uShallow,1.18*uDeep,smoothstep(0.48,1.50,column));
+          base *= 1.0 + 1.18*light*openWater;
+          skyGain = vec3(0.14,0.16,0.13);
         } else if (uDuskWater) {
           // Broad sunset glow on the flat horizon, behind the silhouettes below.
           vec2 azimuth = flatRay.xz / max(length(flatRay.xz),0.001);
@@ -418,6 +419,7 @@ export function buildWater(sunDir) {
         vec2 wd = vec2(0.94, 0.34);
         vec2 wq = vec2(dot(p, wd), dot(p, vec2(-wd.y, wd.x)));
         float lane = vnoise(wq * vec2(0.012, 0.055) + vec2(uTime * 0.012, 0.0)) * 0.65 + vnoise(wq * vec2(0.03, 0.12) - vec2(uTime * 0.02, 0.0)) * 0.35;
+        lane = mix(0.5,lane,resolved);
         float ruffle = smoothstep(0.38, 0.72, lane) * smoothstep(0.02, 0.2, depth);
         // without the planar mirror: the banks' foliage mirrored in the near-shore band
         vec3 refl = (uDayWater || uDuskWater) ? sky
@@ -425,38 +427,60 @@ export function buildWater(sunDir) {
         if (uReflK > 0.0 && frozen < 1.0) {
           vec2 uv = vReflUv.xy / max(vReflUv.w, 0.001);
           vec2 edge = min(uv, 1.0 - uv);
-          float rangeK = smoothstep(1.5,36.0,distance(vWorld,cameraPosition));
-          // Crossfade fixed pixel scales so a changing depth cannot fold the rows.
-          vec2 pixel = gl_FragCoord.xy;
-          vec2 silk = mix(rippleBand(pixel,6.0),rippleBand(pixel,3.0),rangeK);
-          float breaks = vnoise(pixel/vec2(115.0,14.0)+vec2(uTime*0.12,5.7));
-          float strength = smoothstep(0.21,0.76,breaks);
-          float activeWater = smoothstep(0.0,0.42,column)*(1.0-frozen);
-          float ax = mix(0.003,0.012,rangeK)*activeWater;
-          vec2 fadeEdge = smoothstep(vec2(0.0),vec2(0.065),edge);
-          vec2 ruv = uv + vec2(silk.x*ax*fadeEdge.x*strength,0.0);
-          vec2 dx = vec2(ax*fadeEdge.x*(0.11+0.12*strength+0.06*uRain),0.0);
-          vec3 mir = mirrorAt(ruv,sky)*0.5
-                   + (mirrorAt(ruv+dx,sky)+mirrorAt(ruv-dx,sky))*0.25;
-          // A crest interrupts the object, leaving clear sky samples unchanged.
-          float crest = 0.54*silk.y*strength;
-          mir = mix(mir,sky,crest*activeWater);
+          float rangeK = smoothstep(5.0,43.0,distance(vWorld,cameraPosition));
+          // Curved crests spaced 0.26–0.46 m apart. Fade frequencies before
+          // they alias and retain a smooth horizontal shear at grazing angles.
+          float radial = length(p-cameraPosition.xz);
+          float bend = 0.11*sin(dot(p,vec2(1.31,0.84))+uTime*0.67)
+                     + 0.07*sin(dot(p,vec2(-0.58,2.17))-uTime*0.51);
+          float fine = sin(13.66*(radial+bend)-uTime*3.2)*(1.0-smoothstep(0.065,0.21,footprint))
+                     + 0.58*sin(24.17*(radial-0.6*bend)+uTime*4.1)*(1.0-smoothstep(0.04,0.125,footprint));
+          vec2 screen = gl_FragCoord.xy;
+          float shear = sin(screen.y*0.67+1.5*sin(screen.x*0.036+uTime*0.46)+uTime*1.2)
+                      + 0.54*sin(screen.y*1.08-screen.x*0.052-uTime*1.7);
+          float ripple = mix(fine,shear,smoothstep(0.045,0.16,footprint));
+          vec2 shift = vec2(1.14*ripple,0.19*ripple) + 3.4*g;
+          if (uRain > 0.0) {
+            // Keep lamp cores connected across neighbouring scanlines.
+            shift = vec2(2.6, 4.0)*g + vec2(0.16, 0.08)*fine;
+          }
+          shift *= inversesqrt(1.0+dot(shift,shift));
+          vec2 pixelUV = vec2(length(dFdx(uv)),length(dFdy(uv)));
+          vec2 activeUV = pixelUV*smoothstep(vec2(0.0),vec2(0.045),edge)
+                        * smoothstep(0.0,0.42,column)*(1.0-frozen);
+          vec2 ruv = uv + shift*mix(8.0,2.3,rangeK)*activeUV;
+          vec2 dy = vec2(0.0,activeUV.y*mix(1.15,0.55,rangeK));
+          vec3 mir;
+          if (uRain > 0.0) {
+            // Overlapping bilinear taps spread the reflection vertically at constant energy.
+            dy = vec2(0.0, 2.0*activeUV.y);
+            mir = mirrorAt(ruv,sky)*0.28;
+            for (int i = 1; i <= 3; i++) {
+              vec2 offset = float(i)*dy;
+              mir += (mirrorAt(ruv+offset,sky)+mirrorAt(ruv-offset,sky)) * (0.24-0.06*float(i));
+            }
+          } else {
+            mir = mirrorAt(ruv,sky)*0.5
+                + (mirrorAt(ruv+dy,sky)+mirrorAt(ruv-dy,sky))*0.25;
+          }
           refl = mix(refl, mir, uReflK);
         }
-        float fr = mix(fres,min(fres,0.22),nearView*lvl);
-        if (uDayWater || uDuskWater) {
-          fr = uDayWater ? mix(min(fres,0.34),0.68,grazing*(1.0-uDayAerial))
-                         : mix(0.18,0.065,down);
+        float fr = uDayWater ? 0.02 + 0.85*(fres-0.02) : fres;
+        if (uDayWater) {
+          // Restore full sky radiance for the F0 component only on clear mirror background.
+          vec3 background = uReflK > 0.0 ? uDayMirror : sky;
+          float clearSky = 1.0-smoothstep(0.001,0.012,length(refl-background));
+          refl += (skyG-background)*(0.02*clearSky/fr);
+          refl = mix(refl,vec3(dot(refl,vec3(0.2126,0.7152,0.0722))),0.13);
+        }
+        if (uDuskWater || (uDayWater && uReflK < 0.5)) {
+          if (uDuskWater) fr = mix(0.18,0.065,down);
           float silhouette;
           if (uReflK < 0.5) {
-            vec3 ray = mix(rv,flatRay,0.86*uDayAerial);
-            silhouette = bankSilhouette(p,ray);
+            silhouette = bankSilhouette(p,rv);
           } else {
-            // Preserve the detailed bridge mirror. Give dark samples a little
-            // scattered light at grazing angles, without filling the silhouette.
             silhouette = 1.0-smoothstep(0.16,0.70,dot(refl,vec3(0.333))/max(0.001,dot(sky,vec3(0.333))));
-            refl = min(refl, uDayWater ? vec3(0.35) : vec3(0.55,0.26,0.14));
-            if (uDayWater) refl = mix(refl,sky,0.16*grazing);
+            if (uDuskWater) refl = min(refl,vec3(0.55,0.26,0.14));
           }
           if (uDuskWater) {
             vec3 dark = vec3(0.0013,0.0017,0.0021);
@@ -464,29 +488,23 @@ export function buildWater(sunDir) {
             base = mix(base,dark,hit);
             refl = mix(refl,dark,hit);
           } else if (uReflK < 0.5) {
-            silhouette = mix(silhouette,smoothstep(0.015,0.72,silhouette),uDayAerial);
-            base *= 1.0 - mix(0.22,0.83,uDayAerial)*silhouette;
+            base *= 1.0 - 0.22*silhouette;
             refl = mix(refl,base*0.3,silhouette);
           }
-        } else {
+        } else if (!uDayWater) {
           vec3 skyBroad = mix(sky, (skyZ * 0.5 + skyH * 0.5)*skyGain, 0.5 * ruffle);
           refl = mix(refl, mix(refl, skyBroad, smoothstep(0.03, 0.4, depth)), (1.0-uReflK)*ruffle);
         }
         // The transmitted part comes from the real bed already drawn behind the
         // surface. Account for it once, without dimming the reflected light.
         float cosWater = sqrt(1.0 - 0.5625 * (1.0 - cosT * cosT));
-        float transmission = exp(-6.0 * column / cosWater) * (1.0 - smoothstep(0.26, 0.4, column));
+        float transmission = exp(-6.0 * column / cosWater) * (1.0 - smoothstep(0.26, 0.6, column));
         // Keep the original depth response for night, rain and ice.
         float shore = 1.0-smoothstep(0.28,1.15,min(8.0*fl.a,column));
         vec3 shoreTint = vec3(0.012,0.022,0.015)*lvl;
         if (uDayWater || uDuskWater) {
-          // Low views see the sky almost to the edge. From above keep a
-          // dark inner shelf, through three metres, then feather out before the grid limit.
-          shore = 1.0-smoothstep(mix(0.12,2.85,uDayAerial),3.0+0.85*uDayAerial,vBank);
-          if (uDayWater) {
-            shore *= mix(1.0,0.38,grazing*(1.0-uDayAerial)*smoothstep(0.0,1.0,vBank));
-            shoreTint = mix(vec3(0.012,0.022,0.015),vec3(0.004,0.008,0.005),uDayAerial);
-          } else shoreTint = vec3(0.0016,0.0021,0.0023);
+          shore = 1.0-smoothstep(0.0,max(0.01,vShadeWidth),vBank);
+          shoreTint = uDayWater ? vec3(0.012,0.022,0.015) : vec3(0.0016,0.0021,0.0023);
         }
         base = mix(base,min(base,shoreTint),shore);
         refl = mix(refl,min(refl,shoreTint),shore);
@@ -496,7 +514,7 @@ export function buildWater(sunDir) {
         float alpha = 1.0 - transmission * (1.0 - fr);
         // Let broad wind lanes break up the centre once bank distance saturates.
         float lanes = smoothstep(0.31,0.68,lane);
-        base *= mix(1.0 + (ruffle-0.5)*0.12, 1.0 + (lanes-0.5)*0.98, uDayAerial*openWater);
+        if (!uDayWater) base *= 1.0 + (lanes-0.5)*0.20*openWater;
         vec2 cuv = p * vec2(1.,-1.) / uCoverSize + .5;
         vec2 du = vec2(.38, .16) / uCoverSize;
         vec2 dv = vec2(-.16, .38) / uCoverSize;
@@ -504,18 +522,13 @@ export function buildWater(sunDir) {
         base = mix(base,min(base,shoreTint),cover);
         refl = mix(refl,min(refl,shoreTint),cover);
         vec3 col = base * (alpha - fr) + refl * fr;
-        if (uDayWater) {
-          col *= mix(vec3(1.0),vec3(0.83,0.85,0.91),uDayAerial);
-          // Retain the soft shoulder on bright eye-level sky reflections.
-          float Y = dot(col,vec3(0.2126,0.7152,0.0722))/max(alpha,0.001);
-          float excess = max(Y-0.115,0.0);
-          col *= min(1.0,(0.115+excess/(1.0+32.0*excess))/max(Y,0.001));
-        }
         if (!uDuskWater && uSun.y > 0.0 && uSnow < 1.0) {
           vec3 h = normalize(normalize(uSun) + v);
           float nh = clamp(dot(n, h), 0.0, 1.0);
           vec3 glint = mix(vec3(1.0, 0.52, 0.26), vec3(1.0, 0.95, 0.85), smoothstep(0.06, 0.5, uSun.y));
-          col += (1. - shore) * (1. - cover) * glint * (pow(nh, 1400.0) * 2.5 + pow(nh, 120.0) * 0.04) * (0.4 + 0.6 * wind + speed);
+          float spec = uDayWater ? 0.024*pow(nh,88.0)*resolved
+                                 : pow(nh,1400.0)*2.5 + pow(nh,120.0)*0.04;
+          col += (1. - shore) * (1. - cover) * glint * spec * (0.4 + 0.6 * wind + speed);
         }
         // white water: thin streaks stretched along the current, at the sluice drop
         float foam = 0.0;
@@ -558,6 +571,7 @@ export function buildWater(sunDir) {
   mat.uniforms.uFlow.value = flowTexture();
   mat.defaultAttributeValues.bedDepth = [1.6]; // raised upstream strip shares this material
   mat.defaultAttributeValues.bankDistance = [4];
+  mat.defaultAttributeValues.shadeWidth = [1.2];
   // old names kept as aliases (same uniform objects), so either spelling drives the shader
   mat.uniforms.uSkyTop = mat.uniforms.uSkyZenith; mat.uniforms.uSkyHor = mat.uniforms.uSkyHorizon;
   const mesh = new THREE.Mesh(geo, mat);

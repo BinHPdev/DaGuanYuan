@@ -10,7 +10,6 @@ const bridge = L.places.find(p => p.id === 'qinfangting');
 const bridgeZ = bridge.z - landing.center;
 const forks = [
   // [post X, post Z, junction, [name, next waypoint] ...]
-  [2.8, 137.5, [0, 140], ['翠嶂', [-8, 118]], ['怡紅院', [30, 142]]],
   // Just inside the north parapet, out of the left turn taken by the guided walk.
   [bridge.x + 0.75, bridgeZ - landing.depth / 2 + 0.36, [bridge.x, bridgeZ],
     ['瀟湘館', [-landing.halfWidth, bridgeZ]], ['櫳翠庵', [landing.halfWidth, bridgeZ]]],

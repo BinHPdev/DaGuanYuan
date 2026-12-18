@@ -105,9 +105,8 @@ export const SHOULDER_GLSL = /* glsl */`
   float wornShoulder(vec2 p, float verge) {
     vec2 curb = abs(p-vec2(${gate.x.toFixed(2)},${(gate.z+10.5).toFixed(2)}))-vec2(15.6,7.5);
     float rim = min(verge,abs(max(curb.x,curb.y)));
-    if (rim >= 0.5) return 0.0;
-    float edge = 0.27+0.16*smoothstep(0.16,0.91,wtNoise(p*0.69))
-               + 0.14*(wtNoise(p*5.6)-0.5);
+    if (rim >= 0.6) return 0.0;
+    float edge = 0.35+0.20*wtNoise(p*0.69)+0.10*(wtNoise(p*5.6)-0.5);
     return 1.0-smoothstep(edge-0.18,edge,rim);
   }
 `;
@@ -230,23 +229,54 @@ export function groundHeight(x, z) {
 // leaf litter under themselves; the grass thins out there). One texel per metre.
 const blankCanopy = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 blankCanopy.needsUpdate = true;
-export const groundUniforms = { uCanopy: { value: blankCanopy }, uGrassChroma: { value: 0 }, uDayAerial: { value: 0 } };
+export const groundUniforms = { uGroundDay: { value: true }, uCanopy: { value: blankCanopy } };
 export const CANOPY_GRID = { W: 420, D: 360 };
 
 // After the CPU woodland bake, pack the two 4 texel/m grids once on the GPU.
-// RG preserves court shade, B stores binary stone cover (opposite Z in the top view).
-export function packGroundCover(renderer, cover) {
-  const { width, height } = groundUniforms.uCanopy.value.image;
+// Pack trunk footprints into spare alpha before camera LOD compacts the trees.
+// At construction the far batches contain all instances of each mature species.
+export function packGroundCover(renderer, cover, scene) {
+  const { width, height, data } = groundUniforms.uCanopy.value.image;
+  const pixels = new Uint8Array(width*height*4);
+  for (let i=0; i<width*height; i++) {
+    pixels[4*i] = data[2*i];
+    pixels[4*i+1] = data[2*i+1];
+  }
+  const m = new THREE.Matrix4();
+  const sx = width/CANOPY_GRID.W, sz = height/CANOPY_GRID.D;
+  scene.traverse(o => {
+    if (!o.isInstancedMesh || !/^(courtHuai|huai|yu|willow|pine|wutong|generic|mulberry|pear|peach|apricot)-wood-far$/.test(o.name)) return;
+    for (let i=0; i<o.count; i++) {
+      o.getMatrixAt(i,m);
+      m.premultiply(o.matrixWorld);
+      const scale = m.getMaxScaleOnAxis();
+      if (scale < 0.78) continue;
+      const radius = THREE.MathUtils.clamp(1.78*scale,1.55,2.05);
+      const cx = width/2+m.elements[12]*sx, cz = height/2+m.elements[14]*sz;
+      for (let z=Math.max(0,Math.floor(cz-2.5*sz)); z<Math.min(height,cz+2.5*sz); z++)
+        for (let x=Math.max(0,Math.floor(cx-2.5*sx)); x<Math.min(width,cx+2.5*sx); x++) {
+          const d = Math.hypot((x+0.5-cx)/sx,(z+0.5-cz)/sz);
+          const k = 4*(z*width+x)+3;
+          const wx = (x+0.5)/sx, wz = (z+0.5)/sz;
+          const warp = 0.64*(vnoise(wx*1.2,wz*1.2)-0.5) + 0.26*(vnoise(wx*3.5,wz*3.5)-0.5);
+          const root = 1-smooth(radius-0.55,radius+0.35,d+warp);
+          pixels[k] = Math.max(pixels[k], Math.round(255*root));
+        }
+    }
+  });
+  const source = new THREE.DataTexture(pixels,width,height);
+  source.needsUpdate = true;
   const packed = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false });
   const quad = new FullScreenQuad(new THREE.ShaderMaterial({
-    uniforms: { canopy: groundUniforms.uCanopy, cover: { value: cover } },
+    uniforms: { canopy: { value: source }, cover: { value: cover } },
     vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: `
       uniform sampler2D canopy, cover;
       void main() {
         ivec2 p = ivec2(gl_FragCoord.xy);
         ivec2 q = ivec2(p.x, textureSize(cover, 0).y - 1 - p.y);
-        gl_FragColor = vec4(texelFetch(canopy, p, 0).rg, texelFetch(cover, q, 0).g, 1.0);
+        vec4 c = texelFetch(canopy, p, 0);
+        gl_FragColor = vec4(c.rg, texelFetch(cover, q, 0).g, c.a);
       }`,
   }));
   const previous = renderer.getRenderTarget();
@@ -255,47 +285,28 @@ export function packGroundCover(renderer, cover) {
   renderer.setRenderTarget(previous);
   quad.material.dispose();
   quad.dispose();
+  source.dispose();
   groundUniforms.uCanopy.value = packed.texture;
 }
 
 const desat = (c, k) => { const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; c.r += (l - c.r) * k; c.g += (l - c.g) * k; c.b += (l - c.b) * k; return c; };
-const grass = new THREE.Color('#4a5636'), moss = new THREE.Color('#3c4a34');
+const grass = new THREE.Color('#536339'), moss = new THREE.Color('#485934');
 const bank = new THREE.Color('#352c21'), rockC = new THREE.Color('#756e5b');
 const field = new THREE.Color('#8a9c48'), field2 = new THREE.Color('#5e5036');
 const weedDry = new THREE.Color('#635f43'), weedG = new THREE.Color('#505c39');
 const bankMoss = new THREE.Color('#3f4d33');
-const wheat = new THREE.Color('#616737'), fallow = new THREE.Color('#6b5f4c');
-const greens = new THREE.Color('#46523a'), woodland = new THREE.Color('#333d30');
+const woodland = new THREE.Color('#333d30');
 
 // Shared by ground fragments and blade roots. The broad drift is baked in mask.w.
 // x = litter, y = damp moss, remainder = sunlit grass.
 export const FLOOR_GLSL = `
-  uniform float uGrassChroma;
-  vec3 grassChroma(vec3 c) {
-    // Taper the boost on already vivid yellow-green blades.
-    float sat = (c.g-min(c.r,c.b))/max(c.g,0.001);
-    float gain = uGrassChroma * (1.0-smoothstep(0.42,0.55,sat));
-    return c + (c-dot(c,vec3(0.2126,0.7152,0.0722))) * gain;
-  }
-  const vec3 mossTint = vec3(0.39,0.62,1.24);
   vec2 floorWeights(vec4 mask, float crown, float drift9, float fine) {
-    vec2 aerialZones = vec2(0.0);
-    if (uDayAerial > 0.0) {
-      // The baked field includes a 3 m blur. Avoid thresholding the circular
-      // crown again. Keep the noise inside the skirt of the grove.
-      float shade = 0.60*mask.x + 0.40*crown;
-      float edge = 0.55*(drift9-0.5) + 0.38*(fine-0.5);
-      float soil = smoothstep(0.04,0.82,shade + edge*smoothstep(0.0,0.24,shade));
-      float wet = 0.88*drift9 + 0.12*mask.w + 0.09*(fine-0.5) + 0.06*shade;
-      float moss = smoothstep(0.53,0.75,wet + 0.30*mask.y + 0.42*mask.z);
-      soil *= 1.0 - 0.32*moss;
-      aerialZones = vec2(soil, (1.0-soil)*moss);
-    }
-    float shade = max(mask.x, smoothstep(0.08, 0.57, crown));
-    float drift = 0.66 * drift9 + 0.34 * mask.w;
-    float grove = smoothstep(0.24, 0.46, shade + 0.55 * (drift - 0.5));
-    float damp = smoothstep(0.49, 0.70, drift + 0.30 * mask.y + 0.42 * mask.z);
-    return mix(vec2(grove * (1.0 - damp), max(grove, 0.65 * shade) * damp), aerialZones, uDayAerial);
+    float shade = 0.60*mask.x + 0.40*crown;
+    float edge = 0.55*(drift9-0.5) + 0.38*(fine-0.5);
+    float soil = 0.52*smoothstep(0.18,0.90,shade + edge*smoothstep(0.0,0.24,shade));
+    float wet = 0.88*drift9 + 0.12*mask.w + 0.09*(fine-0.5) + 0.06*shade;
+    float moss = smoothstep(0.53,0.75,wet + 0.30*mask.y + 0.42*mask.z);
+    return vec2(soil, (1.0-soil)*moss);
   }
 `;
 
@@ -420,7 +431,14 @@ function bankSedges(terrain,courses,blocked) {
 // upstream cliff. The waterline on tall hills can lie well inside metric 0.
 function buildRevetment(terrain, scene) {
   const crossings = [], faces = [terrain];
+  // Both revetment and scattered bank rocks use the shared rock material.
   const stone = rockMaterial();
+  const compileRock = stone.onBeforeCompile, rockKey = stone.customProgramCacheKey.bind(stone);
+  stone.onBeforeCompile = function(sh, renderer) {
+    compileRock.call(this, sh, renderer);
+    sh.fragmentShader = sh.fragmentShader.replace('0.35*soaked', '0.25*soaked');
+  };
+  stone.customProgramCacheKey = () => rockKey() + '|wetBank25';
   scene.updateMatrixWorld(true);
   scene.traverse(o => {
     const {walkBridge,walkArch} = o.userData;
@@ -782,7 +800,7 @@ export function buildTerrain() {
       .replace('#include <common>', '#include <common>\nattribute vec4 aMask; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMask = aMask; wpW = (modelMatrix * vec4(transformed, 1.0)).xyz; wnW = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uSlab, uSlabN, uMud, uTurf, uTurfN, uCanopy; uniform float uTSnow, uDayAerial; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uSlab, uSlabN, uMud, uTurf, uTurfN, uCanopy; uniform bool uGroundDay; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
         // rain: only the stone paths take a sheen / mirror; grass and soil just darken (pbr.js multiplies its wet sheen by this)
         + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + GARDEN_PATH + SHOULDER_GLSL + WELL_GLSL + XX_GLSL + FLOOR_GLSL)
       .replace('#include <map_fragment>', `
@@ -795,7 +813,8 @@ export function buildTerrain() {
         vec3 litC = mix(texture2D(uLit, tw * 0.42, mb*0.32).rgb, texture2D(uLit, mat2(0.6, -0.8, 0.8, 0.6) * tw * 0.35, mb*0.32).rgb, at);
         vec3 mudC = texture2D(uMud, mat2(0.8, -0.6, 0.6, 0.8) * tw * 0.38, mb*0.32).rgb;
         vec2 cuv = (tw + vec2(${W / 2}.0, ${D / 2}.0)) / vec2(${W}.0, ${D}.0);
-        vec2 coverField = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? texture2D(uCanopy, cuv).rg : vec2(0.0);
+        vec4 groundCover = texture2D(uCanopy,cuv);
+        vec2 coverField = groundCover.rg;
 
         float n9 = wtNoise(tw/9.0+7.0), n23 = vMask.w;
         float mN = 0.48*n9+0.32*n23+0.20*wtNoise(tw*1.6);
@@ -827,35 +846,38 @@ export function buildTerrain() {
         earth = mix(earth,vec3(0.155,0.126,0.067),0.73*leaves);
         float macro = 0.92 + 0.16 * smoothstep(0.30,0.70,0.55*at+0.45*n23);
         lawn *= mix(vec3(0.88,1.0,1.15),vec3(1.13,1.0,0.85),smoothstep(0.25,0.75,n9));
-        vec3 loam = vec3(0.056,0.050,0.031) * (0.66 + 0.34*litter + 0.15*leaves);
-        earth = mix(earth,loam,uDayAerial);
-        lawn = grassChroma(lawn) * mix(vec3(1.0),vec3(0.79,0.95,0.67),uDayAerial);
-        vec3 dampGrass = mix(velvet,lawn*mossTint*(0.91+0.18*mottling),uDayAerial);
+        earth = mix(earth, vec3(0.090,0.065,0.036)*litter, 0.50);
+        if (uGroundDay) {
+          lawn = mix(lawn, vec3(dot(lawn, vec3(0.2126,0.7152,0.0722))), 0.14);
+          earth *= 1.12;
+        }
+        vec3 dampGrass = mix(velvet*1.45,lawn*vec3(0.78,0.91,0.80),0.65);
         vec3 g = lawn * (1.0-zones.x-zones.y) + earth * zones.x + dampGrass * zones.y;
-        // Keep the brighter turf in the midtones under aerial exposure.
-        g *= mix(vec3(1.0), vec3(0.80,0.86,0.72), uDayAerial);
         vec2 wallD = abs(tw) - vec2(${L.bounds.x[1]}.0, ${L.bounds.z[1]}.0);
-        float pixelM = max(length(dFdx(tw)),length(dFdy(tw)));
         float boundary = max(wallD.x,wallD.y);
         float fieldK = smoothstep(9.0,12.0,boundary);
         if (fieldK > 0.0) {
           vec3 marginGrass = g;
           vec2 farm = mat2(0.985,0.174,-0.174,0.985) * tw;
           farm += vec2(3.2*sin(farm.y*0.035), 2.7*sin(farm.x*0.029));
-          float row = floor(farm.y / 29.0);
-          float span = 23.0 + 15.0 * wtHash(vec2(row,3.1));
-          vec2 cell = vec2(farm.x / span + wtHash(vec2(row,9.2)), farm.y / 29.0);
-          vec2 id = floor(cell), edgeM = (0.5 - abs(fract(cell)-0.5)) * vec2(span,29.0);
-          float crop = wtHash(id+3.7), angle = (wtHash(id+8.9)-0.5)*0.64;
-          vec3 plot = crop < 0.38 ? vec3(${wheat.toArray()}) : crop < 0.67 ? vec3(${fallow.toArray()}) : vec3(${greens.toArray()});
-          float furrow = sin(4.6 * dot(farm,vec2(cos(angle),sin(angle))));
-          plot *= 0.86 + 0.28*wtHash(id+1.7) + 0.08*furrow*(1.0-smoothstep(0.22,0.76,pixelM));
-          float woods = 1.0 - smoothstep(0.046,0.116,vColor.g);
-          plot = mix(plot, vColor.rgb, woods);
-          float aa = max(0.08,pixelM*0.54);
-          float ridge = 1.0-smoothstep(0.42-aa,0.42+aa,min(edgeM.x,edgeM.y));
-          g = mix(plot*0.90,vec3(0.060,0.041,0.024),ridge*min(1.0,0.68/aa));
-          g = mix(marginGrass,mix(g,vColor.rgb,smoothstep(4.0,14.0,pixelM)),fieldK);
+          farm += 2.4*(vec2(wtNoise(tw/6.0),wtNoise(tw/7.0+17.0))-0.5);
+          vec2 scaleM = vec2(32.0,29.0);
+          vec2 cell = farm/scaleM-0.5;
+          vec2 id = floor(cell);
+          float halfBand = mix(0.75,1.5,wtNoise(tw/13.0));
+          vec2 blendK = smoothstep(vec2(-halfBand),vec2(halfBand),(fract(cell)-0.5)*scaleM);
+          vec3 plot = vec3(0.0);
+          for (int j=0; j<2; j++) for (int i=0; i<2; i++) {
+            vec2 key = id+vec2(float(i),float(j));
+            float crop = wtHash(key+3.7);
+            vec3 tint = crop < 0.38 ? vec3(0.110,0.120,0.086) :
+                        crop < 0.67 ? vec3(0.119,0.108,0.089) : vec3(0.090,0.106,0.082);
+            vec2 w = mix(1.0-blendK,blendK,vec2(float(i),float(j)));
+            plot += tint*w.x*w.y;
+          }
+          float woods = 1.0-smoothstep(0.046,0.116,vColor.g);
+          plot = mix(plot,vec3(0.077,0.089,0.073),woods);
+          g = mix(marginGrass,plot*(0.96+0.08*n9),fieldK);
         }
         // trodden earth beside the paths; dirt roads outside the wall (through the main gate, and along the south wall)
         float rdA = (wpW.z > ${L.bounds.z[1]}.0 - 1.0) ? 1.0 - smoothstep(1.6, 3.0, abs(wpW.x - 4.0 * sin(wpW.z * 0.013))) : 0.0;
@@ -893,7 +915,7 @@ export function buildTerrain() {
         float pJoint = 0.0, pEdge = 1.0;
         if (paveK > 0.0) {
           vec3 stone = paveStone(tw, pSd, pJoint, pEdge);
-          g = mix(g, stone, paveK);
+          g = mix(g, stone * (uGroundDay ? 0.93 : 1.0), paveK);
           pathK = max(pathK, paveK);
         }
         // 潇湘馆: moss carpet with a winding pebble path (the slab path of layout.json stops at its wall)
@@ -910,7 +932,7 @@ export function buildTerrain() {
           vPebK = 1.0 - smoothstep(0.5, 0.58, pd);
           vec3 peb = xxPebbles(tw);
           peb = mix(peb, mossC, smoothstep(0.38, 0.56, pd) * 0.7);                         // moss creeping in from the edges
-          g = mix(1.5 * mossC * mix(1.0, 0.8, under), peb, vPebK);
+          g = mix(1.5 * mossC * mix(1.0, 1.09, under), peb, vPebK);
           pathK = 0.0;
         }
         g = mix(g, velvet, smoothstep(0.03,0.48,vMask.z+0.12*(mottling-0.5)) * (1.0-paveK) * (1.0 - vMossK) * (1.0-pathK)*(1.0-trod));
@@ -922,7 +944,7 @@ export function buildTerrain() {
         float wallMoss = (1.0-smoothstep(1.1,1.8,abs(boundary)+0.32*(mottling-0.5)))
                        *(1.0-max(pathK,road));
         g = mix(g,velvet*(0.64+0.49*mudGrain),wallMoss*(1.0-northVelvet));
-        g *= mix(0.55 * macro * (1.0 - 0.12 * under), 1.0, pathK);
+        g *= mix(0.55 * macro * (1.0 - (uGroundDay ? 0.02 : 0.12) * under), 1.0, pathK);
 
         // Grass overhang above the damp soil cut, including the dark root shadow.
         float fleck = wtNoise(tw*6.4) - 0.5;
@@ -947,11 +969,19 @@ export function buildTerrain() {
         vec3 vergeC = mix(cutSoil,sod,smoothstep(-0.05,0.09,lip)*(1.0-exposed));
         vergeC *= 0.68+0.32*smoothstep(0.0,0.07,abs(lip+0.022));
         g = mix(g,vergeC,shoreK*(1.0-pathK)*(1.0-paveK));
-        float worn = shoulder*(1.0-pathK)*(1.0-vMossK)*(1.0-paveK)*(1.0-shoreK)*(1.0-0.8*coverField.g);
-        g = mix(g,beaten*(0.42+0.12*fleck),worn*(0.66+0.38*fleck));
-        g *= 0.81 * (1.0 - 0.35 * wetLine);
+        vec2 soilStep = vec2(0.43)/gridM;
+        float stoneEdge = max(max(texture2D(uCanopy,cuv+vec2(soilStep.x,0.0)).b,
+                                  texture2D(uCanopy,cuv-vec2(soilStep.x,0.0)).b),
+                              max(texture2D(uCanopy,cuv+vec2(0.0,soilStep.y)).b,
+                                  texture2D(uCanopy,cuv-vec2(0.0,soilStep.y)).b));
         float organic = (1.0-fieldK)*(1.0-max(max(pathK,paveK),max(road,vPebK)));
-        g *= mix(1.0,0.75,organic);
+        float bareK = organic*(1.0-vMossK)*(1.0-shoreK);
+        g = mix(g,beaten*0.54,max(shoulder,stoneEdge)*bareK);
+        vec3 rootSoil = vec3(0.109,0.094,0.073)*(0.80+0.20*litter+0.09*fleck);
+        rootSoil = mix(rootSoil,vec3(0.166,0.125,0.073),0.64*leaves);
+        g = mix(g,rootSoil,groundCover.a*bareK);
+        g *= 0.81 * (1.0 - 0.25 * wetLine);
+        g *= mix(1.0, uGroundDay ? mix(0.93,1.0,under) : 0.93, organic);
         // snow (第四十九回): settles on up-facing ground, thinner on paths and under the trees, with soft drifts
         float sv = wtNoise(tw * 0.05) * 0.5 + wtNoise(tw * 0.35 + 3.0) * 0.3 + wtNoise(tw * 2.1) * 0.2;
         float snowK = uTSnow * smoothstep(0.5, 0.85, wnW.y);

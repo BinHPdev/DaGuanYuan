@@ -26,7 +26,7 @@ import L from './layout.json';
 import { groundUniforms, buildTerrain, heightAt, GROUND } from './terrain.js';
 import { buildWater } from './water.js';
 import { registerFlats, buildPlaces, flora, props, labels, collectColliders } from './places.js';
-import { buildFlora, setSeason } from './flora.js';
+import { buildFlora, floraUniforms, setSeason } from './flora.js';
 import { FIGURES, placeProps } from './props.js';
 import { interiorViews, placeInteriorModels, setInteriorLight } from './interiors.js';
 import { animatedTextures } from './places.js';
@@ -81,6 +81,9 @@ camera.position.set(115, 150, 255);
 // PMREM of the same (sun-clipped, re-levelled) HDRI lights every PBR material.
 const skySys = createSky(renderer);
 const sky = skySys.mesh;
+// Soften only the visible daylight cloud detail, keeping the HDR lighting intact.
+sky.material.fragmentShader = sky.material.fragmentShader.replace(
+  '1.25 * detail * (l - broad)', '0.28 * detail * (l - broad)');
 for (const id of Object.values(HDRI)) skySys.preload(id); // all four skies decode in the background
 scene.add(sky);
 // barely-there fill only: the sky light comes from the HDRI now
@@ -159,7 +162,22 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
 // The point-light loop is unrolled. Skip the physical BRDF outside each lamp’s finite range.
 THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(
   'RE_Direct( directLight,', 'if (directLight.visible) RE_Direct( directLight,');
-scene.fog = makeFog('#cfd8d6', 0.0016, 9, 45);
+// A zero height scale selects homogeneous daylight haze. Other weather
+// keeps the vertical profile installed by atmosphere.js.
+THREE.ShaderChunk.fog_fragment = `
+#ifdef USE_FOG
+  if (mod(fogNear, 1000.0) == 0.0) {
+    float rayLength = distance(cameraPosition, vFogW);
+    float path = max(rayLength - floor(fogNear / 1000.0), 0.0);
+    float beyond = max(rayLength - 460.0, 0.0);
+    float opticalDepth = fogFar * path + 0.0012 * beyond * smoothstep(0.0, 180.0, beyond);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-opticalDepth));
+  } else {
+    ${THREE.ShaderChunk.fog_fragment}
+  }
+#endif
+`;
+scene.fog = makeFog('#cfd8d6', 0.000035, 0, 45);
 // distant silhouettes (府邸屋脊 / tree line / 西山) between the garden wall and the sky
 const backdrop = measureBuild('backdrop', () => buildBackdrop(scene.fog));
 scene.add(backdrop);
@@ -173,8 +191,8 @@ const TIMES = [
   // fogS: clear-air distance before the fog starts; bd: haze per metre for the distant layers (backdrop.js);
   // env: environment (sky) light multiplier; fill: an extra cool sky fill [colour, intensity] for the shadows
   // Keep ground bounce at its previous energy while increasing direct daylight.
-  { name: '昼', hdri: 'day', elev: 38, az: 40, sun: '#fff8ef', int: 9.8, bounceInt: 7.7, sky: 0.30, exp: 1.10, sat: 0.40, haze: 0.85, ground: '#5d5f63', cloud: 0.5,
-    fogD: 0.0016, fogH: 9, fogS: 45, bd: 0.0012, env: 1.0, fill: ['#a8adb4', 0.16, '#636568'], water: ['#1c2a22', '#34483c'], grade: { sat: 0.96, vig: 0.085, grain: 0.02 } },
+  { name: '昼', hdri: 'day', elev: 38, az: 40, sun: '#fff8ef', int: 9.8, bounceInt: 7.7, sky: 0.30, exp: 1.10, sat: 0.17, haze: 0.85, ground: '#5d5f63', cloud: 0.5,
+    fogD: 0.000035, fogH: 0, fogS: 45, bd: 0.0012, env: 1.0, fill: ['#a8adb4', 0.16, '#636568'], water: ['#1c2a22', '#34483c'], grade: { sat: 0.96, vig: 0.085, grain: 0.02 } },
   { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffbf8f', int: 5.4, sky: 0.15, exp: 2.95, sat: 0.62, haze: 0.14, ground: '#5e5548', cloud: 0.6,
     fogD: 0.0010, fogH: 9, fogS: 155, bd: 0.0012, env: 0.48, fill: ['#928d87', 0.17], wk: 0.25,
     water: ['#252d31', '#444c4c'], grade: { sat: 0.95, vig: 0.13, grain: 0.02 } },
@@ -195,16 +213,14 @@ let timeIdx = 0, skyReady = null;
 let bloomPass = null, gradePass = null;
 let reflectionDirty = true;
 const water = measureBuild('water', () => buildWater(new THREE.Vector3(0, 1, 0)));
-// Clear colour identifies empty mirror pixels. Water shading lives in water.js.
-const dayMirror = new THREE.Color('#aab4c0');
-water.material.uniforms.uDayMirror.value = dayMirror;
+// Daylight mirror clears directly to the pond's diffuse sky radiance.
+const dayMirror = water.material.uniforms.uDayMirror.value;
 water.material.uniforms.uWaterCanopy = groundUniforms.uCanopy;
-water.material.uniforms.uDayAerial = groundUniforms.uDayAerial;
 const sunDir = new THREE.Vector3(0, 1, 0);
 const _c = new THREE.Color(), _c2 = new THREE.Color();
 const dot3 = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-// sky colours for the water's high-camera fallback (see updateWaterFallback)
-const waterSky = { hor: new THREE.Color(), zen: new THREE.Color(), ok: false, base: [new THREE.Color(), new THREE.Color()] };
+// Sky colours shared by the water shader and diagnostics.
+const waterSky = { hor: new THREE.Color(), zen: new THREE.Color(), ok: false };
 function applyTime(i) {
   reflectionDirty = true;
   const t = TIMES[i];
@@ -237,14 +253,16 @@ function applyTime(i) {
     reflectionDirty = true; // discard any reflection captured before the HDRI finished loading
     // Keep the distant plain and skyline tied to the dome, independently of local scattering.
     const fogC = st.horizon.clone();
+    if (i === 0) fogC.setRGB(0.465, 0.485, 0.505);
     // 元宵: the lamp smoke over the garden takes a faint warm glow
     if (t.yuanxiao) fogC.lerp(_c2.setRGB(1.0, 0.55, 0.3).multiplyScalar(dot3(fogC) * 1.4), 0.45);
     backdrop.userData.uniforms.uFog.value.copy(fogC);
-    if (i === 0) scene.fog.color.setRGB(0.21, 0.255, 0.32);
-    else scene.fog.color.copy(fogC);
+    scene.fog.color.copy(fogC);
+    // Keep the dome and reflected horizon unchanged. Cool only the air over the garden.
+    if (i === 0) scene.fog.color.setRGB(0.383, 0.418, 0.425);
     skySys.setLook({ ...look, fog: fogC, ground: fogC.clone().multiplyScalar(i === 1 ? 1 : 0.92) });
     if (i === 0) {
-      waterSky.hor.copy(dayMirror);
+      waterSky.hor.copy(fogC);
       waterSky.zen.setRGB(0.39, 0.46, 0.53);
     } else {
       waterSky.hor.copy(st.horizon);
@@ -266,6 +284,7 @@ function applyTime(i) {
   // the water's sun glint has a fixed strength: point it away when there is no sun (overcast / night)
   water.material.uniforms.uSun.value.copy(t.night || t.rain ? new THREE.Vector3(0, -1, 0) : dir);
   water.material.uniforms.uSky.value.set(t.night ? '#1a2131' : t.rain ? '#3a4148' : i === 1 ? '#c9a58c' : '#a9bcc6');
+  groundUniforms.uGroundDay.value = i === 0;
   water.material.uniforms.uDayWater.value = i === 0;
   water.material.uniforms.uDuskWater.value = i === 1;
   water.material.uniforms.uRain.value = t.rain ? 1 : 0;
@@ -312,32 +331,9 @@ function applyTime(i) {
   $('b-time').textContent = '时辰：' + t.name;
   updateShadowFrustum(true);
   if (bloomPass) { bloomPass.enabled = !!(t.night || t.rain); bloomPass.strength = t.yuanxiao ? 0.55 : t.rain ? 0.25 : 0.3; bloomPass.threshold = t.yuanxiao ? 0.95 : t.rain ? 2.4 : 1.5; bloomPass.radius = 0.45; }
-  waterSky.base[0].set(t.water[0]); waterSky.base[1].set(t.water[1]);
   sunFar.shadow.needsUpdate = true;
 }
 
-// ---------------------------------------------------------------- water from above
-// The planar mirror is only rendered below 28 m. Above that (and partly already from a pavilion-roof
-// height) the pond would show only its near-black body colour; real water seen from the air mirrors
-// the sky. By day / dusk the body colours are pulled toward the HDRI horizon colour (grey-blue-green).
-// If water.js exposes its own sky uniforms (uSkyZenith / uSkyHorizon) it handles this itself.
-const _wd = new THREE.Color(), _ws = new THREE.Color();
-const WATER_FB = [0.3, 0.38]; // fraction of the horizon radiance the deep / shallow body shows from above
-function updateWaterFallback() {
-  const u = water.material.uniforms, t = TIMES[timeIdx];
-  if (u.uSkyZenith || !waterSky.ok || t.night || t.rain || t.snow) return;
-  const h = camera.position.y - Math.max(heightAt(camera.position.x, camera.position.z), 0);
-  const k = (0.3 + 0.7 * THREE.MathUtils.smoothstep(h, 10, 70)) * (t.wk ?? 1);
-  const H = waterSky.hor.toArray(), tea = [0.054, 0.0504, 0.0252]; // shader tea × 0.6 at lvl 1.2
-  // targets for the shader's deep / mid colours, solved back through its mix(u, tea, 0.6) * 0.2 / 0.26
-  _wd.setRGB(...[0.8, 1.0, 0.98].map((m, i) => Math.max(0, (H[i] * WATER_FB[0] * m / 0.2 - tea[i]) / 0.4)));
-  _ws.setRGB(...[0.85, 1.0, 0.9].map((m, i) => Math.max(0, (H[i] * WATER_FB[1] * m / 0.26 - tea[i]) / 0.4)));
-  // keep the shader's brightness level (lvl = lum(uShallow) / 0.21, capped 1.2) at the top, so the bed and
-  // the tea tint do not sink when the colours change
-  const ls = dot3(_ws); if (ls < 0.26) _ws.multiplyScalar(0.26 / Math.max(ls, 1e-4));
-  u.uDeep.value.copy(waterSky.base[0]).lerp(_wd, k);
-  u.uShallow.value.copy(waterSky.base[1]).lerp(_ws, k);
-}
 
 // ---------------------------------------------------------------- camera-following sun shadow
 // An orthographic shadow box around the part of the ground the camera is looking at: small (sharp
@@ -401,7 +397,7 @@ terrain.material.onBeforeCompile = function (sh, renderer) {
     .replace('#include <opaque_fragment>', `
       float outerField = (uCityDay || uCityDusk) ? smoothstep(25.0, 75.0, max(abs(wpW.x)-180.0, abs(wpW.z)-150.0)) : 0.0;
       float fieldShade = clamp(dot(outgoingLight, vec3(0.21,0.72,0.07)), 0.0, 0.25);
-      outgoingLight = mix(outgoingLight, vec3(0.042,0.059,0.039) * (0.84 + fieldShade), outerField);
+      outgoingLight = mix(outgoingLight, vec3(0.050,0.057,0.046) * (0.84 + fieldShade), outerField);
       #include <opaque_fragment>`)
     .replace('#include <fog_fragment>', `
       #include <fog_fragment>
@@ -756,7 +752,7 @@ applyTime(0);
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.target.set(0, 0, 0);
 orbit.enableDamping = true;
-orbit.maxPolarAngle = Math.PI * 0.47;
+orbit.maxPolarAngle = Math.PI * 0.60; // allow upward views from the water
 orbit.minDistance = 8; orbit.maxDistance = 700;
 orbit.update();
 
@@ -887,7 +883,7 @@ function setWalkPose(x, y, z, lookX, lookY, lookZ) {
   leaveGallery();
   guide.stop();
   if (mode !== 'walk') setMode('walk', false);
-  camera.fov = 46;
+  camera.fov = 40;
   camera.updateProjectionMatrix();
   stopInput();
   flight = null;
@@ -915,7 +911,7 @@ function enterPlace(p, close = false) {
     const spot = walkMap.nearest(p.x + c*x + s*z, p.z - s*x + c*z);
     if (spot) {
       setWalkPose(spot.x, spot.y + EYE, spot.z, p.x + c*tx + s*tz, spot.y + h, p.z - s*tx + c*tz);
-      camera.fov = 46;
+      camera.fov = 40;
       camera.updateProjectionMatrix();
       return;
     }
@@ -945,7 +941,7 @@ function setMode(m, land = true) {
     clearInterval(autoplay); autoplay = null; $('t-play').textContent = '自动';
   }
   mode = m;
-  camera.fov = m === 'walk' ? 46 : 38;
+  camera.fov = m === 'walk' ? 40 : 38;
   camera.near = m === 'walk' ? 0.1 : 0.3;
   camera.updateProjectionMatrix();
   $('b-orbit').setAttribute('aria-pressed', m === 'orbit');
@@ -1229,7 +1225,7 @@ mm.addEventListener('click', (e) => {
 // 高: multisampled render + ground-truth AO + bloom for lanterns at night; 中: plain render.
 // The main pass also writes a depth texture: GTAO reads it (normals reconstructed from depth) instead
 // of re-rendering the whole 5M-triangle scene into its own normal/depth G-buffer, and runs at half res.
-const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 2 }); // 2× MSAA: 4× cost ~25% of the frame for little visible gain
+const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
 rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height);
 const composer = new EffectComposer(renderer, rt);
 composer.addPass(new RenderPass(scene, camera));
@@ -1273,32 +1269,27 @@ const outputPass=new OutputPass();
 composer.addPass(outputPass);
 // Final grade (display space): a gentle S-curve, warm highlights / cool shadows, a faint vignette and
 // fine grain. No chromatic aberration (it reads as a cheap lens filter, not a camera).
-// Input, eye-level value and tangent, aerial value and tangent. Blending
-// Hermite data also blends derivatives, including between camera heights.
+// AgX output, graded luminance and shared derivative at each knot.
 const dayKnots = [
-  [0.000, 0.000, 1.47, 0.000, 1.86],
-  [0.070, 0.091, 0.82, 0.118, 1.12],
-  [0.150, 0.154, 0.86, 0.206, 1.06],
-  [0.300, 0.298, 1.10, 0.366, 1.06],
-  [0.400, 0.408, 0.96, 0.464, 0.86],
-  [0.500, 0.486, 0.78, 0.526, 0.65],
-  [0.525, 0.509, 1.12, 0.544, 0.85],
-  [0.545, 0.536, 1.57, 0.562, 1.17],
-  [0.690, 0.764, 1.57, 0.773, 1.54],
-  [0.720, 0.798, 0.73, 0.802, 0.71],
-  [1.000, 1.000, 0.79, 1.000, 0.79]
+  [0.00, 0.000, 1.35],
+  [0.12, 0.142, 1.03],
+  [0.28, 0.309, 1.04],
+  [0.37, 0.402, 0.81],
+  [0.49, 0.465, 0.67],
+  [0.59, 0.532, 1.06],
+  [0.69, 0.752, 1.95],
+  [0.75, 0.848, 1.13],
+  [1.00, 1.000, 0.22]
 ];
-const daySegments = dayKnots.slice(1).map(([x, y, m, air, slope], i) => {
-  const [x0, y0, m0, air0, slope0] = dayKnots[i];
-  const eye = [y0, m0, y, m].map(v => v.toFixed(3));
-  const high = [air0, slope0, air, slope].map(v => v.toFixed(3));
-  return `if (x <= ${x.toFixed(3)}) return hermiteDay(x - ${x0.toFixed(3)}, ${(x - x0).toFixed(3)},
-    mix(vec4(${eye}), vec4(${high}), uAerial));`;
+const daySegments = dayKnots.slice(1).map(([x, y, m], i) => {
+  const [x0, y0, m0] = dayKnots[i];
+  const knots = [y0, m0, y, m].map(v => v.toFixed(3));
+  return `if (x <= ${x.toFixed(3)}) return hermiteDay(x - ${x0.toFixed(3)}, ${(x - x0).toFixed(3)}, vec4(${knots}));`;
 }).join('\n');
 gradePass = new ShaderPass({
-  uniforms: { uAerial: { value: 0 }, uDay: { value: false }, uDusk: { value: false }, uRain: { value: false }, tDiffuse: { value: null }, uSat: { value: 1.0 }, uSatLo: { value: 1.0 }, uRedKeep: { value: 0.0 }, uCool: { value: 0.0 }, uContrast: { value: 0.18 }, uToe: { value: 0.05 }, uVig: { value: 0.1 }, uWarm: { value: 0.025 }, uGrain: { value: 0.015 }, uCA: { value: 0.0 }, uT: { value: 0 } },
+  uniforms: { uDay: { value: false }, uDusk: { value: false }, uRain: { value: false }, tDiffuse: { value: null }, uSat: { value: 1.0 }, uSatLo: { value: 1.0 }, uRedKeep: { value: 0.0 }, uCool: { value: 0.0 }, uContrast: { value: 0.18 }, uToe: { value: 0.05 }, uVig: { value: 0.1 }, uWarm: { value: 0.025 }, uGrain: { value: 0.015 }, uCA: { value: 0.0 }, uT: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform bool uDay, uDusk, uRain; uniform float uAerial, uSat, uSatLo, uRedKeep, uCool, uContrast, uToe, uVig, uWarm, uGrain, uCA, uT; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform bool uDay, uDusk, uRain; uniform float uSat, uSatLo, uRedKeep, uCool, uContrast, uToe, uVig, uWarm, uGrain, uCA, uT; varying vec2 vUv;
     float gh(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     float hermiteDay(float dx, float h, vec4 k) {
       float t = dx / h;
@@ -1317,7 +1308,6 @@ gradePass = new ShaderPass({
       // lamp-lit highlights keep their colour, and red hues (朱红 lacquer, lantern gauze) are protected
       float redness = smoothstep(0.1, 0.35, (c.r - max(c.g, c.b)) / max(c.r, 1e-3));
       float sk = uSat * mix(mix(uSatLo, 1.0, smoothstep(0.35, 0.85, l)), 1.0, redness * uRedKeep);
-      if (uDay) sk *= mix(1.0, 0.94, uAerial);
       if (uDusk) {
         float foliage = smoothstep(0.02, 0.12, c.g - c.b) * (1.0 - smoothstep(0.04, 0.19, c.r - c.g));
         // Yellow to yellow-green, with soft shoulders toward orange and green.
@@ -1333,7 +1323,7 @@ gradePass = new ShaderPass({
         float value = dayTone(y) * (1.0 - uVig * smoothstep(0.25, 0.85, e * 2.2));
         float noiseDay = gh(vUv * vec2(1931.0, 1213.0) + fract(uT) * 91.7) - 0.5;
         value += noiseDay * uGrain * (1.2-y) * min(1.0, min(y/0.15, (1.0-y)/0.06));
-        c += (c-y) * (0.10*(1.0-uAerial));
+        c += (c-y) * 0.05;
         c *= y > 0.0 ? value/y : 0.0;
         float blue = smoothstep(0.0, 0.055, c.b-c.r) * (1.0-smoothstep(0.15, 0.25, y));
         vec3 chroma = (c-value) * (1.0-0.26*blue);
@@ -1369,10 +1359,13 @@ gradePass = new ShaderPass({
     }`,
 });
 composer.addPass(gradePass);
-// Planar reflection of the garden in the pond and streams (0.6× resolution, high quality only). In the
+// Planar reflection of the garden in the pond and streams (60% per axis). In the
 // rain the same texture is handed to the wet paving (PBR.wetRefl, if pbr.js provides it).
 const reflectionScale = 0.6;
 const reflector = new Reflector(new THREE.PlaneGeometry(1, 1), { textureWidth: Math.round(innerWidth * reflectionScale), textureHeight: Math.round(innerHeight * reflectionScale), clipBias: 0.02, multisample: 2 });
+Object.assign(reflector.getRenderTarget().texture, {
+  minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
+});
 reflector.rotateX(-Math.PI / 2); reflector.position.y = 0.02; reflector.updateMatrixWorld();
 water.material.uniforms.uRefl.value = reflector.getRenderTarget().texture;
 const reflInv = new THREE.Matrix4().copy(reflector.matrixWorld).invert();
@@ -1461,11 +1454,11 @@ function waterInView() {
   waterView.copy(_pv);
   _frus.setFromProjectionMatrix(_pv);
   for (const { box, points } of waterPatches.values()) {
-    if (!_frus.intersectsBox(box) || box.distanceToPoint(camera.position) > 260) continue;
+    if (!_frus.intersectsBox(box)) continue;
     for (const p of points) {
       if (!_frus.containsPoint(p)) continue;
       const distance = p.distanceTo(camera.position);
-      if (distance < 260 && clearWaterRay(p, distance)) return waterVisible = true;
+      if (clearWaterRay(p, distance)) return waterVisible = true;
     }
   }
   return waterVisible = false;
@@ -1477,43 +1470,38 @@ const reflLast = { p: new THREE.Vector3(1e9, 0, 0), q: new THREE.Quaternion(), n
 const mirrorOmit = floraGroup.children.filter(o => /(^outer|-far$|-flower$|^petals$)/.test(o.name));
 const mirrorBounds = new THREE.Sphere();
 function renderReflection() {
-  // 元宵: the lamp strings mirror in the pond even from a pavilion-roof / low-flight height
   const camH = camera.position.y - Math.max(heightAt(camera.position.x, camera.position.z), 0);
-  const low = camH < (TIMES[timeIdx].yuanxiao ? 60 : 28);
   const wr = PBR.wetRefl;
-  const wetOn = !!(wr && low && TIMES[timeIdx].rain);
+  const wetOn = !!(wr && TIMES[timeIdx].rain);
   if (wr) wr.k.value = 0; // wet materials must not sample the target being rendered (GL feedback loop); set again below
   // Re-evaluate immediately on a station jump or turn. Otherwise reuse the
   // projection: reflections are sampled in world space, not screen space.
   const shift = camera.position.distanceToSquared(reflLast.p);
   const turn = camera.quaternion.angleTo(reflLast.q);
   const changed = timeIdx !== reflLast.time || camera.fov !== reflLast.fov || reflectionDirty;
-  const need = low && water.visible && waterInView();
+  const need = water.visible && waterInView();
   water.material.uniforms.uReflK.value = need ? 1 : 0;
   if (!need) { reflLast.time = null; return; }
   const stable = shift < 1e-6 && turn < 1e-5;
   const night = TIMES[timeIdx].night;
   // Ignore transient actor shadow updates. Capture jumps immediately and walk every other frame.
   const jump = shift > 1 || turn > 0.12;
-  // The high festival mirror contains mainly static lamp strings and halls.
-  // Reuse it until the pose, projection, lighting or render target changes.
-  const animateMirror = night && camH < 28;
-  const interval = stable ? (animateMirror ? 16 : Infinity) : jump ? 1 : 2;
-  if (!changed && ++reflLast.n < interval) {
+  const now = performance.now();
+  const refreshNight = night && camH >= 28 && now - reflLast.at >= 2000;
+  const interval = stable ? (night && camH < 28 ? 16 : Infinity) : jump ? 1 : 2;
+  if (!changed && !refreshNight && ++reflLast.n < interval) {
     if (wr && wr.tex.value) wr.k.value = wetOn ? 1 : 0;
     return;
   }
   reflectionDirty = false;
-  reflLast.n=0;
+  reflLast.n = 0; reflLast.at = now;
   reflLast.time=timeIdx; reflLast.fov=camera.fov;
   reflLast.p.copy(camera.position); reflLast.q.copy(camera.quaternion);
   // the mirror skips what is invisible or sub-pixel in it: grass blades, rain / snow particles, the dome
   // (the fog colour stands in for the sky). Lanterns and lit windows stay — they are what reflects at night.
-  // from above 28 m (元宵 only) the dark night trees and bank stones are left out too: what has to
-  // mirror there is the lamps and the lit halls
-  const hide = [water, grassRef, rain, snowfall, sky, backdrop, ...(camH >= 28 ? [floraGroup, bankRocks] : [])].filter((o) => o && o.visible);
+  const hide = [water, grassRef, rain, snowfall, sky, backdrop].filter(o => o?.visible);
   if (camH < 28) for (const o of mirrorOmit) if (o.visible) hide.push(o);
-  for (const o of batched.children) {
+  if (camH < 28) for (const o of batched.children) {
     if (!o.visible || !o.isMesh || o.isInstancedMesh) continue;
     if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
     mirrorBounds.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
@@ -1565,6 +1553,41 @@ function setQuality(q) {
 $('b-quality').onclick=()=>setQuality(({mid:'high',high:'ultra',ultra:'mid'})[quality]);
 $('quality').onchange=e=>setQuality(e.target.value);
 $('b-settings').onclick=()=>{stopInput();settings.showModal()};
+
+const photoMods = import.meta.glob('./photo/index.js');
+const loadPhoto = () => photoMods['./photo/index.js']?.();
+let photoPaused = false, photoApi = null;
+const photoCtx = {
+  scene, camera, renderer, TIMES,
+  get timeIdx(){ return timeIdx; },
+  exposure: () => renderer.toneMappingExposure,
+  floraUniforms,
+  setPaused(v){ photoPaused = v; },
+  sunDir: () => sunDir.clone(),
+  hdriId: () => HDRI[TIMES[timeIdx].hdri],
+  onExit(){ photoPaused = false; },
+  get grade(){ return gradePass.uniforms; }, get median(){ return frameStats().p50; },
+  backdrop, walkMap, get rain(){ return rain; }, get snowfall(){ return snowfall; }
+};
+// photo/index.js exports bindPhoto(ctx) -> { enter(opts), exit, renderStill, state, pose }
+async function photoLoad() {
+  const m = await loadPhoto();
+  if (m) photoApi = m.bindPhoto(photoCtx);
+  return photoApi;
+}
+async function enterPrintMode() {
+  const photo = await photoLoad();
+  if (photo) await photo.enter({ samples: +query.get('samples') || 128, size: query.get('size') });
+}
+const printButton = document.createElement('button');
+printButton.textContent = '光追出片';
+printButton.hidden = !photoMods['./photo/index.js'];
+printButton.onclick = () => {
+  settings.close();
+  return enterPrintMode();
+};
+$('quality').closest('label').after(printButton);
+
 $('return-garden').onclick=()=>settings.close();
 $('light').onchange=e=>setTime(e.target.selectedIndex);
 $('season').onchange=e=>{
@@ -1688,13 +1711,14 @@ function walkFrame(dt) {
 const previousPosition=new THREE.Vector3();
 let adaptation=0, gait=0, bob=0;
 function tick() {
+  requestAnimationFrame(tick);
+  if (photoPaused) return;
   camera.position.y-=bob; bob=0;
   previousPosition.copy(camera.position);
   const now = performance.now(); const dt = Math.min((now - last) / 1000, 0.05); last = now;
   water.material.uniforms.uTime.value += dt;
   sky.position.copy(camera.position);
   updateShadowFrustum();
-  updateWaterFallback();
   if (grassRef) grassRef.visible = !TIMES[timeIdx].snow && camera.position.y - heightAt(camera.position.x, camera.position.z) < 40; // blades are sub-pixel from higher up
   for (const [t, v] of animatedTextures) t.offset.y -= v * dt; // flowing water strips
   updateDynamics(dt, now / 1000);
@@ -1725,17 +1749,9 @@ function tick() {
   const cover=roof>pos.y+.1?1:0;
   adaptation=THREE.MathUtils.damp(adaptation,cover,cover?1.25:3.5,dt);
   const weather=TIMES[timeIdx];
-  // Retain a little distance haze above the garden as the outer fields take over.
-  const aerial = THREE.MathUtils.smoothstep(pos.y, 8, 23);
-  gradePass.uniforms.uAerial.value = aerial;
-  const dayAerial = timeIdx === 0 ? aerial : 0;
-  groundUniforms.uDayAerial.value = dayAerial;
-  groundUniforms.uGrassChroma.value = timeIdx === 0 ? 0.075 * (1 - aerial) : 0;
-  if (timeIdx === 0) scene.fog.far = weather.fogD * (1 - 0.94 * aerial);
+  // indoor adaptation (A1: weather.exp plus indoor adaptation only; no camera-height terms)
   const indoorGain = 1 + adaptation * (weather.night || weather.rain ? 0.12 : 0.31);
-  // Give shaded garden views a lift, tapering back to the panorama exposure.
-  const midHeight = dayAerial * (1 - THREE.MathUtils.smoothstep(pos.y, 28, 55));
-  renderer.toneMappingExposure = weather.exp * indoorGain * (1 + 0.52 * dayAerial + 0.42 * midHeight);
+  renderer.toneMappingExposure = weather.exp * indoorGain;
   if(moved&&$('stride').checked&&lens.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
     gait+=moved;
     bob=Math.sin(gait*8.26)*.009; pos.y+=bob;
@@ -1763,7 +1779,6 @@ function tick() {
   renderer.info.reset();
   if (quality !== 'mid' || bokeh?.enabled) { renderReflection(); composer.render(dt); } else { water.material.uniforms.uReflK.value = 0; if (PBR.wetRefl) PBR.wetRefl.k.value = 0; renderer.render(scene, camera); }
   frameInfo.calls = renderer.info.render.calls; frameInfo.triangles = renderer.info.render.triangles;
-  requestAnimationFrame(tick);
 }
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -1782,7 +1797,13 @@ propsReady.then(group => {
   if (initialMode === 'walk') setMode('walk');
   if (initialMode === 'guide') $('b-guide').click();
   // keep the loading screen until the first HDRI sky is in (no flash of an unlit garden)
-  Promise.resolve(skyReady).catch(() => {}).then(() => { const l = $('loading'); l.style.opacity = 0; setTimeout(() => (l.hidden = true), 700); }); });
+  Promise.resolve(skyReady).catch(() => {}).then(async () => {
+    const l = $('loading');
+    l.style.opacity = 0;
+    setTimeout(() => (l.hidden = true), 700);
+    if (query.get('photo') === '1') await enterPrintMode();
+  });
+});
 // ?time=雨 / 暮 / 元宵 / 雪 / 月夜 opens straight into that time of day
 { const q = new URLSearchParams(location.search).get('time'); const i = q ? TIMES.findIndex((t) => t.name === q) : -1; if (i > 0) setTime(i); }
 // Frame statistics for the loop harness: draw calls / triangles of the last frame, and the luminance
@@ -1806,4 +1827,6 @@ function frameStats() {
   return { calls: frameInfo.calls, triangles: frameInfo.triangles, p5: pct(0.05), p50: pct(0.5), p95: pct(0.95), sat: +(satSum / n).toFixed(3) };
 }
 // _dbg: perf probes for the loop harness (toggle AO / bloom / MSAA from page.evaluate)
-window.__dgy = { rooms, galleries, enterRoom, clearOfFurniture, get gallery(){return gallery?.id}, roofHeight, get skyReady(){return skyReady}, get quality(){return quality}, get season(){return $('season').value}, guide, walkMap, collide, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { buildMs, waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };
+window.__dgy = {
+  get photo(){ return photoApi; }, photoLoad,
+  rooms, galleries, enterRoom, clearOfFurniture, get gallery(){return gallery?.id}, roofHeight, get skyReady(){return skyReady}, get quality(){return quality}, get season(){return $('season').value}, guide, walkMap, collide, setWalkPose, get mode() { return mode; }, get people() { return people; }, camera, scene, renderer, _dbg: { buildMs, waterSky, TIMES, water, get ao() { return aoPass; }, get bloom() { return bloomPass; }, get composer() { return composer; } }, setMode, goStop, flyTo, viewFor, PLACE, applyTime: setTime, setQuality, setTimeByName: (n) => setTime(Math.max(0, TIMES.findIndex((t) => t.name === n))), orbit, showCard, stats: frameStats, get flight() { return flight; } };

@@ -7,13 +7,13 @@ const fall = {
   willow: [1.87, 0.91, 0.47], wutong: [3.55, 1.1, 0.55], generic: [2.16, 0.79, 0.61],
   outer: [2.04, 0.87, 0.72], pear: [2.4, 0.62, 0.47], peach: [2.2, 0.75, 0.49],
   apricot: [2.8, 0.94, 0.38], mulberry: [2.54, 0.91, 0.63], haitang: [2.7, 0.63, 0.62],
-  banana: [1.58, 0.85, 0.66], reed: [1.85, 1.08, 0.74], lotus: [2.63, 1.08, 0.49],
+  banana: [1.58, 0.85, 0.66], reed: [1.12, 1.02, 0.81], lotus: [2.63, 1.08, 0.49],
   crops: [1.81, 1.05, 0.56], vines: [1.32, 0.82, 0.67],
 };
 const spring = [1, 1, 1];
 function palette(type, season) {
   if (['generic', 'huai', 'yu', 'courtHuai', 'wutong', 'mulberry', 'outer'].includes(type)) {
-    if (season === 'spring') return [1.34, 1.19, 1.06];
+    if (season === 'spring') return [1.38, 1.27, 0.98];
     if (season === 'summer') return [1.27, 1.16, 1.04];
   }
   if (season === 'spring') return spring;
@@ -87,7 +87,7 @@ export function bindPhenology(group, { spec, leafMap, winterWillow, bareWood, se
           (s === 'summer' && ['rose', 'tumi', 'muxiang'].includes(type)) || type === 'vines';
         active(mesh, s !== 'winter' || type === 'plum' || type === 'vines');
         geo.setAttribute('color', inBloom ? original : (summer ||= leafyColours(original, sp.shrub)));
-        if (map) mat.map = inBloom ? map : leafMap();
+        if (map && part === 'flower') mat.map = inBloom ? map : leafMap(sp.shrub);
       });
     } else if ((sp && !evergreen.has(type)) || type === 'banana' || type === 'crops') {
       // Flower sprays already include the new foliage. Mature leaves
