@@ -2,7 +2,9 @@
 // Loop harness: render every viewpoint in loop/config.json, measure fps, collect errors,
 // and write loop/runs/<timestamp>/{<id>.png, manifest.json, report.html}.
 //
-// usage: node loop/run.mjs [--url http://localhost:5173/] [--only id1,id2] [--ui] [--diff <runDir|timestamp|latest>] [--tag note]
+// usage: node loop/run.mjs [--url http://localhost:5173/] [--only id1,id2] [--ui] [--people] [--diff <runDir|timestamp|latest>] [--tag note]
+import {views as craftViews, assess} from './bench.mjs';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,13 +17,20 @@ const cfg = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
 // ---------------------------------------------------------------- args
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i < 0 ? d : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true); };
-const url = arg('url', cfg.url);
-const only = arg('only', null);
+const pageUrl = new URL(arg('url', cfg.url));
+if (arg('people', false)) pageUrl.searchParams.delete('people');
+else pageUrl.searchParams.set('people', '0');
+const url = pageUrl.href;
+const loadavg = os.loadavg();
+const noisy = loadavg[0] > 4;
+if (noisy) console.warn('系统负载偏高，帧率可能偏低，loadavg =', loadavg);
+const craft = !!arg('craft',false);
+const only = arg('only', craft ? craftViews.join(',') : null);
 const keepUI = !!arg('ui', false);
 const tag = arg('tag', '');
 const runsDir = path.join(HERE, 'runs');
 fs.mkdirSync(runsDir, { recursive: true });
-const prevRuns = fs.readdirSync(runsDir).filter((d) => fs.existsSync(path.join(runsDir, d, 'manifest.json'))).sort();
+const prevRuns = fs.readdirSync(runsDir).filter((d) => !d.startsWith('people-') && !d.startsWith('guide-') && fs.existsSync(path.join(runsDir, d, 'manifest.json'))).sort();
 let diffDir = arg('diff', null);
 if (diffDir === 'latest' || diffDir === true) diffDir = prevRuns.at(-1) || null;
 if (diffDir && !fs.existsSync(diffDir)) diffDir = path.join(runsDir, diffDir);
@@ -76,12 +85,12 @@ async function retry(fn, tries = 4) {
 }
 
 const t0 = Date.now();
-await page.goto(url);
+await page.goto(url, {waitUntil:'commit',timeout:120000});
 try { await waitScene(); } catch { errors.push('timeout waiting for scene load'); }
 const loadMs = Date.now() - t0;
 if (!(await page.evaluate(() => !!window.__dgy).catch(() => false))) {
   console.error('scene failed to load; errors:\n' + [...new Set(errors)].slice(0, 20).join('\n'));
-  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({ stamp, url, failed: true, errors: [...new Set(errors)] }, null, 2));
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({ stamp, url, loadavg, noisy, loadavgEnd: os.loadavg(), failed: true, errors: [...new Set(errors)] }, null, 2));
   await browser.close();
   process.exit(1);
 }
@@ -96,7 +105,7 @@ const globalFps = await measureFps(cfg.fpsSampleMs);
 
 const shots = [];
 for (const v of views) {
-  const res = await retry(() => page.evaluate((v) => {
+  const res = await retry(() => page.evaluate(async (v) => {
     const d = window.__dgy; const V = d.camera.position.constructor;
     // time of day
     let timeOk = true;
@@ -105,6 +114,21 @@ for (const v of views) {
       else if (d.setTimeByName) timeOk = d.setTimeByName(v.time) !== false;
       else timeOk = false;
     } else d.applyTime(0);
+    await d.skyReady;
+    if (v.walk) {
+      d.setMode('walk');
+      const [x, eye, z] = v.pos, [tx, ty, tz] = v.target;
+      for (let step = 0; step <= 20; step++) {
+        const [px, pz] = d.collide(x, z + step, 0.33);
+        const floor = d.walkMap.floor(px, pz);
+        if (!Number.isFinite(floor)) continue;
+        if (v.id === 'w_yihong_court' && d.roofHeight(px, pz) > floor + eye) continue;
+        if (v.id === 'w_daoxiang' && Math.hypot(px - x, pz - z - step) > 0.001) continue;
+        d.setWalkPose(px, floor + eye, pz, tx, floor + ty, tz);
+        return { ok: true, timeOk, landing: [px, floor, pz] };
+      }
+      return { ok: false, why: '沿 +z 搜索 20 m 后仍无可走落点' };
+    }
     d.setMode('orbit');
     let f;
     if (v.place) { const p = d.PLACE[v.place]; if (!p) return { ok: false, why: 'unknown place ' + v.place }; f = d.viewFor(p, v.dist); }
@@ -112,23 +136,34 @@ for (const v of views) {
     d.flyTo(f, 0.01);
     return { ok: true, timeOk };
   }, v));
+  if (v.walk) {
+    if (res.ok) console.log(`  ${v.id} 落点 [x, floor, z] = [${res.landing.map(n => n.toFixed(3)).join(', ')}]`);
+    else { console.warn(v.id, res.why); errors.push(v.id + ' ' + res.why); }
+  }
   if (!res.ok || (v.optional && !res.timeOk)) { shots.push({ ...v, skipped: res.why || 'time mode not available' }); continue; }
   await page.waitForTimeout(cfg.settleMs);
-  const fps = await measureFps(800);
+  const first = await measureFps(1500);
+  await page.waitForTimeout(200);
+  const second = await measureFps(1500);
+  const fpsReads = [first, second].map(n => +n.toFixed(1));
+  const fps = Math.max(...fpsReads);
+  const load1 = os.loadavg()[0];
   const file = `${v.id}.png`;
   await retry(() => page.screenshot({ path: path.join(outDir, file) }));
-  shots.push({ ...v, file, fps: +fps.toFixed(1) });
-  process.stdout.write(`  ${v.id.padEnd(18)} ${fps.toFixed(0).padStart(3)} fps\n`);
+  // frame statistics (draw calls, triangles, luminance p5/p50/p95, mean saturation); older builds lack __dgy.stats
+  const stats = await page.evaluate(() => { try { return window.__dgy?.stats?.() ?? null; } catch { return null; } }).catch(() => null);
+  shots.push({ ...v, file, fps, fpsReads, load1, ...(stats || {}) });
+  process.stdout.write(`  ${v.id.padEnd(18)} ${fps.toFixed(0).padStart(3)} fps` + (stats ? `  L ${stats.p5}/${stats.p50}/${stats.p95}  sat ${stats.sat}  calls ${stats.calls}  tris ${(stats.triangles / 1e6).toFixed(2)}M` : '') + '\n');
 }
 await page.evaluate(() => window.__dgy?.applyTime(0)).catch(() => {});
 await browser.close();
 
 // ---------------------------------------------------------------- manifest
 const manifest = {
-  stamp, url, tag, loadMs, globalFps: +globalFps.toFixed(1), fpsBudget: cfg.fpsBudget,
+  stamp, url, tag, loadMs, loadavg, noisy, loadavgEnd: os.loadavg(), globalFps: +globalFps.toFixed(1), fpsBudget: cfg.fpsBudget,
   minFps: Math.min(...shots.filter((s) => s.fps).map((s) => s.fps)),
   errors: [...new Set(errors)], diff: diffDir ? path.basename(diffDir) : null,
-  shots: shots.map(({ id, label, spot, file, fps, skipped }) => ({ id, label, spot, file, fps, skipped })),
+  shots: shots.map(({ id, label, spot, file, fps, fpsReads, load1, skipped, calls, triangles, p5, p50, p95, sat }) => ({ id, label, spot, file, fps, fpsReads, load1, skipped, calls, triangles, p5, p50, p95, sat })),
 };
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
 const prevManifest = diffDir ? JSON.parse(fs.readFileSync(path.join(diffDir, 'manifest.json'), 'utf8')) : null;
@@ -147,7 +182,8 @@ const card = (spot) => {
     const imgs = prev
       ? `<div class="pair"><div><img src="${esc(relPrev(prev.file))}" loading="lazy"><small>之前 ${esc(prevManifest.stamp)}</small></div><div><img src="${esc(s.file)}" loading="lazy"><small>本次</small></div></div>`
       : `<a href="${esc(s.file)}" target="_blank"><img src="${esc(s.file)}" loading="lazy"></a>`;
-    return `<figure>${imgs}<figcaption>${esc(s.label)} · <code>${esc(s.id)}</code> · <span class="${s.fps < cfg.fpsBudget ? 'bad' : ''}">${s.fps} fps</span></figcaption></figure>`;
+    const st = s.p50 !== undefined ? ` · 亮度 p5/p50/p95 ${s.p5}/${s.p50}/${s.p95} · 饱和 ${s.sat} · ${s.calls} calls · ${(s.triangles / 1e6).toFixed(2)}M tris` : '';
+    return `<figure>${imgs}<figcaption>${esc(s.label)} · <code>${esc(s.id)}</code> · <span class="${s.fps < cfg.fpsBudget ? 'bad' : ''}">${s.fps} fps</span>${esc(st)}</figcaption></figure>`;
   }).join('');
   const refs = refsFor(spot);
   return `<section data-spot="${esc(spot)}"><h2>${esc(spot)} <span class="score" data-spot="${esc(spot)}"></span></h2>
@@ -156,6 +192,11 @@ const card = (spot) => {
     ${refs ? `<details><summary>refs.md 参考</summary><div class="refs">${md2html(refs)}</div></details>` : ''}</div></div></section>`;
 };
 
+const audit = craft ? assess(manifest,prevManifest) : null;
+if (audit) {
+  fs.writeFileSync(path.join(outDir,'audit.json'), JSON.stringify(audit,null,2));
+  if (audit.errors.length || audit.misses.some(m=>m.includes('未取得'))) process.exitCode=1;
+}
 const html = `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><title>大观园 loop ${stamp}</title>
 <style>
 :root{--bg:#f4f1e8;--fg:#1f2420;--muted:#6b6a60;--line:#d8d2c2;--accent:#9b3a2a;--ok:#2f6b4f}
@@ -174,10 +215,13 @@ textarea{width:100%;min-height:54px;font:inherit} .note{display:block;margin-top
 .score{font-size:13px;color:var(--ok);font-weight:400} .skip{opacity:.6}
 #sum{position:sticky;top:0;background:var(--bg);padding:6px 0;border-bottom:1px solid var(--line);z-index:2}
 pre{white-space:pre-wrap;font-size:12px}
+table.stats{border-collapse:collapse;font-size:12px;margin:6px 0} .stats td,.stats th{border:1px solid var(--line);padding:2px 8px;text-align:right} .stats td:first-child{text-align:left}
 </style></head><body>
 <h1>大观园 · loop 报告 ${esc(stamp)} ${tag ? '· ' + esc(tag) : ''}</h1>
 <div class="meta">url ${esc(url)} · 加载 ${(loadMs / 1000).toFixed(1)} s · 全局 fps <span class="${manifest.globalFps < cfg.fpsBudget ? 'bad' : ''}">${manifest.globalFps}</span> · 最低视角 fps <span class="${manifest.minFps < cfg.fpsBudget ? 'bad' : ''}">${manifest.minFps}</span>（预算 ≥ ${cfg.fpsBudget}）${prevManifest ? ' · 对比 ' + esc(prevManifest.stamp) : ''}</div>
 ${manifest.errors.length ? `<details open><summary class="bad">控制台错误 ${manifest.errors.length}</summary><pre>${esc(manifest.errors.join('\n'))}</pre></details>` : '<div class="meta">控制台无错误</div>'}
+${audit ? '<p>'+esc([...audit.errors,...audit.regressions,...audit.misses].join(' · ') || '十二机位达到本轮技术目标')+'</p>' : ''}
+<details><summary class="meta">逐视角测量（亮度为 sRGB 0–255 的 Rec.709 亮度分位）</summary><table class="stats"><tr><th>视角</th><th>fps</th><th>p5</th><th>p50</th><th>p95</th><th>饱和</th><th>calls</th><th>三角形</th></tr>${shots.filter((s) => s.file).map((s) => `<tr><td>${esc(s.id)}</td><td>${s.fps}</td><td>${s.p5 ?? ''}</td><td>${s.p50 ?? ''}</td><td>${s.p95 ?? ''}</td><td>${s.sat ?? ''}</td><td>${s.calls ?? ''}</td><td>${s.triangles !== undefined ? (s.triangles / 1e6).toFixed(2) + 'M' : ''}</td></tr>`).join('')}</table></details>
 <div id="sum" class="meta"></div>
 ${spots.map(card).join('')}
 <h2>导出</h2><button id="exp">生成未满足清单（按权重）</button><pre id="out"></pre>

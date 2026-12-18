@@ -8,6 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "vite build && vite preview --open --port 4173",
+    "loop:craft": "node ../loop/watch.mjs --craft",
+    "loop": "node ../loop/watch.mjs",
+    "check:garden": "npm run build && node ../loop/watch.mjs --once",
     "shots": "node shoot.mjs"
   },
   "keywords": [],

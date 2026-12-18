@@ -1,0 +1,32 @@
+/private/tmp/claude-501/s/495321936818/scratchpad/dgy/r2-ground-shore-rock/loop/runs/guide-1797540162629
+{
+  length: 2025.3207963488444,
+  moved: true,
+  missing: [],
+  blocked: [],
+  step: 0.1900000000000004,
+  stops: [
+    'zhengmen',   'cuizhang',  'qinfangting',
+    'xiaoxiang',  'daoxiang',  'huajing',
+    'liaoting',   'zhedai',    'hengwu',
+    'jiayin',     'tubi',      'aojing',
+    'zhengdian',  'paifang',   'zhuijin',
+    'qinfangzha', 'gongdu',    'huazhong',
+    'xingye',     'qiushuang', 'yihong',
+    'longcui',    'dicui',     'fengyao',
+    'luxue',      'ouxiang',   'liaofeng'
+  ],
+  expected: [
+    'zhengmen',  'cuizhang',   'qinfangting',
+    'xiaoxiang', 'daoxiang',   'huajing',
+    'liaoting',  'hengwu',     'zhengdian',
+    'paifang',   'qinfangzha', 'yihong',
+    'qiushuang', 'zhuijin',    'ouxiang',
+    'liaofeng',  'luxue',      'longcui',
+    'tubi',      'aojing',     'xingye',
+    'gongdu',    'huazhong',   'dicui',
+    'jiayin',    'fengyao',    'zhedai'
+  ],
+  dry: [],
+  conflicts: []
+}

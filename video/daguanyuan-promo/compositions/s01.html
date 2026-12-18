@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head><meta charset="UTF-8" /></head>
+  <body>
+    <template id="s01">
+      <style>
+        #s01-root { position: absolute; inset: 0; }
+      </style>
+      <div id="s01-root" data-composition-id="s01" data-width="1080" data-height="1920">
+        <div class="scrim"></div>
+        <div class="banner" id="s01-banner"><span>随贾政一行 · 游园</span></div>
+        <div class="name-col">
+          <div class="name" id="s01-name">大观园正门</div>
+          <div class="seal" id="s01-seal"><span>大</span><span>观</span></div>
+        </div>
+        <div class="quote-box">
+          <div class="quote" id="s01-q"><span class="qm">「</span><span class="ch">只</span><span class="ch">见</span><span class="ch">正</span><span class="ch">门</span><span class="ch">五</span><span class="ch">间</span><span class="ch">，</span><span class="ch">上</span><span class="ch">面</span><span class="ch">筒</span><span class="ch">瓦</span><span class="ch">泥</span><span class="ch">鳅</span><span class="tail"><span class="ch">脊</span><span class="qm">」</span></span></div>
+          <div class="attr" id="s01-attr">——《红楼梦》第十七回</div>
+        </div>
+      </div>
+      <script>
+        const tl = gsap.timeline({ paused: true });
+        tl.fromTo("#s01-name", { clipPath: "inset(0% 0% 100% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.55, ease: "power3.out" }, 0.08);
+        tl.fromTo("#s01-seal", { scale: 1.6, opacity: 0, rotation: -12 }, { scale: 1, opacity: 1, rotation: -4, duration: 0.32, ease: "back.out(2.2)" }, 0.45);
+        tl.fromTo("#s01-q .ch, #s01-q .qm", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.26, ease: "power4.out", stagger: 0.0357 }, 0.3);
+        tl.fromTo("#s01-attr", { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.35, ease: "power2.out" }, 0.75);
+        tl.fromTo("#s01-banner span", { opacity: 0, scale: 1.2 }, { opacity: 1, scale: 1, duration: 0.6, ease: "power3.out" }, 0.1);
+        window.__timelines["s01"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

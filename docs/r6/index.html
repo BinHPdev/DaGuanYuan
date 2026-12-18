@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大观园 · 同景对照与游园图录</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f2ecde;color:#252e2b;margin:0;font:16px/1.7 system-ui}
+main{width:min(1320px,94%);margin:3vh auto 6vh}
+header,footer,.tabs,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header,footer{justify-content:space-between}header{border-bottom:1px solid #b1ab98;padding-bottom:14px}
+h1{font:normal clamp(24px,4vw,38px) "Songti SC",serif;letter-spacing:.1em;margin:0}
+h1 b{display:inline-block;font:normal .54em/1.4 serif;letter-spacing:.04em;color:#fffaeb;background:#87372e;padding:3px 5px;vertical-align:middle}
+button,a{font:inherit;border:1px solid #a7a38e;padding:4px 12px;background:transparent;color:inherit;text-decoration:none;border-radius:2px;cursor:pointer}
+button[aria-pressed=true]{background:#234c42;color:#fff8e9;border-color:#234c42}
+button:focus-visible,a:focus-visible{outline:3px solid #cd7a40}
+nav{padding:14px 0;gap:7px}nav button{font-size:14px}
+figure{position:relative;overflow:hidden;aspect-ratio:16/10;background:#25312c;--split:42%;margin:0}
+img,input{width:100%;height:100%;position:absolute;inset:0;margin:0}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+input{cursor:ew-resize;opacity:0}
+i{position:absolute;left:var(--split);height:100%;border-left:2px solid #fff;pointer-events:none}
+i:after{content:'↔';position:absolute;top:50%;transform:translate(-50%,-50%);font:24px/40px system-ui;text-align:center;width:40px;background:#fffaed;border-radius:50%}
+figure:focus-within{outline:3px solid #ab5527}
+figure span{background:#18211ce8;color:#fff8e6;padding:2px 11px;position:absolute;top:10px;font-size:14px}
+#before{left:10px}#after{right:10px}
+figcaption{margin:12px 0 20px}
+small{color:#595c4c}
+@media(max-width:700px){.tabs button,nav button{font-size:13px;padding:4px 7px}figure span{font-size:11px;padding:1px 4px}body{font-size:14px}}
+</style>
+<main>
+<header><h1><b>紅樓</b> 大觀園 · 游园图录</h1><div class="tabs" aria-label="图录分组"></div></header>
+<nav aria-label="图录选景"></nav>
+<figure>
+<img id="fresh" alt="">
+<img id="old" alt="">
+<span id="before">R5</span><span id="after">R6</span><i></i>
+<input type="range" min="0" max="100" value="42" aria-label="R5 画面占比">
+</figure>
+<figcaption aria-live="polite"></figcaption>
+<footer><small>本机实拍 · 画面来自浏览器实时场景，风、雨与动作随帧变化。</small><a href="README.md">查看复查记录</a></footer>
+</main>
+<script>
+const groups={
+ '同景对照':[
+ ['zhengmen_eye','正门','从石阶向门内看，比较木色、檐影与天空层次。'],
+ ['qinfangting_eye','沁芳桥','对照亭顶与树冠的剪影、桥头日照和远处水岸。'],
+ ['xiaoxiang_in','潇湘馆','留意沿墙竹林、书窗与院内石径之间的间隙。'],
+ ['yihong_in','怡红院','比较院中蕉棠与明间的受光。'],
+ ['snow_longcui','雪中栊翠庵','看山门内外红梅的枝序、花色与落雪。'],
+ ['rain_qinfang','雨中沁芳','对照水面、倒影和檐下的暖光。'],
+ ['longcui','踏雪寻梅','近看梅树，花从枝上生出，花蕊和花瓣随枝摆动。']],
+ '入室细看':[
+ ['xiaoxiang','潇湘书案','从碧纱橱的过道走进东间，窗下陈笔砚，转身可见书架。'],
+ ['qiushuang','秋爽斋','西墙悬《烟雨图》意绘和对联，大案旁设花囊、架上陈佛手。'],
+ ['hengwu','蘅芜苑','依雪洞意象保留大片素壁，以瓶菊、茶奁、青纱帐收束视线。'],
+ ['yihong','怡红院','紫檀色板壁、仕女图、隔断和碧绿凿花砖。'],
+ ['liaofeng','暖香坞','惜春未完的画稿、线装册页、笔筒、砚台和画案。'],
+ ['luxue','芦雪广','地炕、矮几和两边坐垫均按同一炕面高度布置。'],
+ ['chashi','东禅堂','窗侧摆放圈椅与木案，茶盏有釉面、金口和茶汤。'],
+ ['zhengdian','顾恩思义殿','井口天花、宫灯、掌扇和宝座在中轴上展开。'],
+ ['daguan-foot','大观楼木梯','靠山墙的双跑梯，经中间平台折返接入平座。']],
+ '随书入景':[
+ ['reading','宝黛共读','第二十三回 · 桃花树下'],
+ ['flowers','黛玉葬花','第二十七回 · 花冢'],
+ ['society','海棠诗社','第三十七回 · 秋爽斋'],
+ ['visit','刘姥姥游园','第四十回 · 沁芳亭'],
+ ['feast','晓翠堂开宴','第四十回 · 凤姐与刘姥姥'],
+ ['tea','栊翠奉茶','第四十一回 · 妙玉与贾母'],
+ ['moon','凹晶联诗','第七十六回 · 湘云与黛玉']]
+};
+const el=s=>document.querySelector(s);
+function buttons(selector,list,render){
+ const parent=el(selector);parent.replaceChildren();
+ for(const item of list){
+   const btn=document.createElement('button');btn.textContent=item[1];
+   btn.onclick=()=>{for(const b of parent.children)b.setAttribute('aria-pressed',String(b===btn));render(item)};
+   parent.append(btn);
+ }
+ parent.firstChild.click();
+}
+buttons('.tabs',Object.keys(groups).map(k=>[k,k]),([k])=>{
+ const split=k==='同景对照';
+ for(const s of ['#old','i','input','#before','#after'])el(s).hidden=!split;
+ buttons('nav',groups[k],([id,name,note])=>{
+   if(split){el('#old').src='../r5/'+id+(id==='longcui'?'':'-r5')+'.jpg';el('#old').alt='R5 '+name}
+   el('#fresh').src=id+'.jpg';el('#fresh').alt='R6 '+name;
+   el('figcaption').textContent=(split?'拖动分界线，或按左右方向键。':'')+note;
+ });
+});
+el('input').oninput=e=>el('figure').style.setProperty('--split',e.target.value+'%');
+</script>
+</html>

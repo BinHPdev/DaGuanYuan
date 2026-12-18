@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大观园 · R3 与 R4 实景对照</title>
+<style>
+*{box-sizing:border-box}
+body{background:#151f1f;color:#ede6d3;margin:4vh auto;width:min(94%,1380px);font:16px/1.65 system-ui}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+h1{font:normal clamp(24px,4vw,40px) Songti SC,serif;margin:0}
+button{padding:6px 14px;background:none;border:1px solid #687670;color:inherit;font:inherit;cursor:pointer;border-radius:3px}
+button[aria-pressed=true]{background:#e3cca1;color:#192423}
+nav{margin:18px 0}
+figure{margin:0;position:relative;aspect-ratio:16/10;--split:42%;overflow:hidden;background:#223331}
+img,input{position:absolute;width:100%;height:100%;margin:0;inset:0}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+input{cursor:ew-resize;opacity:0}
+figure:focus-within{outline:2px solid #e3cca1}
+i{position:absolute;left:var(--split);height:100%;border-left:2px solid white}
+i:after{content:'↔';position:absolute;top:50%;transform:translate(-50%,-50%);font:24px/40px system-ui;text-align:center;width:40px;border-radius:50%;background:#151f1fdd}
+span{position:absolute;top:14px;background:#101b1bcc;padding:3px 12px}
+span:first-of-type{left:14px}span:last-of-type{right:14px}
+small{color:#c3bba6}
+</style>
+<header><h1>大观园 · 同景对照</h1><small>拖动分界线，或按左右方向键</small></header>
+<nav aria-label="景点"></nav>
+<figure>
+<img id="fresh" alt="R4 新版"><img id="old" alt="R3 原版">
+<span>R3</span><span>R4</span><i></i>
+<input type="range" min="0" max="100" value="42" aria-label="原版画面占比">
+</figure>
+<footer><p></p><small>同一机位与时辰 · 风动、雨丝和植被分布随运行变化</small></footer>
+<script>
+const views = [
+  [
+    "yihong_in",
+    "怡红院",
+    "看蕉叶的卷曲与裂损、树池边缘和正厅台明。"
+  ],
+  [
+    "xiaoxiang_in",
+    "潇湘馆",
+    "看竹梢、泉沟和门前可见范围。"
+  ],
+  [
+    "qinfangting_eye",
+    "沁芳桥",
+    "从桥头看浅岸、水纹和亭柱倒影。"
+  ],
+  [
+    "rain_qinfang",
+    "雨中沁芳",
+    "看灯火在石板上的拖影和远岸雾色。"
+  ],
+  [
+    "hengwu_steps",
+    "蘅芜苑",
+    "看山石入水处和水面透出的石脚。"
+  ],
+  [
+    "stop-qinfangting",
+    "宫灯",
+    "近看灯面团花、镶边与灯穗。"
+  ],
+  [
+    "stop-xiaoxiang",
+    "柱础",
+    "近看鼓镜、阶条石、砖砌台身和踏步垂带。"
+  ]
+];
+const get = selector => document.querySelector(selector);
+for (const [id,name,note] of views) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.onclick = () => {
+    for (const b of get('nav').children) b.setAttribute('aria-pressed', b === button);
+    get('#old').src = id + '-r3.jpg';
+    get('#fresh').src = id + '-r4.jpg';
+    get('p').textContent = note;
+  };
+  get('nav').append(button);
+}
+get('input').oninput = e => get('figure').style.setProperty('--split', e.target.value + '%');
+get('button').click();
+</script>
+</html>

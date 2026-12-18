@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head><meta charset="UTF-8" /></head>
+  <body>
+    <template id="s14">
+      <style>
+        #s14-root { position: absolute; inset: 0; }
+      </style>
+      <div id="s14-root" data-composition-id="s14" data-width="1080" data-height="1920">
+        <div class="scrim"></div>
+        
+        <div class="name-col">
+          <div class="name" id="s14-name">元宵</div>
+          <div class="seal" id="s14-seal"><span>大</span><span>观</span></div>
+        </div>
+        <div class="quote-box">
+          <div class="quote" id="s14-q"><span class="qm">「</span><span class="ch">处</span><span class="ch">处</span><span class="ch">灯</span><span class="ch">光</span><span class="ch">相</span><span class="ch">映</span><span class="ch">，</span><span class="ch">时</span><span class="ch">时</span><span class="ch">细</span><span class="ch">乐</span><span class="ch">声</span><span class="tail"><span class="ch">喧</span><span class="qm">」</span></span></div>
+          <div class="attr" id="s14-attr">——《红楼梦》第十八回</div>
+        </div>
+      </div>
+      <script>
+        const tl = gsap.timeline({ paused: true });
+        tl.fromTo("#s14-name", { clipPath: "inset(0% 0% 100% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.55, ease: "power3.out" }, 0.08);
+        tl.fromTo("#s14-seal", { scale: 1.6, opacity: 0, rotation: -12 }, { scale: 1, opacity: 1, rotation: -4, duration: 0.32, ease: "back.out(2.2)" }, 0.45);
+        tl.fromTo("#s14-q .ch, #s14-q .qm", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.26, ease: "power4.out", stagger: 0.0385 }, 0.3);
+        tl.fromTo("#s14-attr", { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.35, ease: "power2.out" }, 0.75);
+        window.__timelines["s14"] = tl;
+      </script>
+    </template>
+  </body>
+</html>
