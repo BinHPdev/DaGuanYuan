@@ -174,18 +174,18 @@ const TIMES = [
   // env: environment (sky) light multiplier; fill: an extra cool sky fill [colour, intensity] for the shadows
   // Keep ground bounce at its previous energy while increasing direct daylight.
   { name: '昼', hdri: 'day', elev: 38, az: 40, sun: '#fff8ef', int: 9.8, bounceInt: 7.7, sky: 0.30, exp: 1.10, sat: 0.40, haze: 0.85, ground: '#5d5f63', cloud: 0.5,
-    fogD: 0.0016, fogH: 9, fogS: 45, bd: 0.0012, env: 1.0, fill: ['#a8adb4', 0.16, '#636568'], water: ['#1c2a22', '#34483c'], grade: { sat: 1.06, vig: 0.085, grain: 0.02 } },
-  { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffbf8f', int: 5.4, sky: 0.15, exp: 2.27, sat: 0.62, haze: 0.14, ground: '#5e5548', cloud: 0.6,
-    fogD: 0.0010, fogH: 9, fogS: 155, bd: 0.0012, env: 0.48, fill: ['#928d87', 0.12], wk: 0.25,
+    fogD: 0.0016, fogH: 9, fogS: 45, bd: 0.0012, env: 1.0, fill: ['#a8adb4', 0.16, '#636568'], water: ['#1c2a22', '#34483c'], grade: { sat: 0.96, vig: 0.085, grain: 0.02 } },
+  { name: '暮', hdri: 'dusk', elev: 7, az: 240, sun: '#ffbf8f', int: 5.4, sky: 0.15, exp: 2.95, sat: 0.62, haze: 0.14, ground: '#5e5548', cloud: 0.6,
+    fogD: 0.0010, fogH: 9, fogS: 155, bd: 0.0012, env: 0.48, fill: ['#928d87', 0.17], wk: 0.25,
     water: ['#252d31', '#444c4c'], grade: { sat: 0.95, vig: 0.13, grain: 0.02 } },
-  { name: '元宵', hdri: 'night', elev: 30, az: 60, sun: '#a9bde6', int: 0.22, sky: 0.016, exp: 2.88, sat: 0.45, haze: 0.7, ground: '#3a3a38', night: true, yuanxiao: true, stars: 0.5, tint: '#b8c6ff',
+  { name: '元宵', hdri: 'night', elev: 30, az: 60, sun: '#a9bde6', int: 0.22, sky: 0.016, exp: 3.14, sat: 0.45, haze: 0.7, ground: '#3a3a38', night: true, yuanxiao: true, stars: 0.5, tint: '#b8c6ff',
     fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#04070a', '#0a0f12'], grade: { sat: 0.9, satLo: 0.7, redKeep: 0.8, cool: 0.55, vig: 0.12, grain: 0.03 } },
   { name: '雪', hdri: 'overcast', elev: 22, az: 200, sun: '#fff0e0', int: 1.8, tint: '#dfe8ff', sky: 0.7, exp: 0.85, sat: 0.35, haze: 0.7, ground: '#c8ccd0', snow: true, cloud: 0.85,
     fogD: 0.0045, fogH: 10, fogS: 25, bd: 0.0028, water: ['#2a3438', '#4a565a'], grade: { sat: 0.95, vig: 0.1, grain: 0.02 } },
   // 第四十五回「秋窗风雨夕」: 黄昏后连绵秋雨，满园湿透，各处掌灯 — the overcast HDRI at dusk level
   { name: '雨', hdri: 'overcast', elev: 9, az: 230, sun: '#8d96a2', int: 0.05, sky: 0.075, exp: 2.3, sat: 0.4, haze: 0.85, ground: '#4a4a46', rain: true, cloud: 1.0, tint: '#d4e0f0',
     fogD: 0.011, fogH: 7, fogS: 0, bd: 0.004, fill: ['#8094ad', 0.22, '#575a60'], water: ['#05090a', '#0c1213'], grade: { sat: 0.9, satLo: 0.9, redKeep: 0.8, cool: 0.35, vig: 0.12, grain: 0.03 } },
-  { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.021, exp: 3.28, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, fill: ['#9eb4d8',.06,'#62554a'], tint: '#b8c6ff',
+  { name: '月夜', hdri: 'night', elev: 38, az: 120, sun: '#a9c0ea', int: 0.3, sky: 0.021, exp: 4.05, sat: 0.4, haze: 0.7, ground: '#383a3a', night: true, stars: 0.8, fill: ['#9eb4d8',.078,'#62554a'], tint: '#b8c6ff',
     fogD: 0.0035, fogH: 8, fogS: 30, bd: 0.0022, water: ['#03060a', '#080d11'], grade: { sat: 0.9, satLo: 0.8, redKeep: 0.8, cool: 0.68, vig: 0.12, grain: 0.03 } },
 ];
 const query=new URLSearchParams(location.search);
@@ -195,71 +195,11 @@ let timeIdx = 0, skyReady = null;
 let bloomPass = null, gradePass = null;
 let reflectionDirty = true;
 const water = measureBuild('water', () => buildWater(new THREE.Vector3(0, 1, 0)));
-// Mirror clear pixels and the sky substitution must use the same linear colour.
+// Clear colour identifies empty mirror pixels. Water shading lives in water.js.
 const dayMirror = new THREE.Color('#aab4c0');
-{
-  const m = water.material;
-  m.uniforms.uGardenWater = { value: false };
-  m.uniforms.uDayWater = { value: false };
-  m.uniforms.uDayMirror = { value: dayMirror };
-  const patch = (source, replacement) => {
-    const next = m.fragmentShader.replace(source, replacement);
-    if (next === m.fragmentShader) console.warn('[water] unmatched shader fragment:', source);
-    m.fragmentShader = next;
-  };
-  m.fragmentShader = 'uniform bool uGardenWater, uDayWater; uniform vec3 uDayMirror;\n' + m.fragmentShader;
-  patch('vec3 d = (c-fogColor) / max(vec3(0.01),fogColor);', `
-          vec3 clearRGB = uDayWater ? uDayMirror : fogColor;
-          vec3 d = (c-clearRGB) / max(vec3(0.01),clearRGB);`);
-  patch('vec3 sky = skyG * skyGain;', `
-      if (uDayWater) {
-        float down = smoothstep(0.36, 0.72, v.y);
-        skyGain = mix(vec3(0.88, 1.04, 0.78), vec3(0.84, 1.02, 0.76), nearView);
-        base *= mix(vec3(0.85, 1.13, 0.86), vec3(1.00, 1.05, 1.53), down);
-      } else if (uGardenWater) {
-        // The reflected hemisphere includes the orange band below the blue zenith.
-        float grazing = 1.0 - smoothstep(0.04, 0.65, v.y);
-        float exposed = smoothstep(0.04, 0.48, depth);
-        skyG = mix(skyG, vec3(0.65, 0.19, 0.044), 0.30 * grazing * exposed);
-        skyGain = mix(vec3(1.12, 1.04, 0.92), vec3(0.92, 0.80, 0.68), nearView);
-        base *= mix(0.55, 0.78, grazing) * mix(0.55, 1.0, exposed);
-      }
-      vec3 sky = skyG * skyGain;`);
-  patch('min(fres,0.22)', 'min(fres, uGardenWater ? 0.085 : 0.22)');
-  // Raise the reflection floor only on exposed water, before transmission.
-  patch('float alpha = 1.0 - transmission * (1.0 - fr);', `
-        if (uDayWater) {
-          float openSky = smoothstep(0.05, 0.14, refl.g) * (1.0 - shore);
-          fr = max(fr, mix(0.17, 0.23, smoothstep(0.25, 0.68, v.y)) * openSky);
-        }
-        if (uGardenWater && !uDayWater) {
-          float openSky = smoothstep(0.08, 0.29, refl.r) * (1.0 - shore);
-          float farWater = 1.0 - smoothstep(0.06, 0.56, v.y);
-          fr = max(fr, mix(0.045, 0.080, farWater) * openSky);
-          // Preserve dark reflected silhouettes and limit grazing sky glare.
-          fr = min(fr, mix(0.32, 0.12, openSky));
-          fr = max(fr, 0.24 * (1.0 - openSky) * (1.0 - shore));
-        }
-        float alpha = 1.0 - transmission * (1.0 - fr);`);
-  patch('if (foamMask > 0.02) {', `
-        if (uGardenWater && !uDayWater) foamMask *= smoothstep(0.12, 0.40, depth);
-        if (foamMask > 0.02) {`);
-  patch('vec3 col = base * (alpha - fr) + refl * fr;', `
-      if (uGardenWater && !uDayWater) {
-        float bank = max(shore, 1.0 - smoothstep(0.02, 0.32, depth));
-        vec3 edgeTint = vec3(0.016, 0.014, 0.012) * lvl;
-        base = mix(base, min(base, edgeTint), bank);
-        refl = mix(refl, min(refl, edgeTint), max(bank, cover));
-      }
-      if (uDayWater) refl = mix(refl, min(refl, shoreTint), cover);
-      vec3 col = base * (alpha - fr) + refl * fr;
-      if (uDayWater) {
-        float Y = dot(col, vec3(0.2126,0.7152,0.0722)) / max(alpha, 0.001);
-        float excess = max(Y - 0.115, 0.0);
-        float knee = 0.115 + excess / (1.0 + 32.0 * excess);
-        col *= mix(1.0, min(1.0, knee / max(Y, 0.001)), nearView);
-      }`);
-}
+water.material.uniforms.uDayMirror.value = dayMirror;
+water.material.uniforms.uWaterCanopy = groundUniforms.uCanopy;
+water.material.uniforms.uDayAerial = groundUniforms.uDayAerial;
 const sunDir = new THREE.Vector3(0, 1, 0);
 const _c = new THREE.Color(), _c2 = new THREE.Color();
 const dot3 = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
@@ -327,7 +267,7 @@ function applyTime(i) {
   water.material.uniforms.uSun.value.copy(t.night || t.rain ? new THREE.Vector3(0, -1, 0) : dir);
   water.material.uniforms.uSky.value.set(t.night ? '#1a2131' : t.rain ? '#3a4148' : i === 1 ? '#c9a58c' : '#a9bcc6');
   water.material.uniforms.uDayWater.value = i === 0;
-  water.material.uniforms.uGardenWater.value = i === 0 || i === 1;
+  water.material.uniforms.uDuskWater.value = i === 1;
   water.material.uniforms.uRain.value = t.rain ? 1 : 0;
   water.material.uniforms.uDeep.value.set(t.water[0]); water.material.uniforms.uShallow.value.set(t.water[1]);
   waterSky.ok = false;
@@ -628,7 +568,7 @@ rain = buildRain();
 scene.add(rain);
 // 沁芳亭 had no lamps, so on the rain night the bridge was the one dark spot on the 正门 → 怡红院 path.
 // 第四十五回 the maids go about the rainy garden with 灯笼; here: four gauze lanterns under the
-// pavilion's side beams and four paper 风灯 on stone posts at the bridge-end balusters. They join
+// pavilion's side beams and four paper 风灯 on slender wood posts at the bridge-end balusters. They join
 // lanternSpots, so the nearest-lantern point lights land on them and pool on the wet deck.
 {
   const p = PLACE0.qinfangting;
@@ -637,8 +577,11 @@ scene.add(rain);
     const lampSpots = [];
     for (const [x, z] of [[2.1, 1.0], [2.1, -1.0], [-2.1, 1.0], [-2.1, -1.0]]) { const l = archLantern('palace'); l.position.set(x, 4.45, z); g.add(l); }
     const frame = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
-    const wood = new THREE.Color('#403124'), bronze = new THREE.Color('#5a4a30');
-    const paper = new THREE.MeshStandardMaterial({ color: '#3a2e22', emissive: '#ff7a1e', emissiveIntensity: 0, roughness: 0.8 });
+    const wood = new THREE.Color('#48372c'), bamboo = new THREE.Color('#725337'), bronze = new THREE.Color('#5a4a30');
+    const paper = new THREE.MeshStandardMaterial({
+      color: '#efe1c5', transparent: true, opacity: 0.76, depthWrite: false,
+      emissive: '#ff7a1e', emissiveIntensity: 0, roughness: 0.93
+    });
     // Temper direct sun and specular glare on the matte paper and old wood.
     for (const mat of [frame, paper]) {
       const isPaper = mat === paper;
@@ -672,36 +615,42 @@ scene.add(rain);
       stone(0.19, 0.19, 0, 0.08);
       stone(0.175, 0.125, 0.08, 0.09);
       stone(0.135, 0.135, 0.17, 0.04);
-      stone(0.11, 0.11, 0.21, 1.17);
-      stone(0.135, 0.135, 1.38, 0.04);
-      stone(0.12, 0.19, 1.42, 0.09);
-      stone(0.20, 0.20, 1.51, 0.04);
-      for (const y of [1.565, 2.035])
-        part(new THREE.BoxGeometry(0.41, 0.03, 0.41), frame, 0, y, 0);
-      for (const i of [-1, 1]) {
-        for (const j of [-1, 1])
-          part(new THREE.BoxGeometry(0.03, 0.44, 0.03), frame, i * 0.17, 1.8, j * 0.17);
-        part(new THREE.BoxGeometry(0.32, 0.44, 0.008), paper, 0, 1.8, i * 0.16);
-        part(new THREE.BoxGeometry(0.008, 0.44, 0.32), paper, i * 0.16, 1.8, 0);
+      stone(0.085, 0.047, 0.21, 0.12);
+      part(new THREE.BoxGeometry(0.029, 1.22, 0.029), frame, 0, 0.94, 0);
+      part(new THREE.CylinderGeometry(0.13, 0.025, 0.08, 8), frame, 0, 1.51, 0);
+      // Tapered paper with eight bamboo splines and two binding hoops.
+      part(new THREE.CylinderGeometry(0.176, 0.134, 0.46, 8, 1, true), paper, 0, 1.79, 0);
+      for (const t of [0, 0.24, 0.77, 1]) {
+        const rim = t === 0 || t === 1;
+        const r = 0.134 + t * 0.042 + (rim ? 0.012 : 0.004);
+        part(new THREE.CylinderGeometry(r, r, rim ? 0.019 : 0.005, 8, 1, !rim),
+          frame, 0, 1.56 + 0.46*t, 0, rim ? wood : bamboo);
       }
-      lampSpots.push(new THREE.Vector3(x, 1.7 + 1.8 + 0.35, z));
-      const radius = Math.SQRT2 * 0.24;
-      part(new THREE.ConeGeometry(radius, 0.22, 4), frame, 0, 2.16, 0).rotation.y = Math.PI / 4;
-      for (const i of [-1, 1]) for (const j of [-1, 1]) {
-        const axis = new THREE.Vector3(i * 0.24, -0.22, j * 0.24);
-        const rib = part(new THREE.CylinderGeometry(0.016, 0.012, axis.length(), 6),
-          frame, i * 0.12, 2.16, j * 0.12);
-        rib.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize());
+      for (let k = 0; k < 8; k++) {
+        const dx = Math.sin(k*Math.PI/4), dz = Math.cos(k*Math.PI/4);
+        const rib = part(new THREE.CylinderGeometry(0.005,0.004,0.462,5),
+          frame, dx*0.156, 1.79, dz*0.156, bamboo);
+        rib.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),
+          new THREE.Vector3(dx*0.042,0.46,dz*0.042).normalize());
       }
-      part(new THREE.SphereGeometry(0.045, 10, 6), frame, 0, 2.30, 0, bronze);
+      lampSpots.push(new THREE.Vector3(x, 1.7 + 1.79 + 0.35, z));
+      // Lower the middle of each eave, lifting the four tips beyond the ribs.
+      const cap = new THREE.ConeGeometry(0.22, 0.19, 16, 1);
+      const pos = cap.attributes.position;
+      for (let k = 0; k < pos.count; k++) {
+        const x0 = pos.getX(k), z0 = pos.getZ(k);
+        const curl = (2*x0*z0 / (0.22*0.22)) ** 4;
+        pos.setXYZ(k, x0*(1+0.46*curl), pos.getY(k)+0.067*curl, z0*(1+0.46*curl));
+      }
+      cap.computeVertexNormals();
+      part(cap, frame, 0, 2.124, 0);
+      part(new THREE.SphereGeometry(0.031, 8, 5), frame, 0, 2.239, 0, bronze);
     }
     const b = batch(g); scene.add(b);
     g.updateMatrixWorld(true);
     for (const v of lampSpots) { v.applyMatrix4(g.matrixWorld); lanternSpots.push([v.x, v.y, v.z]); }
-    const frameBatch = b.children.find(mesh => mesh.material === frame);
     fengdeng = { group: b, setLevel: (v, day) => {
-      frameBatch.material = day ? frame : MAT.beamPlain;
-      paper.color.set(day ? '#b9ae94' : '#3a2e22');
+      paper.color.set(v > 0 ? '#3a2e22' : '#efe1c5');
       paper.emissive.set(day ? '#000000' : '#ff7a1e');
       paper.emissiveIntensity = day ? 0 : v * 0.22;
     } };
@@ -1327,13 +1276,13 @@ composer.addPass(outputPass);
 // Input, eye-level value and tangent, aerial value and tangent. Blending
 // Hermite data also blends derivatives, including between camera heights.
 const dayKnots = [
-  [0.000, 0.000, 1.47, 0.000, 1.47],
-  [0.070, 0.091, 0.82, 0.091, 0.82],
-  [0.150, 0.154, 0.86, 0.154, 0.86],
-  [0.300, 0.298, 1.10, 0.328, 1.16],
-  [0.400, 0.408, 0.96, 0.441, 0.89],
-  [0.500, 0.486, 0.78, 0.518, 0.85],
-  [0.525, 0.509, 1.12, 0.540, 1.02],
+  [0.000, 0.000, 1.47, 0.000, 1.86],
+  [0.070, 0.091, 0.82, 0.118, 1.12],
+  [0.150, 0.154, 0.86, 0.206, 1.06],
+  [0.300, 0.298, 1.10, 0.366, 1.06],
+  [0.400, 0.408, 0.96, 0.464, 0.86],
+  [0.500, 0.486, 0.78, 0.526, 0.65],
+  [0.525, 0.509, 1.12, 0.544, 0.85],
   [0.545, 0.536, 1.57, 0.562, 1.17],
   [0.690, 0.764, 1.57, 0.773, 1.54],
   [0.720, 0.798, 0.73, 0.802, 0.71],
@@ -1368,6 +1317,7 @@ gradePass = new ShaderPass({
       // lamp-lit highlights keep their colour, and red hues (朱红 lacquer, lantern gauze) are protected
       float redness = smoothstep(0.1, 0.35, (c.r - max(c.g, c.b)) / max(c.r, 1e-3));
       float sk = uSat * mix(mix(uSatLo, 1.0, smoothstep(0.35, 0.85, l)), 1.0, redness * uRedKeep);
+      if (uDay) sk *= mix(1.0, 0.94, uAerial);
       if (uDusk) {
         float foliage = smoothstep(0.02, 0.12, c.g - c.b) * (1.0 - smoothstep(0.04, 0.19, c.r - c.g));
         // Yellow to yellow-green, with soft shoulders toward orange and green.
@@ -1383,7 +1333,7 @@ gradePass = new ShaderPass({
         float value = dayTone(y) * (1.0 - uVig * smoothstep(0.25, 0.85, e * 2.2));
         float noiseDay = gh(vUv * vec2(1931.0, 1213.0) + fract(uT) * 91.7) - 0.5;
         value += noiseDay * uGrain * (1.2-y) * min(1.0, min(y/0.15, (1.0-y)/0.06));
-        c += (c-y) * (0.14 + 0.09*uAerial);
+        c += (c-y) * (0.10*(1.0-uAerial));
         c *= y > 0.0 ? value/y : 0.0;
         float blue = smoothstep(0.0, 0.055, c.b-c.r) * (1.0-smoothstep(0.15, 0.25, y));
         vec3 chroma = (c-value) * (1.0-0.26*blue);
@@ -1545,7 +1495,10 @@ function renderReflection() {
   const night = TIMES[timeIdx].night;
   // Ignore transient actor shadow updates. Capture jumps immediately and walk every other frame.
   const jump = shift > 1 || turn > 0.12;
-  const interval = stable ? (night ? 16 : Infinity) : jump ? 1 : 2;
+  // The high festival mirror contains mainly static lamp strings and halls.
+  // Reuse it until the pose, projection, lighting or render target changes.
+  const animateMirror = night && camH < 28;
+  const interval = stable ? (animateMirror ? 16 : Infinity) : jump ? 1 : 2;
   if (!changed && ++reflLast.n < interval) {
     if (wr && wr.tex.value) wr.k.value = wetOn ? 1 : 0;
     return;
@@ -1772,11 +1725,17 @@ function tick() {
   const cover=roof>pos.y+.1?1:0;
   adaptation=THREE.MathUtils.damp(adaptation,cover,cover?1.25:3.5,dt);
   const weather=TIMES[timeIdx];
-  // From above, the outer field shader alone supplies distance haze.
-  const aerial = THREE.MathUtils.smoothstep(pos.y, 12, 55);
+  // Retain a little distance haze above the garden as the outer fields take over.
+  const aerial = THREE.MathUtils.smoothstep(pos.y, 8, 23);
   gradePass.uniforms.uAerial.value = aerial;
-  if (timeIdx === 0) scene.fog.far = weather.fogD * (1 - aerial);
-  renderer.toneMappingExposure=weather.exp*(1+adaptation*(weather.night||weather.rain?.12:.31));
+  const dayAerial = timeIdx === 0 ? aerial : 0;
+  groundUniforms.uDayAerial.value = dayAerial;
+  groundUniforms.uGrassChroma.value = timeIdx === 0 ? 0.075 * (1 - aerial) : 0;
+  if (timeIdx === 0) scene.fog.far = weather.fogD * (1 - 0.94 * aerial);
+  const indoorGain = 1 + adaptation * (weather.night || weather.rain ? 0.12 : 0.31);
+  // Give shaded garden views a lift, tapering back to the panorama exposure.
+  const midHeight = dayAerial * (1 - THREE.MathUtils.smoothstep(pos.y, 28, 55));
+  renderer.toneMappingExposure = weather.exp * indoorGain * (1 + 0.52 * dayAerial + 0.42 * midHeight);
   if(moved&&$('stride').checked&&lens.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
     gait+=moved;
     bob=Math.sin(gait*8.26)*.009; pos.y+=bob;

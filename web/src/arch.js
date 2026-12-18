@@ -72,6 +72,7 @@ function shade(mat, key, uniforms, parts) {
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = AW_VERT(sh.vertexShader);
+    if (parts.vertex) sh.vertexShader = parts.vertex(sh.vertexShader);
     if (parts.uv) sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 silkUV;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nsilkUV=uv;');
@@ -99,30 +100,48 @@ function shade(mat, key, uniforms, parts) {
   return mat;
 }
 
+// Limit the broad daylight shoulder before AgX and the aerial grade.
+// Keep skylight diffuse even when Three substitutes scene.environmentIntensity.
+const clayLight = `
+float clayShoulder(float x) {
+  float excess = max(x-0.145,0.0);
+  return x-excess*excess/(0.052+excess);
+}`;
+const matteClay = `outgoingLight = totalDiffuse + totalEmissiveRadiance
+  + 0.04*reflectedLight.directSpecular + 0.01*reflectedLight.indirectSpecular;`;
+
 // All levels use four rows by four courses. Near UVs carry a whole-period
 // offset so the normal map only adds lap relief to the modelled cross-section.
 function tileWeather(mat) {
   mat.userData.roofTile = true;
-  mat.defines = { ...mat.defines, WET_RMIN: '0.92', WET_SHEEN_K: '0.0' };
+  mat.defines = { ...mat.defines, WET_RMIN: '0.97', WET_SHEEN_K: '0.0' };
   return shade(mat, 'tile', {}, {
-    specular: '0.02',
-    finish: `if(vMapUv.y<240.0 && diffuseColor.g<0.32) {
+    vertex: vs => vs
+      .replace('#include <common>', '#include <common>\nattribute float ridgeRun; varying float vRidgeRun;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvRidgeRun = ridgeRun;'),
+    common: clayLight + 'varying float vRidgeRun;',
+    specular: '0.003',
+    finish: `${matteClay}
+    if(vMapUv.y<240.0 && diffuseColor.g<0.32) {
       // Neutralise sky bounce after direct + environment lighting. Keep night black.
       float luma = dot(outgoingLight,vec3(0.22,0.71,0.07));
       // Measure incident light independently of the pan pigment. Compress
-      // daylight in shade around 0.035 linear, preserving black at night.
+      // daylight in shade around 0.06 linear, preserving black at night.
       float daylight = 0.0;
       #if NUM_DIR_LIGHTS > 0
         daylight = smoothstep(3.0,7.0,directionalLights[0].color.g);
       #endif
       float incident = reflectedLight.directDiffuse.g/max(diffuseColor.g,0.001);
       float shade = max(backSlope,daylight*(1.0-smoothstep(0.08,0.65,incident)));
-      float lifted = 0.048*luma/(0.0065+luma);
-      float value = mix(luma,lifted,shade);
-      value *= 1.0-rootAO*mix(0.56,0.24,shade);
+      float lifted = 0.077*luma/(0.007+luma);
+      float sunlit = clayShoulder(1.28*luma);
+      float value = mix(sunlit,lifted,shade)*patina;
+      // Apply after the daylight shoulder so it cannot flatten the roll crests.
+      value *= mix(1.065,1.035,shade)*(1.0+rollTone);
+      value *= 1.0-rootAO*mix(0.16,0.09,shade);
       float shadeK = 1.0-smoothstep(0.035,0.15,luma);
-      vec3 clay = mix(outgoingLight,vec3(luma),0.60+0.32*shadeK);
-      vec3 tint = mix(vec3(0.98,1.0,1.024),vec3(1.055,1.0,0.95),shadeK);
+      vec3 clay = mix(outgoingLight,vec3(luma),0.88+0.08*shadeK);
+      vec3 tint = mix(vec3(0.976,1.0,1.024),vec3(0.98,1.0,1.025),shadeK);
       clay *= tint;
       outgoingLight = clay * (value / max(1e-7,dot(clay,vec3(0.22,0.71,0.07))));
     } else if(vMapUv.y>240.0) {
@@ -132,6 +151,13 @@ function tileWeather(mat) {
     }`,
     map: `
     float backSlope = 0.0;
+    float patina = 1.0;
+    float rollVisibility = 1.0;
+    float rollTone = 0.0;
+    // Four pitches per atlas repeat. Share the continuous UV footprint with snow.
+    float footprint = fwidth(vMapUv.x)*4.0;
+    float pitchPx = 1.0/max(footprint,1e-5);
+    float resolvedRoll = smoothstep(1.5,3.5,pitchPx);
     float panK = 0.0;
     float rootAO = 0.0;
     {
@@ -159,34 +185,43 @@ function tileWeather(mat) {
         float course = mod(vMapUv.y,128.0);
         float hall = step(64.0,course);
         vec2 tile = vec2(vMapUv.x,course-64.0*hall)*4.0;
+        float runM = tile.y * 0.30;
+        // Keep a broad fundamental when mip filtering loses the clay profile.
+        // At 5–8 px/pitch the narrow fillets and normals contribute less.
+        float detailK = smoothstep(8.0,18.0,pitchPx);
+        rollVisibility = resolvedRoll*mix(0.36,1.0,detailK);
+        rollTone = -resolvedRoll*mix(0.135,0.12,detailK)*cos(6.2831853*tile.x);
+        // Average the baked cavity colour as well as procedural edges.
+        diffuseColor.rgb = mix(vec3(0.060,0.063,0.065),diffuseColor.rgb,rollVisibility);
         float row = floor(tile.x);
         float offset = abs(fract(tile.x)-0.5);
         tile.y += 0.38*(awH(vec2(row,7.1))-0.5);
         float fired = awH(vec2(row, floor(tile.y)));
         // Three to four rolls per runnel, with slower changes down the slope.
         float band = awN(vec2(tile.x*0.29,tile.y*0.049));
-        float runM = tile.y * 0.30;
-        float fade = 1.0-smoothstep(0.28,0.62,fwidth(tile.x));
+        float stripK = 1.0-smoothstep(0.55,1.5,footprint);
         // Both meshes use ±0.25 pitch for the spring lines of a cover tile.
         // Fade subpixel edges into the existing mip-filtered clay atlas.
-        float footprint = fwidth(tile.x);
         float blur = clamp(0.45*footprint,0.008,0.10);
         panK = smoothstep(0.25-blur,0.25+blur,offset)
-             * (1.0-smoothstep(0.09,0.32,footprint));
+             * rollVisibility;
         rootAO = panK*(1.0-smoothstep(0.29,0.39,offset));
-        diffuseColor.rgb *= 1.0-0.40*panK;
-        float farHall = hall*smoothstep(16.0,32.0,length(vViewPosition));
-        float rain = (band-0.5)*mix(0.16,0.09,farHall);
+        diffuseColor.rgb *= 1.0-0.13*panK;
+        float rain = (band-0.5)*mix(0.16,0.21,hall);
         float firing = 0.12*(smoothstep(0.21,0.79,cloud)-0.5);
-        float edgeBand = 1.0-smoothstep(0.08,1.2,runM);
+        float dustBand = 1.0-smoothstep(0.08,0.84,runM);
+        float streak = (1.0-smoothstep(0.08,0.85,vRidgeRun))*(0.13+0.18*band);
         float strip = awH(vec2(row,19.3));
-        diffuseColor.rgb *= (1.0+fade*(0.12*strip+0.08*fired-0.10))*(1.0+rain+firing-0.075*edgeBand);
+        // In the mid-grey range AgX roughly halves relative linear contrast.
+        float grain = (grit-0.5)*(1.0-smoothstep(0.01,0.035,length(fwidth(wpW))));
+        patina = (1.0+stripK*0.30*(strip-0.5))*(1.0+rain+firing+0.22*dustBand-streak+0.16*grain);
+        diffuseColor.rgb *= 1.0+rollVisibility*0.08*(fired-0.5);
         // Filter both sides of an 18 mm joint in course space.
         float aa = clamp(fwidth(tile.y)*0.5,0.003,0.17);
         float lap = fract(tile.y+0.25)-0.25;
         float joint = smoothstep(-0.06-aa,-0.06+aa,lap)-smoothstep(-aa,aa,lap);
         float lime = smoothstep(-aa,aa,lap)-smoothstep(0.085-aa,0.085+aa,lap);
-        diffuseColor.rgb *= 1.0+(-0.25*joint+0.06*lime)*(1.0-smoothstep(0.12,0.52,fwidth(tile.y)));
+        diffuseColor.rgb *= 1.0+(-0.25*joint+0.06*lime)*rollVisibility*(1.0-smoothstep(0.12,0.52,fwidth(tile.y)));
         // One soft 2–6 cm deposit per 12 cm cell, at most 19.64% coverage.
         vec2 patchUV = wpW.xz/0.12;
         vec2 cell = floor(patchUV);
@@ -205,9 +240,9 @@ function tileWeather(mat) {
         float spots = awN(wpW.xz*8.6)*(0.45+0.55*grit);
         float moss = damp*flank*smoothstep(0.44,0.62,spots);
         vec3 olive = diffuseColor.g*vec3(0.72,0.77,0.65);
-        diffuseColor.rgb = mix(diffuseColor.rgb,olive,moss*fade);
+        diffuseColor.rgb = mix(diffuseColor.rgb,olive,moss*rollVisibility);
       }
-      awRough=0.96+0.06*(grit-0.5);
+      awRough=0.97+0.03*grit;
     }`,
     normal: `
     #ifdef USE_NORMALMAP_TANGENTSPACE
@@ -247,25 +282,24 @@ function tileWeather(mat) {
 // 灰塑 ridges (正脊 / 垂脊 / 戗脊): fine grey plaster with a light dusting on top.
 function ridgeWeather(mat, tone = 0) {
   mat.userData.ridgeCap = tone !== 2;
-  mat.defines = { ...(mat.defines || {}), WET_RMIN: '0.88', WET_SHEEN_K: '0.0' };
+  mat.envMapIntensity = 0.06;
+  mat.defines = { ...(mat.defines || {}), WET_RMIN: '0.97', WET_SHEEN_K: '0.0' };
   return shade(mat, 'rg', {}, {
     uv: true,
-    common: 'varying vec2 silkUV;',
-    specular: '0.045',
-    finish: `if (diffuseColor.g<0.29) {
-      // Keep the relief legible beyond the highlight shoulder.
-      float peak = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
-      float hot = max(0.0,peak-0.065);
-      outgoingLight *= (0.065+0.044*hot/(0.044+hot))/max(0.065,peak);
-      outgoingLight *= courseTone;
-      if (silkUV.y < -9.0) {
-        // The recessed mouth shares the same plaster, with occlusion inside.
-        #if NUM_DIR_LIGHTS > 0
-          outgoingLight = mix(outgoingLight,vec3(0.043,0.047,0.050),
-            0.90*smoothstep(3.0,7.0,directionalLights[0].color.g));
-        #endif
-        if (silkUV.y < -11.0) outgoingLight *= 0.17;
-      }
+    common: clayLight + 'varying vec2 silkUV;',
+    specular: '0.003',
+    finish: `${matteClay}
+    if (diffuseColor.g<0.29) {
+      float luma = dot(outgoingLight,vec3(0.22,0.71,0.07));
+      float value = clayShoulder(0.83*luma);
+      #if NUM_DIR_LIGHTS > 0
+        float day = smoothstep(3.0,7.0,directionalLights[0].color.g);
+        float incident = reflectedLight.directDiffuse.g/max(diffuseColor.g,0.001);
+        float shade = day*(1.0-smoothstep(0.08,0.65,incident));
+        value = mix(value,0.077*luma/(0.007+luma),shade);
+      #endif
+      outgoingLight = mix(outgoingLight,vec3(luma),0.94)*vec3(0.94,1.0,1.05)
+        * (value/max(luma,1e-7))*courseTone;
     }`,
     map: `float courseTone = 1.0;
     {
@@ -279,17 +313,14 @@ function ridgeWeather(mat, tone = 0) {
       vec2 grainUV = (wpW.xz + wpW.y*vec2(0.73,-0.67))*52.0;
       float grain = (awN(grainUV)-0.5)*(1.0-smoothstep(0.5,1.4,length(fwidth(grainUV))));
       diffuseColor.rgb *= 1.0 + 0.12*grain;
-      diffuseColor.rgb += vec3(0.016,0.015,0.013)*smoothstep(0.55,0.95,wnW.y);
-      // Negative UVs mark the brick bands. Darken their lower arrises.
+      float cloud = awN(wpW.xz*0.31 + wpW.y*0.04);
+      courseTone = 0.93+0.24*(smoothstep(0.21,0.79,cloud)-0.5)+0.09*grain;
+      // Hard, downward-facing bevels and the recessed 当沟 receive less sky.
       if (silkUV.y < -0.5 && silkUV.y > -9.0) {
-        float band = ceil(-silkUV.y*0.5);
-        float y = silkUV.y+2.0*band;
-        courseTone = band<1.5 ? 0.33 : band<2.5 ? 0.62 : 0.86;
-        float pixel = max(0.01,fwidth(y));
-        float seam = (1.0-smoothstep(0.09,0.19+pixel,y))*min(1.0,0.25/pixel);
-        courseTone *= 1.0-0.73*seam*(1.0-abs(wnW.y));
+        courseTone *= silkUV.y > -2.5 ? 0.66 : silkUV.y > -4.5 ? 0.91 : 1.0;
       }
-      awRough = 0.92 + 0.05*grain;
+      courseTone *= mix(0.44,1.0,smoothstep(-0.65,-0.08,wnW.y));
+      awRough = 0.985 + 0.03*grain;
     }`,
   });
 }
@@ -566,7 +597,7 @@ const painted = (t, o = {}, key = '') =>
   );
 
 function greyTile() {
-  return tileWeather(std({ ...tileF, color: tileF.color.clone(), side: THREE.DoubleSide, roughness: 0.96, envMapIntensity: 0.32 }));
+  return tileWeather(std({ ...tileF, color: tileF.color.clone(), side: THREE.DoubleSide, roughness: 0.99, envMapIntensity: 0.06 }));
 }
 
 export const MAT = {
@@ -574,8 +605,8 @@ export const MAT = {
   tileGreen: greyTile(),
   tileGold: greyTile(),
   thatch: std({ color: '#d3cfc7', roughness: 1, map: T.thatchTexture(), side: THREE.DoubleSide }),
-  ridge: ridgeWeather(std({ color: '#55595c', roughness: 0.9 })),            // 灰塑 ridge body
-  eaveTile: ridgeWeather(std({ color: '#64686a', roughness: 0.88 }), 2),     // 檐口 筒瓦/勾头/滴水 (fired clay)
+  ridge: ridgeWeather(std({ color: '#5c6062', roughness: 0.99 })),            // 灰塑 ridge body
+  eaveTile: ridgeWeather(std({ color: '#64686a', roughness: 0.99 }), 2),     // 檐口 筒瓦/勾头/滴水 (fired clay)
   eaveTileGreen: std({ color: '#64686a', roughness: 0.9 }),
   column: lacquerWeather(std({ ...lacquerRed, roughness: 0.6 }), { foot: 1 }),
   columnPlain: lacquerWeather(std({ ...woodPlain, roughness: 0.8 }), { foot: 1, paint: 0 }), // 并无朱粉涂饰
@@ -626,7 +657,7 @@ export const MAT = {
   kanqiang: triplanarPBR(std({}), 'brick_wall_08', { scale: 0.55, tint: '#bfc2c5', key: 'k' }), // 槛墙: grey brick (86 版)
   paving: triplanarPBR(std({}), 'large_grey_tiles', { scale: 0.42, normalScale: 0.18, tint: '#b9b7b0', joints: true, key: 'pv' }),
   pebble: triplanarPBR(std({}), 'multicolored_pebble_floor', { scale: 0.7 }),
-  ridgeDark: ridgeWeather(std({ color: '#55595c', roughness: 0.9 }), 1),  // 吻兽 / 当沟 / 脊帽: dark grey 灰塑, matte
+  ridgeDark: ridgeWeather(std({ color: '#5c6062', roughness: 0.99 }), 1),  // 吻兽 / 当沟 / 脊帽: matching 灰塑, matte
   latticePlain: latticeFor('bubujin', '#5e4330'),
   doorPlain: doorFor('#5e4330', '#cfc6b0'),
   hangLatticePlain: std({ map: T.hangingLatticeTexture('#5e4330'), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
@@ -685,7 +716,9 @@ export function setWindowGlow(k) { glowU.value = k; }
 export const lanternSpots = []; // filled from mesh.userData.lantern after placement
 
 const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-const RIDGE_CAP = new THREE.CylinderGeometry(0.24, 0.24, 1, 10, 1, true, 0, Math.PI).rotateZ(Math.PI / 2); // unit length along x, top half
+// Closed half cylinders, unit length along X. Wall copings use six facets.
+const ridgeCap = segments => new THREE.CylinderGeometry(1,1,1,segments,1,false,0,Math.PI).rotateZ(Math.PI/2);
+const RIDGE_CAP = ridgeCap(10), WALL_CAP = ridgeCap(6);
 // Stone blocks with a small rounded arris (~3.5 cm): catches a highlight line and the edge-wear shader.
 const RB = new Map();
 const rbox = (w, h, d, m, r = 0.035) => {
@@ -843,21 +876,52 @@ export function roof(w, d, H, type, mat = MAT.tile, opts = {}) {
   if (detail && type === 'xieshan') grp.add(gable(a, b, H, yAt));
   if (mat !== MAT.thatch && (type === 'xieshan' || type === 'yingshan' || type === 'wudian' || opts.mainRidge)) {
     const rl = type === 'wudian' ? Math.max(0.5, w - d) : type === 'xieshan' ? w - 1.1 * (d / 2) : w;
-    // 当沟、两道外挑混砖和半圆盖瓦。小墙帽保留较低的轮廓。
-    const k = detail ? 1 : 0.62;
-    const bands = detail ? [[-0.04,0.20,0.34],[0.16,0.12,0.39],[0.28,0.12,0.44]]
-                         : [[-0.04,0.37,0.43]];
-    for (const [j,[bottom,height,width]] of bands.entries()) {
-      const band = box(rl,height*k,width*k,MAT.ridge);
-      const uv = band.geometry.attributes.uv;
-      if (detail) for (let i=0;i<uv.count;i++) uv.setY(i,uv.getY(i)-2*(j+1));
-      grp.add(at(band,0,H+(bottom+height/2)*k,0));
+    // Explicit courtyard grades take precedence over the span of an unclassified roof.
+    const hip = type === 'xieshan' || type === 'wudian';
+    const large = hip && (opts.grade ? opts.grade === 'da' : w >= 16);
+    const width = large ? 0.40 : 0.29;
+    const radius = width/2 + (detail ? 0.02 : 0);
+    const seat = large ? 0.32 : 0.21;
+    const course = large ? 0.078 : 0.065;
+    if (detail) {
+      // Two 45° undersides. Split their normals at the arris so a long
+      // vertical face cannot average the shadow away.
+      const levels = [-0.04, seat-2*course, seat-course, seat];
+      const widths = [width-0.15, width-0.054, width];
+      for (let j=0; j<3; j++) {
+        const height = levels[j+1]-levels[j];
+        const band = new THREE.BoxGeometry(rl,height,widths[j],1,j ? 2 : 1,1).toNonIndexed();
+        const { position, uv } = band.attributes;
+        for (let i=0; i<position.count; i++) {
+          const y = position.getY(i), z = position.getZ(i);
+          if (j && y === 0) position.setY(i,0.022-height/2);
+          if (j && y < 0) position.setZ(i,z-Math.sign(z)*0.022);
+          uv.setY(i,-2*(j+1));
+        }
+        band.computeVertexNormals();
+        grp.add(at(new THREE.Mesh(band,MAT.ridge),0,H+levels[j]+height/2,0));
+      }
+    } else {
+      grp.add(at(box(rl,seat+0.04,width,MAT.ridge),0,H+(seat-0.04)/2,0));
     }
-    const cap = RIDGE_CAP.clone().scale(rl,(detail ? 0.88 : 0.62)*k,(detail ? 0.88 : 0.80)*k);
-    const uv = cap.attributes.uv;
-    for (let i=0;i<uv.count;i++) uv.setXY(i,rl*uv.getY(i),5+uv.getX(i));
-    grp.add(at(new THREE.Mesh(cap,MAT.ridgeDark),0,H+(detail ? 0.40 : 0.33)*k,0));
-    if (detail) for (const sx of [-1,1]) grp.add(wen(1.12,sx,sx*(rl/2+0.25),H+0.11));
+    // Closed semicircle ends give small ridges a flush termination.
+    const cap = (detail ? RIDGE_CAP : WALL_CAP).clone().scale(rl,radius,radius);
+    const { uv, position, normal } = cap.attributes;
+    for (let i=0; i<uv.count; i++) {
+      const end = Math.abs(normal.getX(i)) > 0.9;
+      // Turn the two outermost arc segments under the round shoulder.
+      // Move the end fan rim with them, leaving its centre on the axis.
+      if (detail && Math.abs(position.getZ(i)) > radius*0.93) {
+        const sign = Math.sign(position.getZ(i));
+        const rim = position.getY(i) < 0.001;
+        position.setXYZ(i,position.getX(i),rim ? 0 : 0.020,sign*(rim ? radius-0.020 : radius));
+        if (!end) normal.setXYZ(i,0,rim ? -0.8 : 0,sign*(rim ? 0.6 : 1));
+      }
+      const capUp = detail && position.getY(i)<0.021 ? 0 : position.getY(i)/radius;
+      uv.setXY(i,position.getX(i)+rl/2,(end ? 7 : 5)+capUp);
+    }
+    grp.add(at(new THREE.Mesh(cap,MAT.ridgeDark),0,H+seat,0));
+    if (detail && large) for (const sx of [-1,1]) grp.add(wen(sx,sx*(rl/2+0.15),H));
   }
   if (detail && (type === 'xieshan' || type === 'wudian')) {
     const inner = type === 'xieshan' ? a - 0.55 * b : Math.max(0, a - b);
@@ -1008,7 +1072,7 @@ function ridgeTube(f, r) {
   return new THREE.Mesh(geo, MAT.ridge);
 }
 
-// 正吻: ridge-end dragon head swallowing the ridge — open jaw at the bottom, curled tail and 剑把 on top.
+// 正吻: ridge-end dragon head swallowing the ridge — the open jaws wrap around the cap.
 const WEN_GEO = (() => {
   const sh = new THREE.Shape();
   sh.moveTo(0, 0);
@@ -1016,50 +1080,33 @@ const WEN_GEO = (() => {
   sh.quadraticCurveTo(0.91, 0.02, 0.88, 0.18);
   sh.lineTo(0.73, 0.13);
   sh.lineTo(0.17, 0.16);
-  sh.lineTo(0.14, 0.43);
-  sh.lineTo(0.57, 0.49);
-  sh.lineTo(0.63, 0.36);
-  sh.lineTo(0.78, 0.52);
-  sh.quadraticCurveTo(0.68, 0.78, 0.36, 0.85);
+  sh.quadraticCurveTo(0.02, 0.41, 0.22, 0.64);
+  sh.lineTo(0.61, 0.68);
+  sh.lineTo(0.72, 0.54);
+  sh.lineTo(0.84, 0.67);
+  sh.quadraticCurveTo(0.68, 0.86, 0.36, 0.89);
   sh.lineTo(0.30, 0.99);
   sh.lineTo(0.04, 0.98);
-  // Curl back toward the sword, leaving sky between the tip and the neck.
+  // Curl back, leaving sky between the tip and the neck.
   sh.bezierCurveTo(-0.27, 1.30, -0.62, 0.92, -0.37, 0.72);
   sh.quadraticCurveTo(-0.22, 0.63, -0.21, 0.86);
   sh.bezierCurveTo(-0.46, 0.78, -0.30, 1.14, -0.14, 0.88);
   sh.quadraticCurveTo(-0.02, 0.70, -0.12, 0.42);
   sh.lineTo(0, 0);
 
-  // Inset cheeks sit just outside the 44 cm ridge, behind the lips.
-  const mouth = new THREE.Shape();
-  mouth.moveTo(0.12,0.14);
-  mouth.lineTo(0.59,0.12);
-  mouth.lineTo(0.54,0.51);
-  mouth.lineTo(0.11,0.45);
-  const plaster = (shape,depth,tag) => {
-    const part = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 6 });
-    const uv = part.attributes.uv;
-    for (let i=0;i<uv.count;i++) uv.setY(i,tag);
-    return part.translate(0,0,-depth/2);
-  };
-  const g = mergeGeometries([plaster(sh,0.32,-10),plaster(mouth,0.28,-12)]);
-  return g;
+  const g = new THREE.ExtrudeGeometry(sh, {
+    depth: 0.42, curveSegments: 4, bevelSegments: 1, bevelSize: 0.018, bevelThickness: 0.024,
+  }).translate(0,0,-0.21);
+  const uv = g.attributes.uv;
+  for (let i=0;i<uv.count;i++) uv.setY(i,-10);
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox;
+  const scaleY = 0.86/(max.y-min.y);
+  return g.translate(0,-min.y,0).scale(0.73,scaleY,1);
 })();
-function wen(h, sx, x, y) {
-  const g = new THREE.Group();
+function wen(sx, x, y) {
   const m = new THREE.Mesh(WEN_GEO, MAT.ridgeDark);
-  m.scale.set(h, h, 1.65);
-  if (sx > 0) m.rotation.y = Math.PI; // preserve winding after static batching
-  g.add(m);
-  const grip = new THREE.Group();
-  grip.add(at(cyl(0.046,0.37,MAT.ridgeDark,8),0,0.16,0));
-  grip.add(at(box(0.31,0.055,0.135,MAT.ridgeDark),0,0.055,0));
-  grip.add(at(cyl(0.079,0.07,MAT.ridgeDark,8),0,0.36,0));
-  grip.rotation.z = -sx*0.32;
-  grip.position.set(-sx*0.12,h*0.96,0);
-  g.add(grip);
-  g.position.set(x, y, 0);
-  return g;
+  return at(m,x,y,0,sx > 0 ? Math.PI : 0);
 }
 // 走兽 (seated beast) and 仙人 (rider) silhouettes for the hip ridge ends.
 const BEAST_GEO = (() => {
@@ -1251,6 +1298,7 @@ function roofFaces(a, b, type, sides, opts) {
     faces.push({
       pitch: opts.pitch ?? HALL_PITCH,
       strongWeathering: opts.strongWeathering,
+      mainRidge: opts.mainRidge,
       nx,
       nz,
       depth,
@@ -1289,6 +1337,8 @@ function surface(pos, uv, index, colors) {
 function emptyTileLevel() {
   const geo = surface([], [], []);
   geo.setAttribute('snowShift', new THREE.Float32BufferAttribute([], 3));
+  geo.setAttribute('snowSlope', new THREE.Float32BufferAttribute([], 1));
+  geo.setAttribute('ridgeRun', new THREE.Float32BufferAttribute([], 1));
   return geo;
 }
 
@@ -1297,10 +1347,12 @@ function tileSkin(faces, yAt, type, segments, ends) {
   const pos = [],
     uv = [],
     idx = [];
-  const snowShift = [];
-  const snowOverhang = 0.08;
+  const snowShift = [], snowSlope = [], ridgeRun = [];
+  const snowOverhang = 0.118; // rounded nose reaches 60 mm beyond the 78 mm clay rim
   const pitch = faces[0].pitch,
     radius = pitch / 4;
+  const lipTop = radius + 0.028;
+  const lipBottom = lipTop - 0.098;
   const radial = [],
     endIndices = [];
   // Whole atlas periods preserve the sampled clay and lap normals.
@@ -1364,8 +1416,16 @@ function tileSkin(faces, yAt, type, segments, ends) {
     }
     let last,
       distance = 0;
+    // 卷棚 has one tangent across each row. Fade it to horizontal at the
+    // curved crown. Zero tags ordinary roofs, one a level rolled crown.
+    const snowSlopeAt = v => {
+      if (type !== 'juanpeng') return 0;
+      const a = Math.max(0, v - 0.02), b = Math.min(depth, v + 0.02);
+      return 1 + (sample(0, b) - sample(0, a)) / (b - a)
+        * (1 - THREE.MathUtils.smoothstep(v / depth, 0.6, 0.85));
+    };
     // The eave tangent is (nz,0,-nx). Rotate the radial up vector with the roof slope.
-    const emit = (u, v, arc) => {
+    const emit = (u, v, arc, slope = snowSlopeAt(v)) => {
       const [x, z] = point(u, v),
         k = pos.length / 3;
       const [l, h] = bounds(v);
@@ -1373,12 +1433,14 @@ function tileSkin(faces, yAt, type, segments, ends) {
       const free = THREE.MathUtils.smoothstep(seat, 0.58, 1.25);
       const roll = relief(u) * free;
       pos.push(x, sample(u, v) + roll, z);
+      if (slope) snowSlope[k] = slope;
+      ridgeRun[k] = type === 'juanpeng' && !f.mainRidge ? 1 : depth-v;
       // Fill pans to the same level as the crowns. Follow the mitre at the lip.
       const over = snowOverhang * Math.max(0, 1 - v / 0.32);
       const [low, high] = bounds(v - over);
       const [ex, ez] = point(THREE.MathUtils.clamp(u, low, high), v - over);
       snowShift[3 * k] = ex - x;
-      snowShift[3 * k + 1] = radius + 0.018 - roll - (0.009 * over) / snowOverhang;
+      snowShift[3 * k + 1] = radius + 0.042 - roll - (0.014 * over) / snowOverhang;
       snowShift[3 * k + 2] = ez - z;
       uv.push((u / pitch + 0.5) / 4, arc / 1.2 + uvBase);
       if (near) {
@@ -1400,10 +1462,11 @@ function tileSkin(faces, yAt, type, segments, ends) {
         prevArc = distance;
       if (j) distance += Math.hypot(v - rows[j - 1], sample(0, v) - sample(0, rows[j - 1]));
       const row = [];
+      const slope = snowSlopeAt(v);
       let prev = -Infinity;
       for (let i = 0; i < xs.length; i++) {
         const u = THREE.MathUtils.clamp(xs[i], l, h);
-        row.push(u - prev < 1e-6 ? row[i - 1] : emit(u, v, distance));
+        row.push(u - prev < 1e-6 ? row[i - 1] : emit(u, v, distance, slope));
         prev = u;
         if (!i || !last) continue;
         const a = last[i - 1],
@@ -1489,10 +1552,10 @@ function tileSkin(faces, yAt, type, segments, ends) {
     }
     // Folded snow lip on every skin, including the undecorated wall caps.
     const rounded = segments >= 4;
-    const lipSteps = Math.ceil((right - left) / (rounded ? 0.24 : 0.65));
+    const lipSteps = Math.max(1, Math.ceil((right - left) / (rounded ? 0.24 : 0.65)));
     const profile = rounded
-      ? [[snowOverhang,radius+0.009],[snowOverhang+0.018,radius-0.008],[0.088,-0.012],[0,-0.016]]
-      : [[snowOverhang,radius+0.009],[0,0]];
+      ? [[snowOverhang,lipTop],[0.138,lipTop-0.022],[0.136,lipBottom],[0.022,lipBottom+0.012]]
+      : [[snowOverhang,lipTop],[0.136,lipBottom]];
     for (let j = 0; j <= lipSteps; j++) {
       const u = left + ((right - left) * j) / lipSteps;
       const [x, z] = point(u, 0);
@@ -1506,8 +1569,8 @@ function tileSkin(faces, yAt, type, segments, ends) {
         const v = pos.length/3;
         pos.push(x,y,z);
         // A negative V tags the folded snow edge. Interpolate its curved normals.
-        uv.push(tileU,-1.0+0.01*(v-k));
-        const angle = rounded ? Math.PI*(v-k)/(profile.length-1) : Math.PI/2;
+        uv.push(tileU,-1.0+0.5*(lipTop-rise)/(lipTop-lipBottom));
+        const angle = rounded ? Math.PI*(v-k)/(profile.length-1) : (v === k ? 0.6 : 2.0);
         radial.push(v,nx*Math.sin(angle),Math.cos(angle),nz*Math.sin(angle));
         snowShift[3*v] = ex-x;
         snowShift[3*v+1] = rise;
@@ -1587,6 +1650,12 @@ function tileSkin(faces, yAt, type, segments, ends) {
   const shift = new Float32Array(pos.length);
   for (let i = 0; i < snowShift.length; i++) shift[i] = snowShift[i] ?? 0;
   geo.setAttribute('snowShift', new THREE.BufferAttribute(shift, 3));
+  const slopes = new Float32Array(pos.length / 3);
+  for (let i = 0; i < snowSlope.length; i++) slopes[i] = snowSlope[i] ?? 0;
+  geo.setAttribute('snowSlope', new THREE.BufferAttribute(slopes, 1));
+  const runs = new Float32Array(pos.length/3).fill(1);
+  for (let i=0; i<ridgeRun.length; i++) runs[i] = ridgeRun[i] ?? 1;
+  geo.setAttribute('ridgeRun', new THREE.BufferAttribute(runs, 1));
   geo.userData.endCount = endIndices.length;
   const normals = geo.attributes.normal;
   for (let i = 0; i < radial.length; i += 4)
@@ -1602,11 +1671,13 @@ const timberEnds = shade(
   {
     uv: true,
     common: 'varying vec2 silkUV;',
-    specular: '0.025',
-    finish: `if(diffuseColor.r>1.5*diffuseColor.g) {
-    float hot=max(0.0,outgoingLight.r-0.14);
-    outgoingLight*=(0.14+0.07*hot/(0.07+hot))/max(0.14,outgoingLight.r);
-  }`,
+    specular: '0.004',
+    finish: `if (silkUV.x < -1.5 && diffuseColor.g < 0.3) {
+      float knee = silkUV.x < -2.5 ? 0.032 : 0.024;
+      float peak = max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+      float hot = max(0.0,peak-knee);
+      outgoingLight *= (knee+0.014*hot/(0.014+hot))/max(knee,peak);
+    }`,
     map: `{
     // Cap UVs are unit-disc coordinates.
     float radius=length(silkUV);
@@ -1623,8 +1694,8 @@ function eaveFrame(faces, yAt, near) {
     idx = [],
     colors = [],
     normals = [];
-  const clay = new THREE.Color('#55595c'),
-    red = new THREE.Color('#7a2a22');
+  const clay = new THREE.Color('#55595c').multiplyScalar(0.55),
+    red = new THREE.Color('#6e3a30').multiplyScalar(0.46);
   const wood = new THREE.Color('#3e2420'),
     green = new THREE.Color('#2f5a50'),
     celadon = new THREE.Color('#38504e');
@@ -1639,15 +1710,16 @@ function eaveFrame(faces, yAt, near) {
     }
     const n = Math.max(1, Math.ceil((h - l) / (near ? rafterSpacing : 0.48)));
     // 连檐 sits forward of the backing board but behind the drips.
-    const seam = -0.054;
+    const seam = -0.030;
     for (const [top, bottom, c, v] of [
       [0, -0.142, clay, 0],
-      [seam, seam - 0.056, red, -0.052],
+      [seam, seam - 0.022, red, -0.012],
     ]) {
       for (let i = 0; i <= n; i++) {
         const u = l + ((h - l) * i) / n;
-        const k = put(u, v, top, c);
-        put(u, v, bottom, c);
+        const tag = c === red ? -3 : -2;
+        const k = put(u, v, top, c, 0.58, tag);
+        put(u, v, bottom, c, 1, tag);
         if (i) idx.push(k - 2, k - 1, k, k, k - 1, k + 1);
       }
     }
@@ -2161,6 +2233,9 @@ export function hall({
     const r = roof(W + oh * 2, D + oh * 2, rH, roofType, roofMat, {
       pitch,
       strongWeathering, mainRidge,
+      // 配殿用旋子彩画和宫灯。苏式院落即使面阔超过 16 m 也平收。
+      grade: dougong === true || paint === 'hexi' || (paint === 'xuanzi' && lanterns === 'palace')
+        ? 'da' : paint === 'su' ? 'xiao' : undefined,
       overhang: oh,
       detail: !rustic && roofType !== 'thatch',
     });
@@ -2267,17 +2342,17 @@ export function addCouplet(g, [left, right], { y, h, x, z, style }) {
 // Two-storey building (楼/阁) with balcony.
 export function lou({
   pitch = HALL_PITCH, stairSide = 0, w = 14, d = 8, h1 = 3.8, h2 = 3.4, bays = 5,
-  roofType = 'xieshan', plaque, roofMat = MAT.tile, paint, lattice, tone,
+  roofType = 'xieshan', plaque, roofMat = MAT.tile, paint, lattice, tone, dougong = false,
 } = {}) {
   const g = new THREE.Group();
   const low = hall({ w, d, h: h1, bays, roofType: 'none', roofMat, paint, lattice, tone });
   // 腰檐取代底层屋面，保留底层隔扇和灯具。
   g.add(low);
-  const skirt = roof(w + 3.2, d + 3.2, 1.2, 'wudian', roofMat, { pitch, p: 1.3 });
+  const skirt = roof(w + 3.2, d + 3.2, 1.2, 'wudian', roofMat, { pitch, p: 1.3, grade: dougong === true || paint === 'hexi' ? 'da' : undefined });
   skirt.position.y = 0.6 + h1;
   // punch the centre: skirt roof is cosmetic, upper storey sits above
   g.add(skirt);
-  const up = hall({ pitch, w: w - 1, d: d - 1, h: h2, bays, roofType, roofMat, platform: 0.3, platMat: MAT.wood, plaque, paint, lattice, tone });
+  const up = hall({ pitch, dougong, w: w - 1, d: d - 1, h: h2, bays, roofType, roofMat, platform: 0.3, platMat: MAT.wood, plaque, paint, lattice, tone });
   up.position.y = 0.6 + h1 + 0.9;
   g.add(up);
   // 平座出挑，栏杆落在挑出的边枋上。四角共用望柱。

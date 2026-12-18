@@ -281,7 +281,9 @@ function shadeSDF(sdf, pos, idx, base, seed, ao = [0.06, 0.14, 0.28], tintF = 3)
   for (const v of order) {
     const key = Math.floor(pos[3*v]/cell)*4096 + Math.floor(pos[3*v+2]/cell);
     const h = uv[2*v];
-    if (nor[3*v+1]>0.55 && uv[2*v+1]<0.35) lips.set(key,h);
+    const ny = nor[3*v+1];
+    // Catch the underside of an overhang or a recessed channel, not every upward face.
+    if ((ny < -0.28 && ny > -0.92) || (Math.abs(ny)<0.48 && uv[2*v+1]>0.42)) lips.set(key,h);
     // Reserve .75 in the fractional channel for columns without an uphill lip.
     const drop = lips.has(key) ? lips.get(key)-h : 1.5;
     uv[2*v+1] = -(1+Math.round(255*uv[2*v+1])+0.5*drop);
@@ -662,33 +664,24 @@ export function rockMaterial() {
         // The albedo scan itself contains pale blotches. Retain its fine
         // variations without boosting the bright tail on exposed faces.
         float bareFace = (1.0-bankK)*(1.0-shelterK);
-        detailK = mix(detailK,1.0+0.11*clamp(contrast,-1.0,0.55),bareFace);
+        detailK = mix(detailK,1.0+min(0.10,0.26*contrast*inversesqrt(0.018+contrast*contrast)),bareFace);
         float reliefK = detailK*(0.96+0.04*rkOrm.r)*strata;
 
-        // Only SDF columns with a real uphill lip can feed a group. Keep
+        // Only SDF columns with a real uphill lip can feed a wash. Keep
         // the distance independent of missing neighbours at triangle edges.
         float fall = vRkDrop.x * length(vec2(dFdx(rp.y),dFdy(rp.y))) /
           max(0.00001,vRkDrop.y*length(vec2(dFdx(vRkH),dFdy(vRkH))));
-        float across = (abs(Nw.x)>abs(Nw.z) ? rp.z : rp.x)+0.038*(grain-0.44);
-        float blur = fwidth(across);
+        // An elongated, warped wash tapers as water disperses below each lip.
+        float blur = max(length(dFdx(rp.xz)),length(dFdy(rp.xz)));
         float streak = 0.0;
         if (vRkDrop.y>0.55 && fall<2.0 && blur<0.10 && abs(Nw.y)<0.68) {
-          // Hash a sparse cluster, then choose the closest of 1–4 irregular
-          // centres. No repeat interval for the individual runs.
-          float groupId = floor(across/1.65);
-          float seed = rk_h(vec3(groupId,2.17,5.76));
-          float count = floor(6.0*seed)-1.0;
-          float x = across-groupId*1.65-0.12-0.81*rk_h(vec3(groupId,seed,8.3));
-          vec3 jitter = vec3(rk_h(vec3(seed,8.1,3.3)),rk_h(vec3(seed,3.3,1.1)),rk_h(vec3(seed,1.2,4.8)));
-          vec4 centers = vec4(0.0,vec3(0.09,0.27,0.45)+0.12*jitter);
-          vec3 mid = 0.5*(centers.xyz+centers.yzw);
-          float id = dot(step(mid,vec3(x)),vec3(1.0));
-          float key = rk_h(vec3(groupId,id+1.0,seed));
-          float radius = 0.01+0.04*key;
-          float dist = abs(x-centers[int(id)]);
-          streak = step(id+0.5,count)*smoothstep(0.55,0.92,vRkDrop.y)
-                 * (1.0-smoothstep(0.3*radius,radius+0.3*blur,dist))
-                 * (1.0-smoothstep(0.0,0.5+1.5*rk_h(vec3(key,seed,1.7)),fall))
+          float wash = rk_n(vec3(rp.xz*3.2,rp.y*0.48)+4.7);
+          float run = 0.52+1.42*warp;
+          float tail = smoothstep(0.0,run,fall);
+          float radius = (0.31+0.16*grain)*(1.0-0.68*tail);
+          float dist = abs(wash-0.68+0.16*(grain-0.44));
+          streak = smoothstep(0.55,0.93,vRkDrop.y)*(1.0-tail)
+                 * (1.0-smoothstep(0.0,radius+blur,dist))
                  * (1.0-smoothstep(0.018,0.10,blur))*(1.0-smoothstep(0.25,0.68,abs(Nw.y)));
         }
         float north = smoothstep(0.0,0.75,-Nw.z)*smoothstep(-0.7,0.3,Nw.y);
@@ -701,7 +694,7 @@ export function rockMaterial() {
         float tide = smoothstep(0.21,0.3,rp.y)*(1.0-smoothstep(0.34,0.6,rp.y));
         float pocket = upRock*smoothstep(0.035,0.24,vRkC);
         float bankMoss = max(max(pocket,north),0.72*tide)*smoothstep(0.31,0.49,mossN);
-        moss = min(0.92,mix(moss,bankMoss,bankK));
+        moss = min(0.92,mix(moss,bankMoss,bankK))*max(shelterK,cav);
         vec3 mc = rkT1(uRkMoss,0.6).rgb;
         mc = mix(vec3(0.089,0.145,0.048),vec3(0.047,0.058,0.026),bankK)
            * clamp(0.81+dot(mc,rkLum)*2.1,0.82,1.32);
@@ -713,10 +706,12 @@ export function rockMaterial() {
         float colony = shelterK*(0.50+0.50*smoothstep(0.1,0.85,vRkH))
                      * smoothstep(0.39,0.61,mossN);
         float lich = smoothstep(0.074,0.135,crust+0.034*(grain-0.44))*(1.0-cav)*(1.0-bankK);
-        lich *= 0.62*colony;
+        // Thin the exposed colonies spatially, keeping their internal detail.
+        float mottling = smoothstep(0.42,0.51,grain+0.24*(warp-0.5));
+        lich *= mix(0.62*colony,mottling,bareFace);
         vec3 weathered = mix(stoneBase*mix(vec3(0.96,1.0,1.025),vec3(1.0),bankK),mc,moss);
-        vec3 pale = dot(weathered,rkLum)*vec3(1.33,1.35,1.14);
-        vec3 surface = mix(weathered,pale,lich)*(1.0-0.54*streak);
+        vec3 pale = mix(dot(weathered,rkLum)*vec3(1.20,1.22,1.08),weathered*1.10,bareFace);
+        vec3 surface = mix(weathered,pale,lich)*(1.0-0.30*streak);
         // Retain the scan and ambient fill even on backlit concave faces.
         float cavityAO = 1.0-mix(0.80,0.50,bankK)*cav;
         diffuseColor.rgb = surface*reliefK*cavityAO;
@@ -735,7 +730,7 @@ export function rockMaterial() {
         vec3 dryLight;
         if (bankK < 0.5) {
           float tintY = clamp(dot(surface,rkLum)/0.25,0.32,1.72);
-          float limitY = 0.153*absorption*reliefK*tintY;
+          float limitY = 0.175*absorption*reliefK*tintY;
           float ratio = litY/limitY;
           vec3 bounced = surface*reliefK*absorption*mix(0.14,0.061,cav);
           dryLight = (outgoingLight+bounced)*inversesqrt(2.45+ratio*ratio);

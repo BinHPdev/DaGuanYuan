@@ -236,3 +236,23 @@
   - 吻兽是浅灰卡通轮廓，嘴是黑方块，与正脊的深灰不一致。牌坊雨痕很淡。下雨时没有太阳阴影，湿铺装偏亮，缺拼缝。
   - 林下土面积偏小，w_road_tree 树脚看不到土。倒影横丝偏弱。zhedai 倒影的横向条带有些像数字故障。
   - 地面 shader 的采样器正好 16 个，没有余量，再加贴图必须先打包。
+
+## R10 第 4 轮整合（2026-12-18，整合者 Opus）
+- 合入四包。副本在 /private/tmp/.../dgy/r4-<id>/，每包跑了 4 轮 Codex（gpt-6.3-astra），单据和回复存在 loop/codex/r4/<id>/。逐文件核对：四个副本的基底与主树 HEAD 逐字节一致，四包改动互不重叠，没有越出 owned_files。没有新增贴图，layout.json 未改（两份 cmp 一致）。
+  - tone-ground-water：main.js、terrain.js、grass.js、water.js。白天 grade.sat 1.06→0.96；提高黄昏、元宵、月夜的曝光；水面着色全部收进 water.js，删掉 main.js 里的 onBeforeCompile 字符串 patch；新增 uDayAerial 空气透视；沁芳亭风灯重建；夜间倒影只在 camH<28 时每 16 帧重拍。包内验收未全过：w_willow 饱和度 0.209，低于 0.22。
+  - roof-ridge：arch.js、snow.js。区分大式和小式屋顶；小式脊端做平，大式正吻小而带倒角；正脊三道线脚由几何做出；瓦垄按屏幕像素宽度淡出；雪檐和脊上雪帽。包内验收通过。
+  - paving-stone-rock：pbr.js、rocks.js、places/axis.js。铺地逐块色差和低频斑；牌坊积尘、苔和雨痕；假山颗粒恢复。包内验收未全过：墙根 0.4 m 返潮暗带看不出来；w_zhengdian 的 p95/p5 只有 1.35。
+  - flora-backdrop：flora.js、backdrop.js。墙外分出树林、田块、村落和夹道；远林做成低矮林带；树干单调收细，分叉处连续；柳丝改细；竹叶暗部带绿。包内验收通过。
+- 备份：/private/tmp/.../dgy/backup-r4/（11 个文件，相对路径不变）。
+- 整合问题：无冲突，没有调用 Codex。另用 Chrome 开日间、雨、雪、月夜各 25 s 收集控制台：只有既有的 Canvas2D willReadFrequently 提示，没有 texture units 超限，也没有材质参数警告。
+- 证据：基线 loop/runs/20261218-100627/；after 全量 loop/runs/20261218-123708/（59 视点，tag "R10 r4 after"，--diff 100627），errors 0，global 37.3，min 32（预算 30）。三角形和 draw calls 与基线基本相同（tris ×0.97）。guide：missing、blocked、dry、conflicts 全部为空。
+- fps 注意：基线 global 51.3，本轮 37.3，而几何量没变，可能是新 shader 开销（fwidth 瓦垄、铺地斑、水面空气透视），也可能是负载。合入前等负载等了 15 分钟，1 分钟负载一直在 5.4–9.1；测时 load1 5.8，结束时 8.1，整轮 noisy:true，所以不据此下结论。最低几项是 cuizhang 32、w_gate_in 33.2、zhedai 33.3，离预算只有 2–3 fps，下一轮应在空闲机器上做 A/B。
+- 主要读数（123708）：w_willow sat 0.200；w_pond_bank 35/100/200、sat 0.189；w_zhengdian 19/111/191；w_daoxiang p50 143。
+- 抽看（Read）14 张：overview、zhengmen_eye、w_pond_bank、dusk、yihong_in、snow_longcui、roof_close、rock_close、night、w_willow、yuanxiao、paifang、rain_zhengmen、xiaoxiang_in。均无破图。
+- 遗留（交下一轮规划）：
+  - 柳和水岸的饱和度偏低：w_willow 0.200、w_pond_bank 0.189。
+  - 墙根和台基根部的返潮暗带看不出来；牌坊雨痕偏淡。
+  - overview 远处地平线是一块平的灰白雾，墙外民居墙身偏白。
+  - roof_close 晴面瓦偏银灰，像金属；绿柱仍偏青。
+  - 静止的夜间航拍（camH≥28）倒影不刷新，灯笼倒影会停在缓存帧上，直到相机移动。
+  - fps 余量变小（见上），需要在空闲机器上复测。

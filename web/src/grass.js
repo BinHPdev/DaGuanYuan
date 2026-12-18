@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import L from './layout.json';
 import { pathField } from './paths.js';
 import { floraUniforms } from './flora.js';
-import { bakeGroundShade, packGroundCover, groundUniforms, PAVE, MOSS, WELL_GLSL, SHOULDER_GLSL } from './terrain.js';
+import { bakeGroundShade, packGroundCover, groundUniforms, PAVE, MOSS, FLOOR_GLSL, WELL_GLSL, SHOULDER_GLSL } from './terrain.js';
 import { snowUniform } from './snow.js';
 import { wetUniform } from './pbr.js';
 
@@ -136,7 +136,7 @@ function instanced({ pos, idx }, n, seed) {
 const COMMON = /* glsl */`
   ${WELL_GLSL}
   uniform sampler2D uGround, uMask, uOcc, uCanopy;
-  uniform float uGSnow, uGWet, uGrassSeason;
+  uniform float uGSnow, uGWet, uGrassSeason, uDayAerial;
   uniform vec4 uGrid;   // W, D, nx, nz
   uniform float uTile, uFade0, uFade1, uTime, uWind;
   uniform vec4 uBounds; // xmin, xmax, zmin, zmax (garden wall)
@@ -157,6 +157,7 @@ const COMMON = /* glsl */`
   float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float gNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }
+  ${FLOOR_GLSL}
   ${SHOULDER_GLSL.replaceAll('wtNoise','gNoise')}
   vec2 gridUV(vec2 xz) {
     vec2 t = (xz + 0.5 * uGrid.xy) / uGrid.xy;
@@ -249,7 +250,8 @@ function grassMaterial(u, mode) {
         if (keep <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         // Ground cover: grass grows in tussocks and drifts, thins out under tree canopies
         vec2 shelter = texture2D(uCanopy, (gP + 0.5 * uGrid.xy) / uGrid.xy).rg;
-        float woodland = m0.x*(1.-weed)*(1.-bankK);
+        vec2 zones = floorWeights(m0, shelter.r, gNoise(gP/9.0+7.0), gNoise(gP*0.6)) * (1.0-weed);
+        float woodland = mix(m0.x*(1.-weed),zones.x,uDayAerial)*(1.-bankK);
         float can = max(woodland,(1.-weed)*shelter.g);
         // Thin whole clumps independently of their size so litter shows through.
         keep *= step(0.94*smoothstep(0.0,0.92,woodland),aRnd.w);
@@ -322,9 +324,13 @@ function grassMaterial(u, mode) {
           + side * position.x * gw * min(1.0, 3.0 * keep)
           + vec3(0.6, 0.0, 0.35) * sway * t * t * gh * 2.0;
         `}
-        vec3 blade = mix(vec3(0.078, 0.107, 0.037), vec3(0.109, 0.144, 0.048), patchN);
+        vec3 blade = mix(vec3(0.085, 0.105, 0.050), vec3(0.115, 0.140, 0.065), patchN);
         blade = mix(blade, g0.rgb, 0.52);
-        blade = mix(blade,vec3(0.043,0.075,0.025),can*0.88);
+        blade = mix(blade,vec3(0.050,0.070,0.036),can*0.88);
+        blade = grassChroma(blade) * mix(vec3(1.0),vec3(0.80,0.95,0.68),uDayAerial*(1.0-weed));
+        vec3 soilBlade = mix(vec3(0.055,0.040,0.024),vec3(0.056,0.050,0.031),uDayAerial);
+        vec3 mossBlade = mix(vec3(0.050,0.070,0.036),blade*mossTint,uDayAerial);
+        blade = blade * (1.0-zones.x-zones.y) + soilBlade*zones.x + mossBlade*zones.y;
         blade *= 0.88+0.24*smoothstep(0.26,0.74,gNoise(gP/4.4+2.8));
         float dry = ${far ? '0.0' : 'step(gHash(aRnd.wx*67.3+bi*5.71),0.11)'};
         float tipK = smoothstep(0.0,0.82,t);
@@ -377,7 +383,7 @@ export function buildGrass(renderer, terrain, occluders) {
     uGround: { value: gt.ground }, uMask: { value: gt.mask }, uOcc: { value: occ },
     uGrid: { value: new THREE.Vector4(gt.W, gt.D, gt.nx, gt.nz) },
     uTile: { value: TILE }, uFade0: { value: FADE[0] }, uFade1: { value: FADE[1] },
-    uPath: pathField, uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGSnow: snowUniform, uGWet: wetUniform,
+    uPath: pathField, uPaveT: { value: paveTexture(gt.W, gt.D) }, uCanopy: groundUniforms.uCanopy, uGrassChroma: groundUniforms.uGrassChroma, uDayAerial: groundUniforms.uDayAerial, uGSnow: snowUniform, uGWet: wetUniform,
     uBounds: { value: new THREE.Vector4(...L.bounds.x, ...L.bounds.z) },
   };
   const group = new THREE.Group(); group.name = 'grass';

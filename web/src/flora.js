@@ -1,3 +1,4 @@
+import { woodlandAt, crownDusk, crownDay, crownFog, CROWN_AIR, OUTER_HAZE } from './backdrop.js';
 import { plumTree, plumBlossoms } from './plum.js';
 import { paths } from './paths.js';
 import { bindPhenology } from './seasonalFlora.js';
@@ -547,29 +548,60 @@ function barkTint(g, color, gain = 0.96) {
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   return g;
 }
-const forkRadius = (branchR, r) => Math.min(branchR * 1.32, 0.78 * r);
-const forkRoot = (h, lean) => new THREE.Vector3(lean * (h - 0.25) ** 2 / h, h - 0.25, 0);
-// Close the fork with a small rounded shoulder inside the emerging limbs.
-function forkStem(h, r, bark, lean, branchR, count, sides, salt, willow = false, close = false) {
-  const top = willow ? branchR * Math.sqrt(count) : close ? forkRadius(branchR, r) : branchR * 1.32;
-  const rings = [[-0.4, 1.48*r]];
-  if (sides > 4) rings.push([0, 1.36*r]);
-  rings.push([close ? 0.4 : 0.5, r], [h-0.6, 0.78*r]);
-  for (const t of sides > 5 ? [0.25, 0.5, 0.75] : sides === 5 ? [0.33, 0.67] : [])
-    rings.push([h-0.6 + 0.6*t, THREE.MathUtils.lerp(0.78*r, top, sstep(0, 1, t))]);
-  rings.push([h, top]);
-  if (sides > 4) rings.push([h + top * 0.48, top * 0.58]);
-  rings.push([h + top * 0.72, 0]);
+const forkRadius = (r, count) => 0.72 * r / Math.sqrt(count);
+function forkRoot(h, lean, r) {
+  const y = h - Math.min(0.46, 0.31+0.32*r);
+  return new THREE.Vector3(lean*y*y/h, y, 0);
+}
+// No cap. Each primary limb starts on the very same open ring as the stem.
+function forkStem(h, r, bark, lean, sides, salt, willow = false) {
+  const y0 = forkRoot(h, lean, r).y;
+  const rings = [[-0.4, r], [0, r], [0.3, 0.9*r]];
+  if (sides > 4) rings.push([0.55*h, 0.81*r]);
+  rings.push([y0 - Math.min(0.49, 1.35*r), 0.74*r], [y0, 0.62*r]);
   const pts = rings.map(([y]) => new THREE.Vector3(lean * Math.max(y, 0)**2 / h, y, 0));
   const g = tubeAlong(pts, 0, 0, sides, bark, willow ? 1.06 : 0.96, rings.map(pair => pair[1]));
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const center = pts[Math.floor(i / (sides + 1))], dx = p.getX(i) - center.x, z = p.getZ(i);
     const a = Math.atan2(z, dx), y = center.y;
-    const bump = 1 + (willow ? 0.14 : 0.075) * Math.sin(3*a + y*2.3 + salt) * sstep(close ? 0.4 : h-0.6, 0, y);
+    const bump = 1 + 0.03 * Math.sin(3*a + salt) * sstep(0.3, 0, y);
     p.setXYZ(i, center.x + dx*bump, p.getY(i), z*bump);
   }
+  smoothBark(g, sides);
+  return g;
+}
+
+function smoothBark(g, sides) {
   g.computeVertexNormals();
+  const p = g.attributes.position, n = g.attributes.normal;
+  // Equal weights on both sides of the duplicated wrap vertex.
+  for (let i = 0; i < p.count; i += sides+1) {
+    const v = new THREE.Vector3().fromBufferAttribute(n,i)
+      .add(new THREE.Vector3().fromBufferAttribute(n,i+sides)).normalize();
+    for (const j of [i,i+sides]) n.setXYZ(j,v.x,v.y,v.z);
+  }
+}
+
+// Matching positions and normals also match the world-space triplanar bark
+// weights. The tubes overlap until their axes spread beyond the crotch.
+function forkLimb(stem, sides, root, path, radius, widths, bark, gain) {
+  const collar = root.clone().lerp(path[0], Math.min(0.58, 0.31/root.distanceTo(path[0])));
+  // Keep the inside of a low, lateral bend above the shared ring.
+  collar.y = Math.max(collar.y, root.y + Math.min(0.24, 0.65*(path[0].y-root.y)));
+  const g = path.length === 1
+    ? tubeAlong([root, path[0]], radius, widths[0], sides, bark, gain, null, stem)
+    : tubeAlong([root, collar, ...path], 0, 0, sides, bark, gain,
+      [radius, 1.21*radius, ...widths], stem);
+  const offset = stem.attributes.position.count - sides - 1;
+  for (let j=0; j<=sides; j++) g.attributes.position.copyAt(j,stem.attributes.position,offset+j);
+  smoothBark(g, sides);
+  for (const key of ['normal','color']) {
+    const attr = g.attributes[key], source = stem.attributes[key];
+    for (let j=0; j<=sides; j++) attr.copyAt(j,source,offset+j);
+  }
+  const v = stem.attributes.uv.getY(offset);
+  for (let j=0; j<g.attributes.uv.count; j++) g.attributes.uv.setY(j,v+g.attributes.uv.getY(j));
   return g;
 }
 // Each lobe has a sparse inner layer and a broken, denser outer shell.
@@ -770,10 +802,11 @@ function blossomClusters(lobe, sp, nCards, cardS, wood, root, tip, far, bark, st
   if (!far) {
     // Move only the buried end so the flowering shoots keep their positions.
     const [h, r, , lean = 0] = sp.t;
-    if (stemSalt !== null) wood.push(forkStem(h, r, bark, lean, radius, sp.lobes.length, 10, stemSalt, false, true));
-    primary[0] = forkRoot(h, lean);
-    wood.push(tubeAlong(primary, 0, 0, 6, bark, 0.96,
-      [forkRadius(radius, r) * 0.85, radius, radius * 0.69, radius * 0.38, 0.007]));
+    if (stemSalt !== null) wood.push(forkStem(h, r, bark, lean, 10, stemSalt));
+    primary[0] = forkRoot(h, lean, r);
+    const baseR = forkRadius(r, sp.lobes.length);
+    wood.push(forkLimb(wood[0], 10, primary[0], primary.slice(1), baseR,
+      [radius, radius * 0.69, radius * 0.38, 0.007], bark, 0.96));
   } else wood.push(stemSalt === null ? tubeAlong(primary, 0, 0, mid ? 4 : far ? 3 : 6, bark, 0.96,
     [radius * 1.42, radius, radius * 0.69, radius * 0.38, 0.007])
     : blossomStem(sp, bark, far, stemSalt, primary, radius, mid));
@@ -833,11 +866,11 @@ function treeTemplate(sp, far = false, mid = false) {
       flower: flower.length ? mergeGeometries(flower) : null, tex: 'leaf', shrub: true };
   }
   const stemSalt = sp.fl && !far ? rnd() * 6.28 : 0;
-  const limbR = r * 0.68 / Math.sqrt(sp.lobes.length);
+  const limbR = forkRadius(r, sp.lobes.length);
   const broad = !sp.fl && sp.tex !== 'needle' && sp !== SPEC.outer;
-  const close = broad && !far && !mid;
-  if (!sp.fl) wood.push(forkStem(h, r, bark, lean, limbR, sp.lobes.length,
-    far ? 4 : mid ? 5 : 8, far ? 0 : rnd() * 10, false, close));
+  const sides = far ? 4 : mid ? 5 : 8;
+  if (!sp.fl) wood.push(forkStem(h, r, bark, lean,
+    sides, far ? 0 : rnd() * 10));
   const total = sp.fl ? 300 : 880;
   const crownHeight = Math.max(...sp.lobes.map(([r,,,y,,sy=1]) => y + r*sy))
     - Math.min(...sp.lobes.map(([r,,,y,,sy=1]) => y - r*sy));
@@ -848,20 +881,17 @@ function treeTemplate(sp, far = false, mid = false) {
   const centerY = (Math.max(...lobes.map(([r,,,y,,sy=1]) => y+r*sy))
     + Math.min(...lobes.map(([r,,,y,,sy=1]) => y-r*sy))) / 2;
   for (const [lr, col, x, y, z, sy = 1] of lobes) {
-    // Preserve the original flowering paths and lower-detail attachments.
+    // Flowering branches retain their individual launch heights.
     const leader = x === lobes[0][2] && z === lobes[0][4];
-    const forkY = sp.fl ? h - (leader ? 0 : 0.29 + 0.105 * Math.sin(x * 3.1 + z))
-      : h - (leader ? 0 : 0.24 + 0.19 * Math.sin(x * 3.1 + z));
+    const forkY = h - (leader ? 0 : 0.29 + 0.105 * Math.sin(x * 3.1 + z));
     const forkX = lean * forkY * forkY / h;
-    const root = close ? forkRoot(h, lean) : new THREE.Vector3(forkX, forkY, 0);
+    const root = sp.fl ? new THREE.Vector3(forkX, forkY, 0) : forkRoot(h, lean, r);
     const tip = new THREE.Vector3(x * 0.8, y - lr * sy * 0.3, z * 0.8);
     if (!sp.fl) {
       tips.push(tip);
       const elbow = root.clone().lerp(tip, 0.6).add(new THREE.Vector3(-z * 0.1, 0.28, x * 0.1));
-      const collar = root.clone().lerp(elbow, Math.min(0.45, r * 0.95 / root.distanceTo(elbow)));
-      wood.push(far ? tubeAlong([root, tip], limbR * 1.28, limbR * 0.55, 3, bark)
-        : tubeAlong([root, collar, elbow, tip], 0, 0, mid ? 4 : 5, bark, mid ? 0.62 : 0.96,
-          [close ? forkRadius(limbR, r) * 0.85 : limbR * 1.45, close ? limbR : limbR * 1.14, limbR * 0.81, limbR * 0.55]));
+      wood.push(forkLimb(wood[0], sides, root, far ? [tip] : [elbow,tip], limbR,
+        far ? [limbR*0.55] : [limbR*0.81,limbR*0.55], bark, mid ? 0.62 : 0.96));
     }
     if (!sp.fl && !far && !mid) {
       for (let k = 0; k < 6; k++) {
@@ -929,7 +959,7 @@ const STRAND_TEX = {};
 function strandTexture(dense = false, dormant = false) {
   const key = dormant ? 'winter:' + dense : 'leafy'; // share the same albedo and mips across LODs
   if (STRAND_TEX[key]) return STRAND_TEX[key];
-  const CW = 64, H = 1536, c = document.createElement('canvas'); c.width = CW * WILLOW_COLS; c.height = H;
+  const CW = 64, H = 1920, c = document.createElement('canvas'); c.width = CW * WILLOW_COLS; c.height = H;
   const g = c.getContext('2d');
   const leafAt = (x, y, dirA, len, wid, v) => {
     g.save(); g.translate(x, y); g.rotate(dirA);
@@ -943,28 +973,30 @@ function strandTexture(dense = false, dormant = false) {
     const pts = [];
     for (let y = y0; y <= yEnd; y += 8) pts.push([x0 + Math.sin(y * 0.011 + sway) * 3 + Math.sin(y * 0.031 + sway * 2) * 1.2, y]);
     if (pts.length < 2) return;
-    g.strokeStyle = dormant ? 'rgb(173,143,107)' : 'rgb(190,187,146)';
+    g.strokeStyle = dormant ? 'rgb(173,143,107)' : 'rgb(222,224,185)';
     if (!dormant) g.lineCap = 'round';
     for (let i = 1; i < pts.length; i++) {
       const f = (pts[i][1] - y0) / Math.max(1, yEnd - y0);
       g.lineWidth = lw * (1 - 0.6 * f); g.beginPath(); g.moveTo(ox + pts[i - 1][0], pts[i - 1][1]); g.lineTo(ox + pts[i][0], pts[i][1]); g.stroke();
     }
     if (dormant) return;
-    // 320 px/m along a 4.8 m drop, alternating blades every 15–20 mm.
+    // 400 texels/m on a 16 cm ribbon. Each blade starts before the
+    // preceding one ends. Vary the internodes and the pitch independently.
     let side = Math.random() < 0.5 ? -1 : 1;
-    for (let y = y0 + R(2, 6); y < yEnd - 4; y += R(4.8, 6.4)) {
+    for (let y = y0 + R(2, 6); y < yEnd - 4;) {
       const u = (y - y0) / 8, i = Math.min(pts.length - 2, Math.floor(u));
       const x = ox + pts[i][0] + (pts[i + 1][0] - pts[i][0]) * (u - i);
-      leafAt(x, y, side * R(0.22, 0.56), R(19.2, 28.8), R(2.56, 3.84), Math.floor(R(195, 244)));
+      const size = R(0.75,1.25);
+      const pitch = 0.44 + 0.11*Math.sin(y/67+sway) + R(-1,1)*Math.PI/18;
+      leafAt(x, y, side*pitch, 30*size, 4*size, Math.floor(R(216,245)));
+      y += 14 * R(0.7,1.3);
       side = -side;
     }
   };
   for (let col = 0; col < WILLOW_COLS; col++) {
     const ox = col * CW, sw = R(0, 6);
     g.save(); g.beginPath(); g.rect(ox + 2, 0, CW - 4, H); g.clip();
-    for (const x of [18, 46]) {
-      twig(ox, x, 0, H * (x === 18 ? 0.982 : R(0.82, 0.96)), dormant ? (dense ? 1.85 : 1.65) : 1.65, sw + x);
-    }
+    twig(ox, CW/2, 0, H*0.994, dormant ? 1.6 : 1.35, sw);
     g.restore();
   }
   const texture = bledTexture(c, { cutoff: 0.45 });
@@ -976,7 +1008,7 @@ function strandTexture(dense = false, dormant = false) {
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const i = 4 * (y * width + x) + 3;
       const column = x % cell;
-      const spine = cell === 2 ? column === 0 : column === Math.floor(cell * 0.28) || column === Math.floor(cell * 0.72);
+      const spine = column === Math.floor(cell/2);
       if (spine && data[i] > 0) data[i] = Math.max(data[i], 164);
     }
   }
@@ -1006,6 +1038,9 @@ function fadeNearLeaves(im, twigWind = null) {
   if (!mat.userData.leafDepth) {
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat);
     const eye = { value: new THREE.Vector3() };
+    const willow = im.name.startsWith('willow-');
+    const viewport = { value: new THREE.Vector4() };
+    if (willow) mat.onBeforeRender = renderer => renderer.getCurrentViewport(viewport.value);
     const depth = new THREE.MeshDepthMaterial();
     // Bark's triplanar shader requires normals absent from MeshDepthMaterial.
     const depthCompile = twigWind ? windify(depth, twigWind).onBeforeCompile : compile;
@@ -1025,10 +1060,33 @@ function fadeNearLeaves(im, twigWind = null) {
           .replace('#include <project_vertex>', '#include <project_vertex>\nvRadius = aRadius * length(instanceMatrix[0].xyz);');
         sh.fragmentShader = 'varying float vRadius;\n' + sh.fragmentShader;
       }
+      if (willow && !shadow) {
+        // Offset from the axis of the twig, in local space. Project both
+        // endpoints after wind so FOV, instance scale and render size agree.
+        sh.uniforms.uTwigViewport = viewport;
+        sh.vertexShader = 'attribute vec3 aOffset; uniform vec4 uTwigViewport;\n' + sh.vertexShader
+          .replace('#include <project_vertex>', `#include <project_vertex>
+            vec4 axis = modelViewMatrix * instanceMatrix * vec4(transformed-aOffset,1.0);
+            vec4 centerClip = projectionMatrix * axis;
+            if (centerClip.w > 0.0 && gl_Position.w > 0.0) {
+              vec2 offset = gl_Position.xy/gl_Position.w - centerClip.xy/centerClip.w;
+              float pixels = length(offset*uTwigViewport.zw*0.5);
+              float limit = min(1.0,1.5/max(pixels,0.001));
+              gl_Position.xy -= offset*gl_Position.w*(1.0-limit)*(1.0-smoothstep(2.5,5.0,length(axis.xyz)));
+            }`);
+        if (twigWind) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+          if (vRadius < 0.1) {
+            #if NUM_DIR_LIGHTS > 0
+              outgoingLight = mix(outgoingLight, vec3(0.092,0.111,0.036),
+                smoothstep(0.3,6.0,directionalLights[0].color.g));
+            #endif
+          }
+          #include <opaque_fragment>`);
+      }
       const delta = shadow ? 'vLeafDelta' : 'vViewPosition';
       const fade = `float leafD2 = dot(${delta}, ${delta});
         if (leafD2 < 6.25${twigWind ? ' && vRadius < 0.03' : ''})
-          diffuseColor.a *= smoothstep(1.2, 2.5, sqrt(leafD2));`;
+          diffuseColor.a *= smoothstep(${willow ? '0.25, 0.85' : '1.2, 2.5'}, sqrt(leafD2));`;
       // Cutout materials must apply distance fade before the alpha test.
       sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>',
         shadow || !mat.alphaToCoverage ? fade + '\n#include <alphatest_fragment>' : '#include <alphatest_fragment>\n' + fade);
@@ -1057,33 +1115,14 @@ function strandMaterial(mask, dense = false) {
   const mat = new THREE.MeshStandardMaterial({ alphaToCoverage: false, vertexColors: true, map: strandTexture(dense), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9, envMapIntensity: 0.4 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uWillowWater = { value: mask };
-    sh.fragmentShader = bounceGLSL + sh.fragmentShader.replace('#include <aomap_fragment>', `
-      #include <aomap_fragment>
-      #if NUM_DIR_LIGHTS > 0
-        ${!dense ? `
-        // Leave close-up strands alone. Gradually cool the lit locks beyond 10 m.
-        float distanceShade = smoothstep(10.0, 20.0, length(vViewPosition));
-        vec3 tint = mix(vec3(1.0), vec3(0.72, 0.79, 0.76), distanceShade);
-        reflectedLight.directDiffuse *= tint;
-        reflectedLight.indirectDiffuse *= tint;` : `
-        float front = smoothstep(-0.45, 0.6, dot(normal, normalize(vViewPosition)));
-        float sunward = smoothstep(-0.45, 0.6, dot(normal, directionalLights[0].direction));
-        float lockLight = mix(0.48, 1.0, front) * mix(0.68, 1.0, sunward);
-        reflectedLight.directDiffuse *= lockLight;
-        reflectedLight.indirectDiffuse *= lockLight;
-        reflectedLight.directSpecular *= 0.2 * lockLight;
-        reflectedLight.indirectSpecular *= 0.2 * lockLight;`}
-        leafBounce(reflectedLight.indirectDiffuse, reflectedLight.directDiffuse, diffuseColor.rgb,
-          smoothstep(0.3, 6.0, directionalLights[0].color.g), 0.021);
-      #endif`);
-    // Both strand templates occur in this distance band (LOD switch at 27 m).
-    // Shade warm, lit strands before either rendering path applies tone mapping.
     sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
-      float strandDist = length(vViewPosition);
-      float band = smoothstep(10.0, 15.0, strandDist) * (1.0 - smoothstep(40.0, 46.0, strandDist));
-      float warm = smoothstep(0.60, 0.76, outgoingLight.r / max(outgoingLight.g, 0.001));
-      float litLock = smoothstep(0.055, 0.10, dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)));
-      outgoingLight *= mix(vec3(1.0), vec3(0.70, 0.75, 0.62), band * warm * litLock);
+      #if NUM_DIR_LIGHTS > 0
+        float dayLock = smoothstep(0.3,6.0,directionalLights[0].color.g);
+        float sunLock = smoothstep(-0.2,0.8,dot(normal,directionalLights[0].direction));
+        // Bound the diffuse response and remove white specular flashes on thin cards.
+        vec3 lock = diffuseColor.rgb * (1.04 + 0.34*sunLock);
+        outgoingLight = mix(totalDiffuse, min(lock,vec3(0.111,0.128,0.045)), dayLock);
+      #endif
       #include <opaque_fragment>`);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uWillowWater;')
@@ -1103,14 +1142,19 @@ function strandMaterial(mask, dense = false) {
 }
 
 // Bark tube along a polyline (radius tapering r0 → r1); keeps UVs for the triplanar bark shader.
-function tubeAlong(pts, r0, r1, sides, bark, gain, radii = null) {
+function tubeAlong(pts, r0, r1, sides, bark, gain, radii = null, stem = null) {
   const pos = [], uv = [], idx = [];
   const up = new THREE.Vector3(0, 1, 0), t = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   for (let i = 0; i < pts.length; i++) {
     const p0 = pts[Math.max(0, i - 1)], p1 = pts[Math.min(pts.length - 1, i + 1)];
     t.subVectors(p1, p0).normalize();
     // Transport the previous ring across a bend, avoiding a sudden twist at near-vertical tangents.
-    if (i) a.addScaledVector(t, -a.dot(t));
+    if (stem && pts.length>2 && i<2) t.lerp(up,i ? 0.42 : 0.85).normalize();
+    if (!i && stem) {
+      const p = stem.attributes.position;
+      a.fromBufferAttribute(p, p.count - sides - 1).sub(pts[0]);
+    }
+    a.addScaledVector(t, -a.dot(t));
     if (a.lengthSq() < 1e-6) a.crossVectors(t, Math.abs(t.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : up);
     a.normalize(); b.crossVectors(t, a);
     const r = radii ? radii[i] : r0 + (r1 - r0) * i / (pts.length - 1);
@@ -1131,6 +1175,7 @@ function tubeAlong(pts, r0, r1, sides, bark, gain, radii = null) {
 // Short shoots cover the arched limbs. Hanging shoots twist and narrow
 // below the last bend, with the wind displacement weighted toward the tip.
 function strandGeometry(strands, C) {
+  const offsets = [];
   const pos = [], uv = [], col = [], hangA = [], ph = [], nrm = [], idx = [];
   const c = new THREE.Color();
   for (const s of strands) {
@@ -1143,8 +1188,9 @@ function strandGeometry(strands, C) {
       const t = k === 1 && steps === 2 ? 0.7 : k / steps, yw = yaw + twist * t;
       const d = reach * t + 0.1 * Math.sin(t * Math.PI);
       const px = ax + ox * d, py = ay - drop * t, pz = az + oz * d;
-      const half = Math.min(w, 0.21) * (0.5 - 0.055 * sstep(0.7, 1, t));
+      const half = Math.min(w, 0.16) * (0.5 - 0.26 * sstep(0.7, 1, t));
       const sx = Math.cos(yw) * half, sz = Math.sin(yw) * half;
+      offsets.push(-sx,0,-sz,sx,0,sz);
       pos.push(px - sx, py, pz - sz, px + sx, py, pz + sz);
       const v = 1 - t * Math.min(1, Math.hypot(drop, reach) / 4.8);
       uv.push(colU, v, colU + 1 / WILLOW_COLS, v);
@@ -1152,7 +1198,7 @@ function strandGeometry(strands, C) {
       let nx = px - C[0], ny = (py - C[1]) * 0.6 + 1.2, nz = pz - C[2]; const nl = Math.hypot(nx, ny, nz) || 1;
       nx /= nl; ny /= nl; nz /= nl;
       nrm.push(nx, ny, nz, nx, ny, nz);
-      c.copy(base).multiplyScalar(lit * (0.97 + 0.06 * t) * (s.outer ? 1 : 0.45));
+      c.copy(base).multiplyScalar(lit * (0.97 + 0.06 * t) * (s.outer ? 1 : 0.68));
       col.push(c.r, c.g, c.b, c.r, c.g, c.b);
       hangA.push(s.crown ? 0.42 * t : t, s.crown ? 0.42 * t : t); ph.push(phase, phase);
       if (k) { const a = v0 + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
@@ -1163,6 +1209,7 @@ function strandGeometry(strands, C) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aOffset', new THREE.Float32BufferAttribute(offsets,3));
   g.setAttribute('aHang', new THREE.Float32BufferAttribute(hangA, 1));
   g.setAttribute('aPh', new THREE.Float32BufferAttribute(ph, 1));
   g.setIndex(idx);
@@ -1174,11 +1221,11 @@ function willowTemplate() {
   const H = 3.25 + rnd() * 0.35, lean = 0.19 + rnd() * 0.16, rT = 0.33;
   const bark = '#b2b2af';
   const salt = rnd() * 10, nL = 3 + Math.floor(rnd() * 3);
-  const forkY = H - 0.35, limbR = rT * 0.69 / Math.sqrt(nL);
-  const stem = sides => forkStem(forkY, rT, bark, lean * forkY / H, limbR, nL, sides, salt, true);
+  const forkY = H - 0.35, limbR = forkRadius(rT, nL);
+  const stem = sides => forkStem(forkY, rT, bark, lean * forkY / H, sides, salt, true);
   const solid = [stem(9)], solidFar = [stem(5)];
   const top = new V3(lean * H, H, 0);
-  const base = new THREE.Color('#627338'), distantBase = new THREE.Color('#4c6032');
+  const base = new THREE.Color('#5a6238'), distantBase = new THREE.Color('#555f35');
   for (let i = 0; i < 4; i++) {
     const a = i * 2.4, y = H * (0.21 + i * 0.19);
     const knot = new THREE.SphereGeometry(0.085, 6, 4).scale(1, 1.6, 1);
@@ -1202,8 +1249,9 @@ function willowTemplate() {
     const az = a0 + (k / nL) * Math.PI * 2 + (rnd() - 0.5) * 0.7;
     const el0 = (52 + rnd() * 20) * Math.PI / 180, len = 4.1 + rnd() * 0.8;
     const lower = bend(new V3(lean * forkY * forkY / H, forkY, 0), az, el0, len * 0.45, 2, 0.05);
-    solid.push(tubeAlong(lower, limbR, limbR * 0.72, 6, bark, 1.06));
-    solidFar.push(tubeAlong([lower[0], lower[lower.length - 1]], limbR, limbR * 0.72, 3, bark, 1.06));
+    const root = forkRoot(forkY, lean*forkY/H, rT);
+    solid.push(forkLimb(solid[0], 9, root, lower.slice(1), limbR, [0.86*limbR,0.72*limbR], bark, 1.06));
+    solidFar.push(forkLimb(solidFar[0], 5, root, lower.slice(-1), limbR, [0.72*limbR], bark, 1.06));
     const fork = lower[lower.length - 1];
     backs.push([at(lower, 0.73), az], [fork, az]);
     const kids = [];
@@ -1230,6 +1278,12 @@ function willowTemplate() {
         const shoot = tubeAlong(arc, 0.04, 0.01, 4, '#999b96', 1.06);
         const radii = new Float32Array(shoot.attributes.position.count);
         for (let k = 0; k < arc.length; k++) radii.fill(0.04 - 0.03 * k / (arc.length - 1), k * 5, k * 5 + 5);
+        const offsets = shoot.attributes.position.clone();
+        for (let i=0; i<offsets.count; i++) {
+          const p = arc[Math.floor(i/5)];
+          offsets.setXYZ(i, offsets.getX(i)-p.x, offsets.getY(i)-p.y, offsets.getZ(i)-p.z);
+        }
+        shoot.setAttribute('aOffset', offsets);
         shoot.setAttribute('aRadius', new THREE.BufferAttribute(radii, 1));
         solid.push(shoot);
         backs.push([bz2(0.31), baz]);
@@ -1255,7 +1309,7 @@ function willowTemplate() {
       if (far && rnd() > 0.88) continue;
       const rr = r / Rmax;                                   // 0 inner … 1 outer
       const n = 1 + Number(rnd() < (far ? 0.28 : 0.56) + rr * 0.32);
-      const phase = rnd() * 6.28, lit = 0.5 + 0.5 * sstep(0.1, 0.95, rr) * (0.75 + 0.25 * sstep(H, Ymax, p.y));
+      const phase = rnd() * 6.28, lit = 0.91 + 0.09 * sstep(0.1, 0.95, rr) * (0.75 + 0.25 * sstep(H, Ymax, p.y));
       const yaw0 = Math.atan2(tg.z, tg.x) + (rnd() - 0.5) * 0.5;
       const lockC = (far ? distantBase : base).clone().offsetHSL((rnd() - 0.5) * 0.025, (rnd() - 0.5) * 0.04, (rnd() - 0.5) * 0.05);
       for (let i = 0; i < n; i++) {
@@ -1309,11 +1363,32 @@ function willowTemplate() {
           base: greyGreen, lit: 0.65 + 0.33 * p.y / Ymax, phase: ang });
       }
     });
+    // Fan out hanging bundles without advancing the garden RNG.
+    const original = selected.length;
+    let state = 739 + original;
+    const draw = () => (state = state*16807 % 2147483647) / 2147483647;
+    for (let j=0; j+4<original; j+=5) {
+      const bundle = selected.slice(j,j+5);
+      const s = bundle.find(b=>!b.crown) || bundle[0];
+      const n = 2 + Math.floor(draw()*4);
+      for (let k=0; k<n; k++) {
+        const angle = Math.atan2(s.oz,s.ox) + (draw()-0.5)*1.7;
+        const lateral = (k-(n-1)/2)*0.105 + (draw()-0.5)*0.06;
+        selected.push({...s, crown:false, far:true,
+          ax:s.ax-lateral*s.oz, az:s.az+lateral*s.ox,
+          ox:Math.cos(angle), oz:Math.sin(angle), L:s.L*(0.54+0.45*draw()),
+          yaw:s.yaw+3*draw(), phase:s.phase+0.65*draw(),
+          colU:Math.floor(draw()*WILLOW_COLS)/WILLOW_COLS});
+      }
+    }
     return strandGeometry(selected, C);
   };
   const cards = make(false), cardsFar = make(true);
-  for (const part of solid) if (!part.attributes.aRadius)
-    part.setAttribute('aRadius', new THREE.BufferAttribute(new Float32Array(part.attributes.position.count).fill(1), 1));
+  for (const part of solid) if (!part.attributes.aRadius) {
+    const count = part.attributes.position.count;
+    part.setAttribute('aRadius', new THREE.BufferAttribute(new Float32Array(count).fill(1), 1));
+    part.setAttribute('aOffset', new THREE.BufferAttribute(new Float32Array(count*3), 3));
+  }
   const upright = geo => geo.scale(1, heightScale, 1);
   return { solid: upright(mergeGeometries(solid)), solidFar: upright(mergeGeometries(solidFar)),
     cards, cardsFar, strand: true };
@@ -1398,6 +1473,7 @@ export function buildFlora(requests, exclusions) {
     }
     umw(force);
   };
+  const skippedOuter = { outer: 0, outerPine: 0 };
   const buckets = {}; // type -> [matrix]
   const push = (type, m) => (buckets[type] ||= []).push(m);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), Pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
@@ -1599,11 +1675,12 @@ export function buildFlora(requests, exclusions) {
       return waterDepthMetric(x, z) < -3;
     };
     const emitOut = (type, x, z, scale) => {
-      Q.setFromAxisAngle(up, rnd() * Math.PI * 2); S.setScalar(scale);
+      Q.setFromAxisAngle(up, rnd() * Math.PI * 2);
+      if (!woodlandAt(x,z)) { skippedOuter[type]++; return; }
+      S.setScalar(Math.min(0.94,scale*0.72));
       Pv.set(x, groundHeight(x, z) - 0.2, z); push(type, M.compose(Pv, Q, S).clone());
     };
-    // 墙外树带: a continuous belt of field trees, densest just beyond the wall and thinning toward
-    // 120 m, with small sprays where the camera can approach the wall.
+    // Consume the original candidates and yaw draws so subsequent garden planting stays fixed.
     let made = 0;
     for (let g = 0; g < 20000 && made < 1000; g++) {
       const cx = (rnd() * 2 - 1) * (x1 + 120), cz = (rnd() * 2 - 1) * (z1 + 120);
@@ -1849,11 +1926,14 @@ export function buildFlora(requests, exclusions) {
         };
         lodSet(mats, level(tpl, '', wood, leaves), level(low, '-far', distant, farLeaves), 45,
           [[0, 0], [0.08, 0.06], [0.05, 0.02]], { meshes: level(mid, '-mid', distant, midLeaves), end: 160 });
+        // Preserve the two colour draws per omitted instance for later templates.
+        if (outer) for (let i=0; i<2*skippedOuter[type]; i++) rnd();
         continue;
       }
       const trunkMesh = add(tpl.wood, outer ? farBarkMat(type, WIND[type]) : barkMat(type, WIND[type]), mats, { snow: type === 'plum' ? 1 : 0.7, name: type + '-wood' });
       const leafMesh = tpl.leaf && add(tpl.leaf, broadMat(outer ? clusterTexture() : texFor(tpl.tex), WIND[type], outer ? 'far' : 'near'), mats, { jitter: outer ? 0 : 0.08, snow: 0.55, name: type + '-leaf' });
       if (outer) lodSet(mats, [], [trunkMesh, leafMesh], 0, [[0, 0], [0.08, 0.04]]);
+      if (outer) for (let i=0; i<2*skippedOuter[type]; i++) rnd();
       if (tpl.flower) {
         const plum = type === 'plum';
         const petals = cardMat(blossomTexture(sp.fl.kind || type), WIND[type],
@@ -1899,6 +1979,50 @@ export function buildFlora(requests, exclusions) {
     petals.name = 'petals';
     group.add(petals);
   }
+  // Apply after the main lighting hook (including its evening highlight),
+  // before distance fog. Include the middle LOD and shared willow materials.
+  const shaded = new Set();
+  group.traverse(mesh => {
+    if (!/-(leaf|leaves|strands|flower)(-mid|-far)?$/.test(mesh.name) || mesh.name.startsWith('lotus-')) return;
+    const mat = mesh.material;
+    if (shaded.has(mat)) return;
+    shaded.add(mat);
+    const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat);
+    const outside = mesh.name.startsWith('outer');
+    mat.customProgramCacheKey = () => key() + '|crownRim' + outside;
+    mat.onBeforeCompile = (sh, renderer) => {
+      compile.call(mat, sh, renderer);
+      if (outside) {
+        sh.uniforms.uOuterDay = crownDay;
+        sh.uniforms.uCrownFog = crownFog;
+        sh.fragmentShader = 'uniform bool uOuterDay; uniform vec3 uCrownFog;\n' + sh.fragmentShader
+          .replace('#include <common>', '#include <common>\n' + OUTER_HAZE + CROWN_AIR)
+          .replace('#include <fog_fragment>', `
+            #ifdef USE_FOG
+              if (uOuterDay || uCrownDusk) {
+                vec3 leaf = gl_FragColor.rgb;
+                if (uOuterDay) {
+                  float lum = dot(leaf,vec3(0.2126,0.7152,0.0722));
+                  leaf = vec3(0.074,0.099,0.047)*clamp(0.59+2.6*lum,0.63,1.18);
+                }
+                gl_FragColor.rgb = outerAir(leaf,uCrownFog,outerDepth(vFogW),outerMist(vFogW),uCrownDusk);
+              } else {
+                #include <fog_fragment>
+              }
+            #endif`);
+      }
+      sh.uniforms.uCrownDusk = crownDusk;
+      sh.fragmentShader = 'uniform bool uCrownDusk;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
+        if (uCrownDusk) {
+          gl_FragColor.rgb = vec3(0.0035,0.0037,0.004) + min(gl_FragColor.rgb,vec3(0.006))*0.22;
+          #if NUM_DIR_LIGHTS > 0
+            float rim = 1.0-smoothstep(0.1,0.62,abs(dot(normal,normalize(vViewPosition))));
+            gl_FragColor.rgb += vec3(0.019,0.007,0.002)*rim*max(0.0,dot(normal,directionalLights[0].direction));
+          #endif
+        }
+        #include <tonemapping_fragment>`);
+    };
+  });
   const changePlants = bindPhenology(group, {
     spec: SPEC, leafMap: () => texFor('small'), winterWillow: dense => strandTexture(dense, true),
     bareWood, seedHead: () => colored(lotusPodGeo(), '#8c7344'),
@@ -2076,6 +2200,15 @@ function bambooLeafMaterial() {
       .replace('#include <opaque_fragment>', `
         vec3 dryLeaf = outgoingLight * vec3(1.02, 0.85, 1.0);
         dryLeaf.b = mix(dryLeaf.b, dryLeaf.g, 0.18);
+        #if NUM_DIR_LIGHTS > 0
+          float daylight = smoothstep(0.3,6.0,directionalLights[0].color.g);
+          float back = 1.0-smoothstep(-0.55,0.3,dot(normal,directionalLights[0].direction));
+          vec3 transmitted = diffuseColor.rgb * vec3(1.07,1.10,0.68) * (0.35+0.15*back);
+          vec3 shade = clamp(transmitted,vec3(0.035,0.048,0.022),vec3(0.064,0.081,0.041));
+          float shadow = 1.0-smoothstep(0.052,0.103,dryLeaf.g);
+          shade *= vec3(1.0+0.07*back,1.0+0.05*back,1.0);
+          dryLeaf = mix(dryLeaf,min(mix(dryLeaf,max(dryLeaf,shade),shadow),vec3(0.098,0.125,0.071)),daylight);
+        #endif
         outgoingLight = mix(dryLeaf,
           totalDiffuse * vec3(0.82, 1.14, 0.68) + totalSpecular * vec3(0.22, 0.32, 0.20), uBambooWet);
         #include <opaque_fragment>`);
@@ -2109,7 +2242,7 @@ function bambooMeshes(mats) {
     groups[Math.floor(rnd() * groups.length)].push(new THREE.Matrix4().compose(p, tilt.multiply(q), s.setScalar(sc)));
   }
   const culmMat = windify(culmMaterial(), WIND.bamboo);
-  const leaves = () => foliageLit(windify(bambooLeafMaterial(), { ...WIND.bamboo, ...LEAF_FLUTTER }), { trans: 0.22 });
+  const leaves = () => foliageLit(windify(bambooLeafMaterial(), { ...WIND.bamboo, ...LEAF_FLUTTER }), { trans: 0 });
   const leafMat = leaves(), farLeafMat = leaves();
   groups.forEach((family, v) => {
     if (!family.length) return;

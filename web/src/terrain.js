@@ -230,7 +230,7 @@ export function groundHeight(x, z) {
 // leaf litter under themselves; the grass thins out there). One texel per metre.
 const blankCanopy = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 blankCanopy.needsUpdate = true;
-export const groundUniforms = { uCanopy: { value: blankCanopy } };
+export const groundUniforms = { uCanopy: { value: blankCanopy }, uGrassChroma: { value: 0 }, uDayAerial: { value: 0 } };
 export const CANOPY_GRID = { W: 420, D: 360 };
 
 // After the CPU woodland bake, pack the two 4 texel/m grids once on the GPU.
@@ -259,13 +259,45 @@ export function packGroundCover(renderer, cover) {
 }
 
 const desat = (c, k) => { const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; c.r += (l - c.r) * k; c.g += (l - c.g) * k; c.b += (l - c.b) * k; return c; };
-const grass = new THREE.Color('#394c21'), moss = new THREE.Color('#30432a');
+const grass = new THREE.Color('#4a5636'), moss = new THREE.Color('#3c4a34');
 const bank = new THREE.Color('#352c21'), rockC = new THREE.Color('#756e5b');
 const field = new THREE.Color('#8a9c48'), field2 = new THREE.Color('#5e5036');
 const weedDry = new THREE.Color('#635f43'), weedG = new THREE.Color('#505c39');
 const bankMoss = new THREE.Color('#3f4d33');
 const wheat = new THREE.Color('#616737'), fallow = new THREE.Color('#6b5f4c');
-const greens = new THREE.Color('#394b2a'), woodland = new THREE.Color('#29371e');
+const greens = new THREE.Color('#46523a'), woodland = new THREE.Color('#333d30');
+
+// Shared by ground fragments and blade roots. The broad drift is baked in mask.w.
+// x = litter, y = damp moss, remainder = sunlit grass.
+export const FLOOR_GLSL = `
+  uniform float uGrassChroma;
+  vec3 grassChroma(vec3 c) {
+    // Taper the boost on already vivid yellow-green blades.
+    float sat = (c.g-min(c.r,c.b))/max(c.g,0.001);
+    float gain = uGrassChroma * (1.0-smoothstep(0.42,0.55,sat));
+    return c + (c-dot(c,vec3(0.2126,0.7152,0.0722))) * gain;
+  }
+  const vec3 mossTint = vec3(0.39,0.62,1.24);
+  vec2 floorWeights(vec4 mask, float crown, float drift9, float fine) {
+    vec2 aerialZones = vec2(0.0);
+    if (uDayAerial > 0.0) {
+      // The baked field includes a 3 m blur. Avoid thresholding the circular
+      // crown again. Keep the noise inside the skirt of the grove.
+      float shade = 0.60*mask.x + 0.40*crown;
+      float edge = 0.55*(drift9-0.5) + 0.38*(fine-0.5);
+      float soil = smoothstep(0.04,0.82,shade + edge*smoothstep(0.0,0.24,shade));
+      float wet = 0.88*drift9 + 0.12*mask.w + 0.09*(fine-0.5) + 0.06*shade;
+      float moss = smoothstep(0.53,0.75,wet + 0.30*mask.y + 0.42*mask.z);
+      soil *= 1.0 - 0.32*moss;
+      aerialZones = vec2(soil, (1.0-soil)*moss);
+    }
+    float shade = max(mask.x, smoothstep(0.08, 0.57, crown));
+    float drift = 0.66 * drift9 + 0.34 * mask.w;
+    float grove = smoothstep(0.24, 0.46, shade + 0.55 * (drift - 0.5));
+    float damp = smoothstep(0.49, 0.70, drift + 0.30 * mask.y + 0.42 * mask.z);
+    return mix(vec2(grove * (1.0 - damp), max(grove, 0.65 * shade) * damp), aerialZones, uDayAerial);
+  }
+`;
 
 // Broad woodland patches persist across the coarse outer mesh. Parcel boundaries
 // and narrow ridges are resolved per fragment so the distant skirt keeps them.
@@ -731,7 +763,7 @@ export function buildTerrain() {
     mask[i * 4 + 1] = w > -3.5 && w < 1.5 ? smooth(-3.5, -0.6, w) : 0; // wet band toward the water
     const dWall = Math.min(L.bounds.x[1] - Math.abs(x), L.bounds.z[1] - Math.abs(z));
     mask[i * 4 + 2] = inside ? (1 - smooth(0.5, 3.5, dWall)) * (0.6 + 0.4 * n) + (hillness > 2 ? smooth(2, 6, hillness) * 0.4 * f3 : 0) : 0;
-    mask[i * 4 + 3] = vnoise(x/30,z/30);
+    mask[i * 4 + 3] = vnoise(x/23,z/23);
 
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
@@ -750,9 +782,9 @@ export function buildTerrain() {
       .replace('#include <common>', '#include <common>\nattribute vec4 aMask; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMask = aMask; wpW = (modelMatrix * vec4(transformed, 1.0)).xyz; wnW = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uSlab, uSlabN, uMud, uTurf, uTurfN, uCanopy; uniform float uTSnow; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uSoil, uSoilN, uLit, uSlab, uSlabN, uMud, uTurf, uTurfN, uCanopy; uniform float uTSnow, uDayAerial; varying vec4 vMask; varying vec3 wpW; varying vec3 wnW;\n float vPaveK;\n' + PAVE_GLSL
         // rain: only the stone paths take a sheen / mirror; grass and soil just darken (pbr.js multiplies its wet sheen by this)
-        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + GARDEN_PATH + SHOULDER_GLSL + WELL_GLSL + XX_GLSL)
+        + 'float vMossK = 0.0, vPebK = 0.0;\n#define WET_SHEEN_K (0.1 + 0.9 * max(max(vPathK * (1.0 - vMossK), vPaveK), vPebK))\n' + WET_GLSL + PAVE_STONE + GARDEN_PATH + SHOULDER_GLSL + WELL_GLSL + XX_GLSL + FLOOR_GLSL)
       .replace('#include <map_fragment>', `
         vec2 tw = wpW.xz;
         // anti-tiling: rotated, differently scaled lookups blended by a low-frequency noise
@@ -765,9 +797,9 @@ export function buildTerrain() {
         vec2 cuv = (tw + vec2(${W / 2}.0, ${D / 2}.0)) / vec2(${W}.0, ${D}.0);
         vec2 coverField = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? texture2D(uCanopy, cuv).rg : vec2(0.0);
 
-        float n9 = wtNoise(tw/9.0+7.0), n30 = vMask.w;
-        float mN = 0.48*n9+0.32*n30+0.20*wtNoise(tw*1.6);
-        vec2 drift = (vec2(n9,n30)-0.5)*5.6;
+        float n9 = wtNoise(tw/9.0+7.0), n23 = vMask.w;
+        float mN = 0.48*n9+0.32*n23+0.20*wtNoise(tw*1.6);
+        vec2 drift = (vec2(n9,n23)-0.5)*5.6;
         vec2 gridM = vec2(${W}.0,${D}.0);
         float under = vMask.x;
         // turf scan (leafy_grass): its luminance gives the sward structure, its green-vs-litter split
@@ -787,15 +819,21 @@ export function buildTerrain() {
         float mudGrain = clamp(dot(mudC,vec3(0.333))/mudMean,0.32,1.85);
         float mottling = wtNoise(tw*0.54+drift*0.3);
         float litter = mix(mudGrain,leafGrain,smoothstep(0.2,0.74,mottling));
-        vec3 earth = mix(vec3(0.044,0.035,0.022),vec3(0.088,0.067,0.038),
+        vec3 earth = mix(vec3(0.040,0.029,0.016),vec3(0.062,0.045,0.026),
                          smoothstep(0.28,0.78,mottling+0.28*(leafGrain-1.0))) * litter;
-        vec3 velvet = vec3(0.037,0.055,0.024)*(0.65+0.46*mN+0.18*leafGrain);
-        float shadePatch = smoothstep(0.12,0.80,under+0.22*(mottling-0.5));
+        vec3 velvet = vec3(0.042,0.064,0.033)*(0.65+0.46*mN+0.18*leafGrain);
+        vec2 zones = floorWeights(vMask, coverField.r, n9, wtNoise(tw*0.6));
         float leaves = smoothstep(1.22,1.65,leafGrain)*smoothstep(0.08,0.57,under);
         earth = mix(earth,vec3(0.155,0.126,0.067),0.73*leaves);
-        float macro = 0.92 + 0.16 * smoothstep(0.30,0.70,0.55*at+0.45*n30);
+        float macro = 0.92 + 0.16 * smoothstep(0.30,0.70,0.55*at+0.45*n23);
         lawn *= mix(vec3(0.88,1.0,1.15),vec3(1.13,1.0,0.85),smoothstep(0.25,0.75,n9));
-        vec3 g = mix(lawn,earth,shadePatch);
+        vec3 loam = vec3(0.056,0.050,0.031) * (0.66 + 0.34*litter + 0.15*leaves);
+        earth = mix(earth,loam,uDayAerial);
+        lawn = grassChroma(lawn) * mix(vec3(1.0),vec3(0.79,0.95,0.67),uDayAerial);
+        vec3 dampGrass = mix(velvet,lawn*mossTint*(0.91+0.18*mottling),uDayAerial);
+        vec3 g = lawn * (1.0-zones.x-zones.y) + earth * zones.x + dampGrass * zones.y;
+        // Keep the brighter turf in the midtones under aerial exposure.
+        g *= mix(vec3(1.0), vec3(0.80,0.86,0.72), uDayAerial);
         vec2 wallD = abs(tw) - vec2(${L.bounds.x[1]}.0, ${L.bounds.z[1]}.0);
         float pixelM = max(length(dFdx(tw)),length(dFdy(tw)));
         float boundary = max(wallD.x,wallD.y);

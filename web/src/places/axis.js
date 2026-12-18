@@ -19,17 +19,19 @@ import {
 } from './_kit.js';
 
 
-const ashlar = triplanarPBR(new THREE.MeshStandardMaterial(), 'marble_rock_02',
-  { key: 'ashlar', tint: '#c9c5bb', normalScale: 0.24, rough: 0.9 });
+const terraceStone = key => triplanarPBR(new THREE.MeshStandardMaterial(), 'marble_rock_02',
+  { key, tint: '#c9c5bb', normalScale: 0.24, rough: 0.9 });
+
+const ashlar = terraceStone('ashlar'), treadStone = terraceStone('tread');
 
 // Actual blocks share one material batch. Keep the walking surface at its original elevation.
-function course(g, x, y, z, span, height, depth, n, alongZ = false, stagger = false) {
+function course(g, x, y, z, span, height, depth, n, alongZ = false, stagger = false, material = ashlar) {
   const pitch = span / n;
   for (let i = 0; i < n + Number(stagger); i++) {
     const a = Math.max(0, i - (stagger ? 0.5 : 0)) * pitch;
     const b = Math.min(span, (i + (stagger ? 0.5 : 1)) * pitch);
     const offset = (a + b - span) / 2;
-    const block = new THREE.Mesh(new THREE.BoxGeometry(b - a - 0.006, height, depth), ashlar);
+    const block = new THREE.Mesh(new THREE.BoxGeometry(b - a - 0.005, height, depth), material);
     if (alongZ) block.rotation.y = -Math.PI / 2;
     block.position.set(x + (alongZ ? 0 : offset), y, z + (alongZ ? offset : 0));
     g.add(block);
@@ -37,9 +39,9 @@ function course(g, x, y, z, span, height, depth, n, alongZ = false, stagger = fa
 }
 
 function palaceCourt(p, g) {
-  const paving = (key, tint) => triplanarPBR(new THREE.MeshStandardMaterial(), 'concrete_floor_worn_001',
+  const paving = (key, tint) => triplanarPBR(new THREE.MeshStandardMaterial(), 'large_grey_tiles',
     { key, tint, scale: 0.42, joints: true, normalScale: 0.22 });
-  const brick = paving('square', '#b9b7b0'), road = paving('road', '#cac7bd'), kerb = paving('kerb', '#928f88');
+  const brick = paving('square', '#afaca6'), road = paving('road', '#c3c0b7'), kerb = paving('kerb', '#928f88');
   // The palace court ends at z=23. The narrower paved forecourt continues through the arch.
   function strip(left, right, start, end, mat) {
     // Only the approach beyond the palace flat needs terrain subdivisions.
@@ -68,19 +70,16 @@ function palaceCourt(p, g) {
   const backing = new THREE.Mesh(new THREE.BoxGeometry(33.94,court.top-0.09,13.34),MAT.stone);
   backing.position.set(0,(court.top-0.09)/2,13.3);
   g.add(backing);
-  const capH = 0.16, h = (court.top-capH)/3;
-  for (let i=0; i<3; i++) {
-    const y = (i+0.5)*h;
-    for (const side of [-1,1]) {
-      course(g,0,y,13.3+side*6.45,34,h,0.5,22,false,i===1);
-      course(g,side*16.75,y,13.3,12.4,h,0.5,8,true,i===1);
-    }
-  }
+  // Four shader courses on continuous faces leave room for a real 30 mm lip
+  // without increasing the triangle count. Keep the original deck boundary.
+  const capH = 0.12, h = court.top-capH;
   for (const side of [-1,1]) {
-    course(g,0,court.top-capH/2,13.3+side*6.45,34,capH,0.5,24);
-    course(g,side*16.75,court.top-capH/2,13.3,12.4,capH,0.5,9,true);
+    course(g,0,h/2,13.3+side*6.45,34,h,0.5,1);
+    course(g,side*16.75,h/2,13.3,12.4,h,0.5,1,true);
+    course(g,0,court.top-capH/2,13.3+side*6.465,34.06,capH,0.53,32);
+    course(g,side*16.765,court.top-capH/2,13.3,12.4,capH,0.53,12,true);
   }
-  const deck = A.pavement(33,12.4,MAT.paving);
+  const deck = A.pavement(33,12.4,paving('deck', '#b9b7b0'));
   deck.position.set(0,court.top-0.04,13.3);
   g.add(deck);
 }
@@ -90,7 +89,7 @@ function flight(g, spec, x, width, sign = 1) {
     const z = spec.end + (i + 0.5) * spec.tread;
     const h = stepHeight(spec, z);
     if (spec === court) {
-      course(g,x,h/2,sign*z,width,h,spec.tread,4,false,i%2===1);
+      course(g,x,h/2,sign*z,width,h,spec.tread,5,false,i%2===1,treadStone);
       continue;
     }
     const step = new THREE.Mesh(new THREE.BoxGeometry(width, h, spec.tread), MAT.marble);
@@ -592,7 +591,7 @@ function stoneGoldPlaque(text, w, h) {
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
   // Match the adjoining stone after the linear albedo adjustment.
-  x.fillStyle = '#807c74';
+  x.fillStyle = '#635e55';
   x.fillRect(0, 0, W, H);
   for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '90,86,78' : '250,248,240'},${0.03 + Math.random() * 0.05})`; x.fillRect(Math.random() * W, Math.random() * H, 2 + Math.random() * 10, 1 + Math.random() * 4); }
   // raised frame with a sunk field

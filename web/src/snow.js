@@ -42,31 +42,38 @@ export function snowify(mat, amount = 1, allFaces = false) {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform float uSnow;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          if (uv.y>4.0) transformed.y += 0.068*uSnow*smoothstep(-0.06,0.90,vSnowUp);`);
+          if (uv.y>4.0) {
+            // The flat end fan shares the curved rim's displacement.
+            float capUp = uv.y>6.5 ? uv.y-7.0 : vSnowUp;
+            transformed.y += 0.105*uSnow*smoothstep(0.0,0.65,capUp);
+          }`);
     }
     if (tile) {
       // The shift is baked per vertex for both the normal-mapped and solid skins.
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
           uniform float uSnow;
-          attribute vec3 snowShift; varying vec3 vBed;`)
+          attribute vec3 snowShift; varying vec3 vBed;
+          attribute float snowSlope; varying float vSnowSlope;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vBed = (modelViewMatrix * vec4(transformed+snowShift,1.0)).xyz;
+          vSnowSlope = snowSlope;
           transformed += uSnow * snowShift;`);
       // Keep the dry rolls curved. Only a snow-covered slope follows the filled bed.
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vBed;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vBed; varying float vSnowSlope;')
         .replace('#include <aomap_fragment>', `
         if (vMapUv.y<240.0) {
           float cavity = texture2D(aoMap,vAoMapUv).r;
-          reflectedLight.indirectDiffuse *= mix(cavity,1.0,snowWeight);
+          reflectedLight.indirectDiffuse *= mix(1.0,cavity,0.55*rollVisibility*(1.0-snowWeight));
         }`)
         .replace('#include <lights_physical_fragment>', `
-        vec3 planeN = cross(dFdx(vBed),dFdy(vBed));
+        vec3 bedX = dFdx(vBed), bedY = dFdy(vBed);
+        vec3 planeN = cross(bedX,bedY);
+        vec3 uphill = dFdx(vMapUv.x)*bedY-dFdy(vMapUv.x)*bedX;
         if (vMapUv.y<0.0) {
           normal = normalize(vNormal)*faceDirection;
         } else if (vMapUv.y<240.0 && dot(planeN,planeN)>1e-18) {
-          float distant = smoothstep(14.0,34.0,length(vViewPosition));
           vec3 bed = normalize(planeN);
           // Use the continuous roof plane for grazing light, so adjacent
           // roll normals cannot alternate between lit and shadowed slopes.
@@ -77,9 +84,20 @@ export function snowify(mat, amount = 1, allFaces = false) {
             backSlope = 1.0-smoothstep(sunUp-0.22,sunUp,dot(bed,sunView));
             backSlope *= smoothstep(3.0,7.0,directionalLights[0].color.g);
           #endif
-          float flatten = mix(0.51,0.90,distant);
-          normal = normalize(mix(normal,bed,mix(flatten,0.96,backSlope)));
-          if (snowWeight>0.5) normal = normalize(mix(normal,bed,0.85));
+          float dryRelief = mix(0.39,0.085,backSlope);
+          normal = normalize(mix(bed,normal,rollVisibility*dryRelief));
+          if (snowWeight>0.0) {
+            // Transverse gradient only. No course bevels or clay side normals
+            // in the snow, even where the rolled roof turns over its crown.
+            vec3 across = cross(uphill,bed)/max(length(uphill),1e-9);
+            if (vSnowSlope>0.5) {
+              vec3 vertical = viewMatrix[1].xyz;
+              across = normalize(cross(uphill,vertical));
+              bed = normalize(vertical+(vSnowSlope-1.0)*cross(across,vertical));
+            }
+            vec3 snowN = normalize(bed-0.028*snowRoll*sin(snowPhase)*across);
+            normal = normalize(mix(normal,snowN,snowWeight));
+          }
         }
         #include <lights_physical_fragment>`);
     }
@@ -93,7 +111,10 @@ float snH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(snH(i), snH(i+vec2(1,0)), f.x), mix(snH(i+vec2(0,1)), snH(i+vec2(1,1)), f.x), f.y); }`)
       .replace(hook, `${hook}
-        ${tile ? 'float snowWeight = 0.0;' : ''}
+        ${tile || ridge ? 'float snowWeight = 0.0;' : ''}
+        ${tile ? `float snowPhase = 6.2831853*vMapUv.x*4.0;
+        float snowRoll = resolvedRoll*(vSnowSlope>0.5 ? 0.32 : 1.0);
+        float trough = 0.0;` : ''}
         if (uSnow > 0.0) {
           float up = gl_FrontFacing ? vSnowUp : -vSnowUp;
           // Wind-driven drift on ordinary surfaces. Roof faces use the filled sheet below.
@@ -105,21 +126,57 @@ float snN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
           vec3 snowC = ${snowAlbedoGLSL} * (0.95 + 0.07 * n1 + 0.03 * n2);
           snowC = mix(snowC * vec3(0.95, 0.98, 1.04), snowC * vec3(1.03, 1.0, 0.96), smoothstep(0.9, 1.0, up) * n1);
           ${tile ? `if (vMapUv.y < 240.0) {
-            float u = vMapUv.x*4.0;
-            float pan = (0.5+0.5*cos(6.2831853*u))*(1.0-smoothstep(0.2,0.55,fwidth(u)));
-            snowC = ${snowAlbedoGLSL}*(0.95+0.07*n1+0.03*n2-0.024*pan);
+            // The crown is at half a pitch. Keep this phase across all LODs.
+            if (vMapUv.y>=0.0) trough = snowRoll*(0.5+0.5*cos(snowPhase));
+            snowC = ${snowAlbedoGLSL}*(0.93+0.09*n1+0.05*n2);
             cover = uSnow*uSnowAll*uSnowAmt*(1.0-shelterK);
-            snowWeight = cover;
           } else {
             // Leave the vertical clay faces visible under the projecting snow.
             float cap = 1.0-smoothstep(0.80,1.0,abs(vMapUv.x));
             float rim = smoothstep(0.35,0.85,vMapUv.y-256.0);
             cover = uSnow*uSnowAmt*(1.0-shelterK)*max(cap*rim,smoothstep(0.5,0.85,up));
           }` : ''}
-          ${ridge ? 'cover = uSnow*uSnowAmt*(1.0-shelterK)*smoothstep(0.16,0.62,up);' : ''}
+          ${ridge ? `// Only the continuous cap arcs carry V=5..6. Exclude
+          // the end fans, mouldings and beasts sharing these materials.
+          cover = silkUV.y>4.5 && silkUV.y<6.5
+            ? uSnow*uSnowAmt*smoothstep(0.08,0.55,up) : 0.0;` : ''}
+          ${tile || ridge ? "snowWeight = clamp(cover,0.0,1.0);" : ""}
           ${rock ? "rockSnow = clamp(cover,0.0,1.0);" : ""}
           diffuseColor.rgb = mix(diffuseColor.rgb, snowC, clamp(cover, 0.0, 1.0));
         }`);
+    if (tile || ridge) {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+        if (snowWeight > 0.0) {
+          // Broad skylight keeps the lee blue even in a cast shadow.
+          // Limit directional contrast before adding the filtered troughs.
+          float sun = reflectedLight.directDiffuse.g/max(0.01,diffuseColor.g);
+          float lit = smoothstep(0.02,0.34,sun);
+          vec3 lee = vec3(0.50,0.72,1.02);
+          vec3 ice = mix(lee,vec3(1.65,2.38,3.40),lit);
+          ${ridge ? 'ice = max(ice,vec3(1.35,1.65,2.05));' : ''}
+          ${tile ? `if (vMapUv.y<0.0) {
+            // Negative V follows the rolled front from its crest to the return.
+            float edge = clamp(2.0*(vMapUv.y+1.0),0.0,1.0);
+            // Hold the white face through the upper two thirds, then shade the return.
+            ice = mix(vec3(1.75,2.24,2.82),lee*0.32,smoothstep(0.60,0.86,edge));
+          } else if (vMapUv.y<240.0) {
+            // A fixed lee target made sunny troughs three times darker than
+            // their neighbours. Keep contrast relative on both exposures.
+            ice *= 1.0+snowRoll*0.085-vec3(0.29,0.25,0.20)*trough;
+            if (vSnowSlope<0.5) {
+              // One stable offset per roll. Two atlas repeats span 2.4 m,
+              // so the even UV offsets at LOD changes preserve the phase.
+              float rollId = floor(vMapUv.x*4.0);
+              float drift = 2.0*snH(vec2(rollId,17.0))-1.0;
+              float wave = sin(3.14159265*vMapUv.y+6.2831853*snN(vec2(rollId*0.16,9.0)));
+              ice *= 1.0+resolvedRoll*(0.04*drift+0.03*wave);
+            }
+          }` : ''}
+          ice *= clamp(diffuseColor.g/0.807,0.86,1.07);
+          outgoingLight = mix(outgoingLight,ice,snowWeight);
+        }
+        #include <opaque_fragment>`);
+    }
   };
   // Coverage and all-face flags are uniforms shared by the same shader source.
   mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + (tile ? '|snowRoof' : ridge ? '|snowCap' : '|snow3');
