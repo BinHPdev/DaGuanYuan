@@ -3,8 +3,11 @@
 // and fireflies on moonlit nights.
 // initDynamics is called once after the world is built; updateDynamics every frame.
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { floraUniforms, floraInfo } from './flora.js';
 import { flowAt } from './water.js';
+import { MAT } from './arch.js';
+import { masonry } from './details.js';
 
 let C = null;          // ctx
 const systems = [];    // { update(dt, t, night) }
@@ -13,7 +16,7 @@ let nightLast = null;
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const _sky = new THREE.Color();
-const isWinter = () => (C.getTimeMode?.() || '') === '雪';
+const isWinter = () => C.getSeason?.() === 'winter' || (C.getTimeMode?.() || '') === '雪';
 const isNight = () => {
   const m = C.getTimeMode?.() || '昼';
   if (m === '月夜' || m === '元宵') return true;
@@ -68,13 +71,15 @@ function buildCascade(L) {
   ug.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); ug.setIndex(idx);
   const upper = new THREE.Mesh(ug, C.water.material);
   upper.renderOrder = 1;
-  C.scene.add(upper);
+  C.water.add(upper); // Hide both surfaces during the reflection pass.
 
   // stone weir sill
-  const sill = new THREE.Mesh(new THREE.BoxGeometry(0.7, lipY + 1.7, W + 0.4), new THREE.MeshStandardMaterial({ color: '#b9b4a6', roughness: 0.95 }));
-  sill.position.set(lip.x - d.x * 0.35, (lipY - 1.7) / 2 - 0.02, lip.y - d.y * 0.35);
-  sill.rotation.y = -Math.atan2(c.y, c.x);
-  sill.castShadow = sill.receiveShadow = true;
+  // dressed-stone weir: coursed 条石 with a coping course at the lip
+  const K = masonry();
+  K.wall(-W / 2 - 0.3, W / 2 + 0.3, -1.7, lipY - 0.22, 0, 0.7, { course: 0.38 });
+  const sill = K.build();
+  sill.position.set(lip.x - d.x * 0.35, 0, lip.y - d.y * 0.35);
+  sill.rotation.y = -Math.atan2(d.y, d.x) - Math.PI / 2; // wall runs across the stream
   C.scene.add(sill);
 
   // the falling curtain: ballistic profile over the lip
@@ -114,9 +119,11 @@ function buildCascade(L) {
         vec2 q = vec2(vUv.x * 46.0, vUv.y * 3.0 - uTime * 2.6);
         float s = n(q) * 0.65 + n(q * vec2(2.3, 1.7) + 5.0) * 0.35;      // vertical streaks
         float edge = smoothstep(0.0, 0.06, vUv.x) * smoothstep(1.0, 0.94, vUv.x);
-        float a = (0.32 + 0.55 * smoothstep(0.35, 0.85, s)) * edge;
-        a += smoothstep(0.7, 1.0, vUv.y) * 0.35 * n(q * 3.0) * edge;       // white water at the foot
-        vec3 col = mix(vec3(0.62, 0.78, 0.78), vec3(0.96, 0.98, 0.97), smoothstep(0.45, 0.9, s));
+        // a thin, broken sheet: mostly clear water (barely there) with fine white threads, and a little
+        // white spray at the foot — not a solid cyan band
+        float a = (0.05 + 0.6 * smoothstep(0.58, 0.92, s)) * edge;
+        a += smoothstep(0.75, 1.0, vUv.y) * 0.4 * smoothstep(0.5, 0.9, n(q * 3.0)) * edge;   // spray at the foot
+        vec3 col = mix(vec3(0.55, 0.6, 0.58), vec3(0.88, 0.9, 0.89), smoothstep(0.5, 0.9, s));
         col *= mix(1.0, 0.35, uNight);
         gl_FragColor = vec4(col, a);
         #include <fog_fragment>
@@ -161,7 +168,7 @@ function petals() {
 
   return {
     update(dt, t) {
-      im.visible = !isWinter(); // no blossoms falling in the snow
+      im.visible = !isWinter() && C.getSeason?.() === 'spring'; // no blossoms falling in the snow
       if (!im.visible) return;
       refresh -= dt;
       if (refresh <= 0) {
@@ -232,7 +239,7 @@ function wingTexture() {
 function butterflies() {
   const N = 60;
   // one quad spanning both wings; vertices with |x|>0 flap around the body axis (z)
-  const geo = new THREE.PlaneGeometry(0.36, 0.18, 4, 1).rotateX(-Math.PI / 2);
+  const geo = new THREE.PlaneGeometry(0.105, 0.0525, 4, 1).rotateX(-Math.PI / 2);
   const phase = new Float32Array(N);
   for (let i = 0; i < N; i++) phase[i] = Math.random() * 6.28;
   geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
@@ -253,34 +260,48 @@ function butterflies() {
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   C.scene.add(im);
   const COLORS = ['#fbfaf2', '#f6e27a', '#f3a640', '#fbfaf2', '#e8d0f0', '#f8f0b0'];
-  const spots = floraInfo.flowerSpots.filter((s) => s.type !== 'bamboo');
+  const spots = floraInfo.flowerSpots;
   const col = new THREE.Color();
   const B = Array.from({ length: N }, (_, i) => {
     const h = spots.length ? pick(spots) : { x: 0, z: 0, r: 10 };
-    im.setColorAt(i, col.set(pick(COLORS)));
-    const r = Math.max(4, Math.min(h.r * 1.2, 14));
+    im.setColorAt(i, col.set(i < 2 ? '#e2f4e8' : pick(COLORS)));
+    // On a trellis the nectar is up at the eaves rather than at eye level
+    // in the middle of the lane. Keep the diurnal pair at 滴翠亭 independent.
+    const trellis = h.onTop > 1.8;
+    const r = trellis ? .67 : Math.max(2, Math.min(h.r * .72, 6));
     return {
-      hx: h.x, hz: h.z, r, gy: C.heightAt(h.x, h.z),
+      hx: h.x, hz: h.z, r, gy: C.heightAt(h.x, h.z)+(trellis?h.onTop-.46:1.3),
+      lift:trellis ? .27 : 1, scale:i<2?1.14:rand(.7,1.04),
       f: [rand(0.08, 0.2), rand(0.11, 0.27), rand(0.3, 0.6), rand(0.05, 0.12)],
       p: [rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28)],
     };
   });
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1);
+  // 第二十七回，曲桥旁一双玉色蝴蝶上下翻飞。
+  const pavilion = C.layout.places.find(p => p.id === 'dicui');
   const pos = (b, t, o) => {
+    if (b === B[0] || b === B[1]) {
+      const phase = b === B[0] ? 0 : 2.6;
+      o[0] = pavilion.x - 0.15 + 0.57 * Math.cos(t * 1.4 + phase);
+      o[1] = pavilion.z + 11.05 + 0.48 * Math.sin(t + phase);
+      o[2] = 2.35 + 0.28 * Math.sin(2.4 * t + phase);
+      return o;
+    }
     o[0] = b.hx + b.r * (0.65 * Math.sin(t * b.f[0] * 6.28 + b.p[0]) + 0.35 * Math.sin(t * b.f[1] * 6.28 * 1.7 + b.p[1]));
     o[1] = b.hz + b.r * (0.65 * Math.cos(t * b.f[3] * 6.28 * 1.3 + b.p[2]) + 0.35 * Math.sin(t * b.f[1] * 6.28 + b.p[3]));
-    o[2] = b.gy + 1.3 + 0.7 * Math.sin(t * b.f[2] * 6.28 + b.p[1]) + 0.25 * Math.sin(t * 3.1 + b.p[2]);
+    o[2] = b.gy + b.lift * (0.7 * Math.sin(t * b.f[2] * 6.28 + b.p[1]) + 0.25 * Math.sin(t * 3.1 + b.p[2]));
     return o;
   };
   const a = [0, 0, 0], c2 = [0, 0, 0];
   return {
     update(dt, t, night, changed) {
-      im.visible = !night && !isWinter();
+      im.visible = !night && !isWinter() && C.getSeason?.() !== 'autumn' && C.getTimeMode?.() !== '雨';
       if (!im.visible) return;
       uni.uT.value = t;
       for (let i = 0; i < N; i++) {
         const b = B[i];
         pos(b, t, a); pos(b, t + 0.05, c2);
+        S.setScalar(b.scale);
         const yaw = Math.atan2(c2[0] - a[0], c2[1] - a[1]);
         Q.setFromEuler(E.set(-0.25 + (c2[2] - a[2]) * 3, yaw, Math.sin(t * 2 + b.p[0]) * 0.2, 'YXZ'));
         im.setMatrixAt(i, M.compose(V.set(a[0], a[2], a[1]), Q, S));
@@ -410,7 +431,7 @@ function koi(L) {
   for (let i = 0; i < N; i++) {
     phase[i] = Math.random() * 6.28;
     const r = Math.random();
-    pat[i] = r < 0.22 ? 0 : r < 0.36 ? 1 : r < 0.48 ? 2 : r < 0.6 ? 3 : r < 0.68 ? 4 : r < 0.76 ? 5 : r < 0.86 ? 6 : 7;
+    pat[i] = r < 0.2 ? 0 : r < 0.3 ? 1 : r < 0.42 ? 2 : r < 0.5 ? 3 : r < 0.53 ? 4 : r < 0.62 ? 5 : r < 0.8 ? 6 : 7; // fewer white-bodied fish
     beat[i] = 1;
   }
   geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
@@ -442,10 +463,13 @@ function koi(L) {
       .replace('#include <common>', '#include <common>\nvarying float vKoiDepth;')
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
         // seen through the water: fade toward the water colour with depth
-        float kd = clamp(0.05 + vKoiDepth * 0.6, 0.0, 0.35);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.16, 0.30, 0.27), kd);`);
+        // murky green water absorbs fast: at 0.3 m only a dark shadow is left; this scales the lit colour
+        // (not a fixed water tint), so on a rainy or moonlit night the fish stay as dark as the water
+        float kd = smoothstep(0.02, 0.32, vKoiDepth);
+        gl_FragColor.rgb *= mix(vec3(1.0), vec3(0.16, 0.24, 0.2), kd);
+        gl_FragColor.a *= 1.0 - 0.45 * kd;`);
   };
-  mat.customProgramCacheKey = () => 'koi-v2';
+  mat.customProgramCacheKey = () => 'koi-v3';
   const im = new THREE.InstancedMesh(geo, mat, N);
   im.frustumCulled = false;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -461,11 +485,13 @@ function koi(L) {
       if (deep(x, z) > 4) break;
     }
     const a = Math.random() * 6.28, sp = rand(0.25, 0.45);
-    return { x, z, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, len: rand(0.4, 0.8), school: i % 6, y: rand(-0.38, -0.14), rise: rand(5, 25), up: 0, wan: Math.random() * 100 };
+    return { x, z, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, len: rand(0.3, 0.5), school: i % 6, y: rand(-0.55, -0.3), rise: rand(5, 25), up: 0, wan: Math.random() * 100 };
   });
-  const ringMat = new THREE.MeshBasicMaterial({ color: '#e8f0ee', transparent: true, opacity: 0.5, depthWrite: false });
+  const ringMat = new THREE.MeshStandardMaterial({ color: '#92a79d', roughness: 0.56, transparent: true, opacity: 0.075, depthWrite: false }); // lit, so it does not glow at night
+  // where a fish mouths the surface: two thin, faint concentric wavelets, well under a metre across
+  const ringGeo = mergeGeoms([new THREE.RingGeometry(0.93, 1, 40), new THREE.RingGeometry(0.6, 0.65, 32)].map((g) => g.rotateX(-Math.PI / 2)));
   const rings = Array.from({ length: 6 }, () => {
-    const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 32).rotateX(-Math.PI / 2), ringMat.clone());
+    const m = new THREE.Mesh(ringGeo, ringMat.clone());
     m.visible = false; m.position.y = 0.04; m.renderOrder = 4; m.userData.t = 0; C.scene.add(m); return m;
   });
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3();
@@ -515,7 +541,7 @@ function koi(L) {
           if (r) { r.visible = true; r.userData.t = 0; r.position.x = f.x; r.position.z = f.z; }
         }
         f.up = Math.max(0, f.up - dt);
-        const y = f.y + Math.sin(Math.min(1, f.up / 1.6) * Math.PI) * (-f.y - 0.04);
+        const y = f.y + Math.sin(Math.min(1, f.up / 1.6) * Math.PI) * (-f.y - 0.07); // a back just breaks the surface
         const heading = Math.atan2(f.vx, f.vz);
         Q.setFromEuler(E.set(-Math.sin(Math.min(1, f.up / 1.6) * Math.PI) * 0.25, heading, 0));
         im.setMatrixAt(i, M.compose(V.set(f.x, y, f.z), Q, S.setScalar(f.len)));
@@ -526,8 +552,8 @@ function koi(L) {
         if (!r.visible) continue;
         r.userData.t += dt;
         const k = r.userData.t / 2.2;
-        r.scale.setScalar(0.2 + k * 1.6);
-        r.material.opacity = 0.5 * (1 - k);
+        r.scale.setScalar(0.08 + k * 0.42);
+        r.material.opacity = 0.075 * (1 - k) * (1 - k);
         if (k >= 1) r.visible = false;
       }
     },
@@ -643,7 +669,19 @@ function chickens(L) {
     [new THREE.ConeGeometry(0.07, 0.2, 5).rotateX(-Math.PI / 2 - 0.9).translate(0, 0.36, -0.17), t],
     [new THREE.CylinderGeometry(0.012, 0.012, 0.15, 4).translate(-0.05, 0.08, 0), '#d8a23a'],
     [new THREE.CylinderGeometry(0.012, 0.012, 0.15, 4).translate(0.05, 0.08, 0), '#d8a23a'],
-  ]));
+  ])).map(raw => {
+    raw.deleteAttribute('normal');
+    const geo = mergeVertices(raw, 1e-5);
+    geo.computeVertexNormals();
+    const {position,color} = geo.attributes;
+    // Warm breast to darker rump, baked into feather vertices only.
+    for (let i=0; i<position.count; i++) {
+      if (position.getY(i)<0.14 || position.getY(i)>0.49 || position.getZ(i)>0.20) continue;
+      const k = THREE.MathUtils.smoothstep(position.getY(i)+0.44*position.getZ(i),0.12,0.45);
+      color.setXYZ(i,color.getX(i)*(.63+.50*k),color.getY(i)*(.61+.46*k),color.getZ(i)*(.58+.43*k));
+    }
+    return geo;
+  });
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const N = 12;
   const meshes = geos.map((g) => { const m = new THREE.InstancedMesh(g, mat, N); m.count = 0; m.frustumCulled = false; m.castShadow = true; C.scene.add(m); return m; });
@@ -725,8 +763,8 @@ function fireflies(L) {
   C.scene.add(pts);
   return {
     update(dt, t, night) {
-      pts.visible = night;
-      if (!night) return;
+      pts.visible = night && !isWinter() && C.getSeason?.() === 'summer' && C.getTimeMode?.() !== '雨'; // no fireflies abroad in a downpour
+      if (!pts.visible) return;
       mat.uniforms.uT.value = t;
       mat.uniforms.uScale.value = window.devicePixelRatio || 1;
     },

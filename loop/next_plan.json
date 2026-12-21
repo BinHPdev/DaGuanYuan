@@ -1,0 +1,144 @@
+{
+ "baseline_run": "loop/runs/20261127-230019",
+ "diagnosis": "基线 loop/runs/20261127-230019（47 视角，errors 0，global 46.9 / min 30.9 fps）。上一轮评审的四包没有执行，本轮在它的基础上并入三路参考调研的结论，总规划见 research/plan_v3.md（第 4 节是色值、尺度、材质标准，第 5 节是分轮路线）。\n\n本轮只做三件事：还性能、修上一轮回退项、把参考对照里最「一眼假」的问题做掉。方位除新增折带朱栏板桥外不动，大的总图修订放第 2 轮。\n\n问题按影响排序：\n1. 曝光和暗部。对照北京大观园实景（research/refs_web/realsee），白天人眼视角亮度分位 p5/p50/p95：实景 71/154/217，我们 14/83/145；反差比实景 3.0，我们 12.5。yihong_in 的屋面和院墙接近纯黑。实景阴影是蓝灰天光（#8fafda 到 #97a3ba）。\n2. 画面是绿的，实景是灰的。实景草绿 2% 到 3%、白墙 4% 到 8%、中灰 18% 到 30%；我们草绿 20% 到 25%、白墙约 0、饱和度 0.33（实景 0.19）。院心和广场应是硬铺装，现在长草（paifang、zhengdian、xiaoxiang_in）。\n3. 近景草和地面仍是「白地插黑刺」（jiayin、cuizhang、paifang 前景）；柳帘和花卡有噪点（yihong_in 的海棠是褐粉碎屑）。\n4. 漆色偏暗偏棕（lacquerRed #6e2a22、lacquerGreen #2c4a36），实景朱红中间调 #944348、绿漆是孔雀青 #366462；白墙应为冷白 #dcdbe0。\n5. 上一轮回退项：匾额沉在暗部、正殿明间成暗红实墙、灯笼白天发乌、瓦面像波纹板、rain_qinfang 倒影是过曝圆盘、元宵几乎无灯、墙外是网格灰盒子、怪件（方盒灯、圆环涟漪、超大白鱼、漂浮光球）。\n6. 形制错误：玉石牌坊做成了带屋顶的牌楼加蓝底匾，实景和「玉石牌坊」都是四柱三间冲天式、白石刻金字，前后是方石地。原著点名的折带朱栏板桥没建（details.js:180 的 skip 把蓼汀周围 14 m 的桥全跳过）。\n7. 性能余量只有 0.9 fps（cuizhang 30.9、night 31.1、rock_close 32.8、rain_qinfang 33）。每个包先还性能再加东西。\n8. places.js 是 1149 行的单文件，后面各轮按分区并行会互相冲突，本轮由 D 包做纯搬移拆分。\n\n跨包约定：\n- 保持现有 export 名称和签名不变；pbr.js 的 WET_SHEEN_K、WET_RMIN 宏语义不变；ARCH.lanternGlowUniform、water 的 uSkyTop/uSkyHor 别名保留。\n- 各包在自己副本里起 vite 另选端口，以自己副本的 before 为对照；不要 git commit。\n- 每包自己副本的 minFps 不得低于 before；A、B、D 各自在指定验收视角上还回至少 3 fps。整合后硬门槛 minFps ≥ 31（不低于基线），目标 ≥ 34；上一轮各包单测都达标、整合后掉到 24.9，单包增益不能相加，整合后不到 31 就按包二分回退。\n- 测 fps 必须串行（四个包共用一块 GPU）：测之前 mkdir \"$TMPDIR/dgy-fps.lock\" 拿锁，拿不到就等，测完删掉；before/after 对比时同一视角跑 2 次取高值。\n- draw calls、三角形的 budget 由整合者在整合后用 __dgy.stats() 测出再写进 loop/config.json，包内不写。\n- 色值、尺度一律以 research/plan_v3.md 第 4 节为准。外部参考截图只读 research/refs_web/，不得拷进 web/。\n- 新素材只用 CC0，放 web/public/tex 下各自子目录，CC0_SOURCES.md 的条目交整合者追加；web/public/tex 总量不超过 60MB。\n- research/layout.json 和 web/src/layout.json 必须逐字节一致，只有 D 包可以改。",
+ "packages": [
+  {
+   "id": "ground-grass-foliage",
+   "title": "A 地面与草重做 + 院内硬铺装不长草 + 植被卡片去噪 + 植被 LOD 还性能",
+   "model": "opus",
+   "owned_files": [
+    "web/src/terrain.js",
+    "web/src/grass.js",
+    "web/src/flora.js",
+    "web/public/tex/nature/"
+   ],
+   "spec": "目标：人眼高度不再出现「白地插黑刺」；院落和广场是硬铺装；植被没有闪烁噪点；还回至少 4 fps。\n\n1. 性能先行（flora.js、grass.js）\n   - 树冠按距离两级 LOD：60 m 内现状，60 m 外每树 1 到 2 张交叉卡或合并低模冠。\n   - 同材质实例合并，减少 draw call；只有近处的树投近级阴影。\n   - 草叶总数（实例数 × 每丛叶数）不超过 230k，顶点数不超过基线；改丛生后实例数相应降到约 50k 到 75k。\n\n2. 草（grass.js）\n   - 单根直立草叶改成丛生：每个实例 3 到 5 片弯曲草叶，朝向和高度随机。\n   - 根部取地表色的暗版，梢部偏黄绿，亮度不低于地面的 60%，禁止近黑；背光时梢部透光提亮。\n   - 0 到 12 m 高密度，12 到 30 m 用更宽的叶片补覆盖率；淡出时草色向地表色收敛。\n   - 观感目标是倒伏的长麦冬和杂草夹落叶，不是整齐草坪。\n\n3. 地表（terrain.js:162-240）\n   - 修掉 turf 混合后近景发白发糊：近景叠高频细节，远景用宏观色变。\n   - 加宏观变化：树冠下裸土加落叶，路缘踩实土边，水岸湿暗带和苔，山坡杂草。\n   - 墙外裙边和 outsideColor（terrain.js:109）改成土路加杂草，不要卡其色。\n   - 整体降饱和：园内草地在鸟瞰里是灰绿，不是橄榄绿均匀一片。\n\n4. 硬铺装掩码（terrain.js，直接读 layout.json，不依赖 places.js 改动）\n   - 所有 type 为 courtyard、palace、temple、paifang、gate 的地块，在其足迹内标成铺地：草不进院，grass.js 沿用同一掩码。layout 里只有 7 个院落带 w/d；zhengdian、zhengmen、paifang、longcui 等没有，照抄 main.js:299 exclusions 表里的 hw/hd 到 terrain.js（只读，不改 main.js，也不 import places.js，它本轮在被 D 拆分）。\n   - 分级：zhengmen 门前地和 zhengdian、paifang 一带（x 约 -30 到 50，z 约 -70 到 -100，含牌坊到池岸）用大方石（large_grey_tiles，错缝、缝隙积尘、大尺度污渍）；一般院落用方砖；xiaoxiang 院内是苔地（苔绿 #5d6b46 压在土和石缝上，不长草叶，依据 ch040「土地下蒼苔布滿，中間羊腸一條石子漫的路」）；daoxiang、luxue 是夯土。\n   - 铺地的 WET_SHEEN_K 为 1，雨天有水洼。\n\n5. 植被去噪（flora.js）\n   - 垂柳（flora.js:614）：中远景把细丝换成保持 mip 覆盖率的条带卡；近景细丝加宽到至少 1.5 像素。\n   - 花树（flora.js:503-504、911）：海棠和杏花改成花簇卡，粉白带红晕，成团附在枝上，不要褐色碎屑。\n   - 阔叶树：缩小叶片卡，改成枝叶簇卡，叶形卵形或羽状，去掉枫叶形大片。\n   - 所有 alphaTest 卡片的 mip 做覆盖率保持，统一用现有的 a2c()。\n   - 竹叶色调到灰绿 #58634b 附近；不动竹竿。\n\n依据：ch017「佳木蘢蔥，奇花閃灼」「有幾百株杏花，如噴火蒸霞一般」；实景对照 research/refs_web/realsee/yihongyuan、hengwuyuan 的 sheet 图（院心硬铺装、草只在树池和石根）。",
+   "main_js_hooks": "无需新接线。草的更新若要太阳方向等新 uniform，沿用 grass.js 现有 update 签名从 scene 里取，不改 main.js。terrain.js 的铺地掩码自己读 layout.json，不要求 places.js 配合。",
+   "verify_views": [
+    "jiayin",
+    "cuizhang",
+    "xiaoxiang_in",
+    "zhengdian_front",
+    "zhengdian",
+    "paifang",
+    "zhengmen_eye",
+    "wall_base",
+    "qinfangting_eye",
+    "qinfangzha",
+    "daoxiang",
+    "yihong_in",
+    "overview",
+    "plan_top",
+    "rain_zhengmen",
+    "rain_qinfang",
+    "snow_longcui",
+    "fengyao"
+   ],
+   "acceptance": "1) jiayin、cuizhang、paifang：近景草成丛成片，梢亮根暗，没有单根黑刺，草下不露白地。\n2) paifang、zhengdian、zhengdian_front：牌坊前后和殿前是方石地，没有草；xiaoxiang_in：院内是苔地加石子路，没有草叶。\n3) overview、plan_top：院落内是灰色铺装；园内地面有树下土、路缘、水岸、草坡的色调差异；墙外不是卡其色。\n4) zhengmen_eye：门前错缝铺地，有积尘和污渍；rain_zhengmen：有水洼和暖光倒影。\n5) qinfangting_eye、rain_qinfang、fengyao：垂柳是连续柔和的枝帘，没有像素噪点。\n6) yihong_in、daoxiang：海棠和杏花是成团的粉白花簇，没有褐色碎屑；qinfangzha 没有巨大枫叶片。\n7) wall_base 地表有清晰颗粒；snow_longcui 雪地保持；竹子不变差。\n8) errors 0；cuizhang、rain_qinfang 的 fps 比自己副本 before 高至少 3，rock_close、night 不低于 before；自己副本 minFps 不低于 before（minFps ≥ 34 是整合后的目标，不是单包验收）。"
+  },
+  {
+   "id": "exposure-night-city-metrics",
+   "title": "B 曝光与暗部天光达标 + 元宵灯会与雨夜倒影 + 墙外街巷 + 后期开销 + 测量工具",
+   "model": "opus",
+   "owned_files": [
+    "web/src/main.js",
+    "web/src/atmosphere.js",
+    "web/src/backdrop.js",
+    "web/src/sky.js",
+    "loop/run.mjs"
+   ],
+   "spec": "目标：白天画面的亮度分布接近实景，暗部有内容，夜景有灯，墙外像京城街巷，并留下每轮都能用的测量数字。\n\n1. 测量工具（先做，用来验收后面各项）\n   - main.js 暴露 __dgy.stats()：返回 renderer.info 的 draw calls 和三角形数，以及当前帧的亮度分位 p5/p50/p95（sRGB 0 到 255，取 Rec.709 亮度）和平均 HSV 饱和度。在同一任务里渲染后把画布缩到约 320 像素宽再读回，不要常开 preserveDrawingBuffer。\n   - loop/run.mjs 每个视角把这些数写进 manifest.json，report.html 里显示；缺 __dgy.stats 时不报错。每视角 fps 采样从 800 ms 加到 1500 ms（约 45 帧），降低单次噪声。\n\n2. 曝光和暗部（main.js:119-127 TIMES、606 GTAO）\n   - 白天人眼视角目标：p5 ≥ 40，p50 在 110 到 140，p95 ≤ 235，p95/p5 ≤ 6。基线约 14/83/145。\n   - 做法：提高昼的曝光和 env（天光）强度，加冷色天光补光，阴影亮度约为受光面的 1/4 到 1/3，阴影色偏蓝灰；hemisphere 的 ground 给一点暖反弹。不要靠整体提 gamma 把画面洗灰，对比由太阳直射保证。\n   - GTAO 只压缝隙和接触处：柱础、石狮、香炉根部有 0.3 到 0.5 m 接触暗带，檐下彩画可辨。\n   - 调色整体降饱和，目标平均饱和度 0.20 到 0.26（基线约 0.33）。\n   - 暮、雪、雨各自复核，不得比基线差。\n\n3. 元宵（main.js:189-223）\n   - 恢复「处处灯光相映」：所有建筑檐下灯笼点亮为暖橙黄，灯体亮度刚过 bloom 阈值，看得出灯形；水岸和桥的风灯保留。\n   - 点光数量不超过现有上限，其余靠自发光加 bloom；建筑轮廓和水面倒影可读。月夜保持安静，窗光亮一档。\n\n4. 雨夜倒影（main.js:223）：rain_qinfang 的过曝圆盘改成沿视线拉长的条带，降 bloom 强度或提阈值，灯的点光降一档；不改 pbr.js。\n\n5. 墙外（backdrop.js:82-250）\n   - 民居改成带坡顶的硬山房（深灰瓦、灰白墙），正房加厢房成院，沿几条不规则街巷排布，朝向小角度随机；近墙密、远处稀。\n   - 树卡至少 4 种轮廓（槐、柳、杨、柏），大小随机；夜间有零星暖窗。全部 InstancedMesh，draw call 不增加。\n\n6. 后期开销：水面反射隔帧或降分辨率；远级阴影（sunFar）隔帧或只在时辰变化时更新；GTAO 采样数。目标在 night、rain_qinfang、cuizhang 上还回至少 3 fps。\n\n7. snow_longcui 画面底部的块状拖影阴影查清并修掉。\n\n依据：ch018「只見園中香煙繚繞，花彩繽紛，處處燈光相映，時時細樂聲喧」；亮度和色彩数字来自 research/refs_web/realsee 的统计（如视全景做过 HDR 合成，偏平，所以目标取中间值）。",
+   "main_js_hooks": "本包拥有 main.js。保留已有的 ARCH.lanternGlowUniform 判空接线和 water 的 uSkyTop/uSkyHor 别名写入。C 包可能新增 ARCH.plaqueGlowUniform，用可选链接入，缺席不报错。main.js:299 和 :545 里按景点 id 写的表本轮不用改（D 包新增的 zhedai 不需要登记）；places.js 的导出名不变，import 不用动。",
+   "verify_views": [
+    "yihong_in",
+    "zhengdian_front",
+    "hengwu_gate",
+    "zhengmen_eye",
+    "xiaoxiang_in",
+    "qinfangting_eye",
+    "yuanxiao",
+    "night",
+    "rain_qinfang",
+    "rain_pond",
+    "rain_zhengmen",
+    "overview",
+    "plan_top",
+    "dusk",
+    "snow_longcui",
+    "cuizhang"
+   ],
+   "acceptance": "1) manifest.json 里每个视角都有 calls、triangles、p5、p50、p95、sat。\n2) yihong_in、zhengdian_front、zhengmen_eye、xiaoxiang_in、qinfangting_eye 这 5 个白天人眼视角：p5 ≥ 35，p50 在 105 到 145，p95/p5 ≤ 7，sat ≤ 0.28；高光不大面积溢出。\n3) yihong_in、hengwu_gate：屋面、院墙、石洞暗部能看到纹理，没有纯黑块；阴影偏蓝灰；柱脚和香炉底座仍有接触暗带。\n4) yuanxiao：全园建筑檐下都有暖色灯笼，看得出灯形，水面有成串倒影，明显比 night 热闹；night 主要建筑窗光可见。\n5) rain_qinfang：地面倒影是拉长的条带，没有过曝圆盘。\n6) overview、plan_top：墙外是成组院落和不规则街巷的坡顶民居，树有多种轮廓。\n7) dusk 不比基线差；snow_longcui 底部没有块状拖影。\n8) errors 0；night、rain_qinfang、cuizhang 的 fps 比自己副本 before 高至少 3；自己副本 minFps 不低于 before（minFps ≥ 34 是整合后的目标）。"
+  },
+  {
+   "id": "arch-colour-detail",
+   "title": "C 漆色墙色按实景校准 + 匾额可读 + 正殿门窗恢复 + 瓦节 + 灯笼 + 台基磨损",
+   "model": "opus",
+   "owned_files": [
+    "web/src/arch.js",
+    "web/src/textures.js",
+    "web/src/pbr.js",
+    "web/src/interiors.js"
+   ],
+   "spec": "目标：修掉上一轮建筑上的回退，并把油饰、墙、瓦的颜色校到北京大观园实景的取色（research/plan_v3.md 4.1）。\n\n1. 漆色（arch.js:278 lacquerRed、lacquerGreen 及引用它们的 MAT）\n   - 朱红：渲染后中间调目标 #944348，受光 #d86a67，背光 #542328。现在 albedo #6e2a22 偏暗偏棕，提亮并往正红偏一点。\n   - 绿漆改成孔雀青：中间调 #366462，受光 #53928f。彩画蓝中间调 #3e5c88，贴金 #c3ad5d。\n   - B 包同时在提曝光，所以以 albedo 的合理性为准（朱红 albedo 的 sRGB 亮度不要超过约 0.30），不要为了凑截图色值把 albedo 调到失真；在自己副本里用昼时辰截图取样核对方向。\n   - 漆面做旧保留并加强：龟裂起皮，柱根 30 到 40 cm 磨白溅泥。\n   - 「并无朱粉涂饰」的本色木（columnPlain、frameWood）不要跟着变红。\n\n2. 墙和灰色系\n   - MAT.wall 调成冷白，渲染后受光面约 #dcdbe0，下部返潮和墙帽下雨痕保留并略加强。\n   - 青砖约 #939597、灰瓦约 #8c8c92、石作约 #a1a2a4，往冷中性拉，去掉偏黄偏棕。\n\n3. 匾额（arch.js:962 addPlaque、textures.js plaqueTexture）\n   - 白天阴影里和雨夜都可读：金字，深色漆底带边框，少量自发光或粗糙度对比；查清有没有被额枋、楣子挡住或 z 冲突。\n   - 若新增自发光 uniform，导出为 ARCH.plaqueGlowUniform，并在 arch.js 内给默认值。\n\n4. 正殿门窗（arch.js hall 的 lattice/tone 分支）\n   - 查 zhengdian_front 明间为什么成了一整面暗红；恢复为隔扇门加槛窗，棂心浅色，棂条有厚度，裙板暗红。其他殿堂同样检查。\n   - 怡红院正房棂心从 guibei 换成步步锦或拐子锦（红框绿棂）；若样式由 places.js 传入，则在 latticePattern 里提供样式并把要改的调用点写进交付说明给 D 包。\n\n5. 瓦面（textures.js tilePBR）：筒瓦垄上加横向瓦节搭接缝，每垄错位随机；逐瓦明度和色相小幅随机；垄沟积灰苔不规则，檐口和脊根更重；法线和粗糙度同步，不回到规则棋盘格。\n\n6. 灯笼（arch.js MAT.lantern、lantern()）：白天是有透光感的红绢面，亮度不低于周围木构，骨架和流苏保留；夜间暖橙，中心亮边缘暗，仍由 ARCH.lanternGlowUniform 控制。\n\n7. 台基和踏跺：棱线倒角高光和磨损，立面雨渍竖纹，根部溅泥；铺地石板有大小不一的错缝和个别裂纹。\n\n8. 湿石板（pbr.js WET_APPLY）：粗糙度加各向异性微起伏，让灯光倒影被拉长打散；WET_SHEEN_K、WET_RMIN 宏语义不变。\n\n花瓦墙帽、什锦窗、洞门、垂花门这些新构件放第 2 轮，本轮不做。",
+   "main_js_hooks": "不改 main.js。保持 ARCH.lanternGlowUniform 的导出名和含义。新增的 ARCH.plaqueGlowUniform 在 arch.js 内有默认值，main.js 不接也正常。",
+   "verify_views": [
+    "zhengmen_eye",
+    "rain_zhengmen",
+    "zhengdian_front",
+    "roof_close",
+    "hengwu_gate",
+    "yihong_in",
+    "xiaoxiang_in",
+    "jiayin",
+    "rain_court",
+    "rain_xiaoxiang",
+    "yuanxiao",
+    "wall_base",
+    "qiushuang",
+    "paifang"
+   ],
+   "acceptance": "1) yihong_in、zhengdian_front：柱和隔扇是明确的朱红，不发棕不发黑；游廊绿柱是孔雀青；柱根有磨白。在受光柱面取样，色相落在 #944348 到 #d86a67 这一段。\n2) wall_base、qiushuang、xiaoxiang_in：白墙是冷白，受光面接近 #dcdbe0，有返潮和雨痕，不是灰泥色。\n3) zhengmen_eye、rain_zhengmen：「大觀園」三字清晰可读；正门木构仍是本色木。\n4) zhengdian_front：正殿明间是隔扇门窗，棂心浅色可辨。\n5) roof_close：筒瓦能看到一节一节的瓦和错位搭接缝，逐瓦有明度差，垄沟积灰不规则；没有棋盘格，不像波纹板。\n6) hengwu_gate、roof_close：灯笼白天是红绢面，有骨架和流苏，不发乌。\n7) zhengmen_eye、jiayin：台基棱线有倒角高光和磨损，立面有雨渍。\n8) rain_court、rain_xiaoxiang：湿石板上的灯光倒影被拉长打散。\n9) errors 0；验收视角 fps 不低于自己副本 before。"
+  },
+  {
+   "id": "places-split-rock-paifang-bridge",
+   "title": "D places.js 按分区拆分 + 山石材质入土合批 + 牌坊改冲天式 + 折带朱栏板桥 + 清理怪件",
+   "model": "opus",
+   "owned_files": [
+    "web/src/places.js",
+    "web/src/places/",
+    "web/src/rocks.js",
+    "web/src/details.js",
+    "web/src/dynamics.js",
+    "web/src/props.js",
+    "research/layout.json",
+    "web/src/layout.json",
+    "loop/config.json"
+   ],
+   "spec": "目标：为后面各轮按分区并行铺路；山石不再像灰泥并还性能；修两处形制错误；画面里没有一眼看得出的怪件。\n\n0. 拆分 places.js（先做，纯搬移，不改任何建造逻辑）\n   - places.js 保留：注册表、FOOT、registerFlats、buildPlaces、gardenWall、collectColliders 和全部现有导出（main.js 的 import 不变）。\n   - 新建 web/src/places/_kit.js（addProp、addFlora、label、竹材质等共享助手和 flora、props、labels 数组的持有处，places.js 再转出）；按分区新建：axis.js（zhengmen、houmen、cuizhang、qinfangting、zhengdian、paifang）、southwest.js（xiaoxiang、daoxiang、huajing）、northwest.js（liaoting、hengwu、liaofeng、tubi、aojing、jiayin）、east.js（yihong、longcui、qiushuang、xingye、qinfangzha、gongdu、huazhong）、pond.js（ouxiang、zhuijin、luxue、dicui、fengyao）。\n   - 拆完先跑一次全量，plan_top 和各景截图与 before 一致后再做后面的项。\n\n1. 山石（rocks.js，各分区文件里的用石）\n   - 性能先行：变体实例化合批，远处用低细分变体；cuizhang、rock_close 各还回至少 3 fps。\n   - 材质：基色青灰 #a1a2a4 上下，加入暖灰、青灰、赭色的大尺度变化和横向层理；凹处暗而潮，顶面苔和落尘，立面水渍竖纹；粗糙度有变化。\n   - 几何：修掉 jiayin 右下角的折面和 UV 拉伸；hengwu_steps 的雲步石梯方盒子石同样修掉。\n   - 入土：石根下沉，根部加碎石、杂草和苔的过渡。\n   - qinfangting_eye 左侧过亮巨石降反照率并减小体量，或换成几块咬合小石。翠嶂保持连续山屏，石缝里加少量灌木和细藤；本轮不加宽。\n\n2. 玉石牌坊（places/axis.js 的 B.paifang，props.js）\n   - 弃用带屋顶的 paifang 模型，改为程序几何的四柱三间冲天式：无屋顶，四柱出头，柱顶云罐或蹲兽，额枋和花板有浮雕或镂空，柱身盘龙可用法线浮雕，抱鼓石夹柱；高约 8 m、宽约 11 m。\n   - 汉白玉材质；额是白石刻字填金，不用蓝底匾：正额「省親別墅」，次额「芳岸」「玉津」（借自北京实景园，注释里注明非原著）；保留 userData.paifangPlaque 供元宵切「天仙寶境」。textures.js 归 C 包（它在改 plaqueTexture 为深底金字），白石刻字填金的额贴图由 D 在 places/axis.js 里用 canvas 自绘，不改 textures.js。\n   - 依据：ch017「只見正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就」；形制对照 research/refs_web/shenbi/scene_27_大观楼.png 和 realsee/shengqinbieshu。\n\n3. 折带朱栏板桥\n   - details.js:180 的 skip 不再吞掉这一处；在 layout.json（两份）新增 zhedai，约 (-111,-79)，type bridge，note 写回目和引文：ch017「忽見柳陰中又露出一個折帶朱欄板橋來，度過橋去，諸路可通，便見一所清涼瓦舍」。\n   - 在 places/northwest.js 建：三折平板桥，桥面离水 0.4 到 0.5 m，宽 1.8 m，每折 5 到 6 m，朱红木栏高 0.9 m，两头石踏步，桥头垂柳（flora 请求用现有 willow）。可复用 arch.zigzagBridge。paths 里蓼汀到蘅芜苑一段对准桥位。\n\n4. 清理怪件（dynamics.js、details.js、分区文件）\n   - ouxiang 水面的圆环涟漪改成小而淡的同心波，或只在雨天出现。\n   - rain_pond 的超大白鱼缩到 0.3 到 0.5 m，沉在水面下只见暗影和偶尔的红色背脊。\n   - rain_pond 的漂浮光球查来源：是荷灯就做成有形的灯体并只在元宵出现，否则删掉。\n   - 沁芳亭桥头的棕色方盒子灯去掉，或换成形制正确的石灯（基座、镂空灯室、攒尖顶，夜间只有灯室发暖光）。\n\n5. loop/config.json\n   - 现有 47 个 id 全保留。新增 6 个视角：gate_block pos [0,1.7,143] target [0,3,100]；zhedai pos [-100,2,-70] target [-113,1.5,-88]（pos 在 liaoting_hill 边缘，按实际地面高度微调，确保相机不在地下）；neian_view pos [10,2.2,-50] target [10,8,-116]；lacquer_close（怡红院柱和隔扇近景，约 pos [95,1.6,66] target [98,2.2,72]，按实际柱位微调）；court_paving pos [-58,1.6,66] target [-58,0.2,58]；overview_low pos [-210,45,70] target [-60,8,-90]。\n   - hengwu_gate 相机降到 1.7 m。\n   - checklists：paifang 的 pf-text 加「冲天式、无屋顶、白石金字」；新增 zhedai 的 spot。\n   - 不写 budget（draw calls、三角形基线由整合者在整合后写）。\n\n水面细波、倒影和水色放第 2 轮（那一轮要改水系），本轮不动 water.js。",
+   "main_js_hooks": "不改 main.js。places.js 的导出名和签名（registerFlats、buildPlaces、flora、props、labels、collectColliders、animatedTextures）保持不变，拆分对 main.js 透明。zhedai 不需要在 main.js:299、:545 的表里登记。若 C 包交付说明里列了要改的棂心样式调用点（怡红院正房），由整合者在合入时改到分区文件里。",
+   "verify_views": [
+    "plan_top",
+    "overview",
+    "cuizhang",
+    "rock_close",
+    "jiayin",
+    "hengwu_steps",
+    "qinfangting_eye",
+    "qinfangting",
+    "paifang",
+    "zhengdian",
+    "zhedai",
+    "hengwu",
+    "liaoting",
+    "ouxiang",
+    "rain_pond",
+    "rain_qinfang",
+    "qinfangzha",
+    "gate_block",
+    "neian_view",
+    "overview_low"
+   ],
+   "acceptance": "1) 拆分后 web/src/places/ 下有 _kit.js 和 5 个分区文件，places.js 只剩注册和组装；plan_top 除牌坊和新桥外与 before 一致。\n2) paifang：四柱三间冲天式，没有屋顶，白石金字「省親別墅」可读，没有蓝底匾。\n3) zhedai：柳荫里一座三折朱栏平板桥跨西溪，贴水，过桥方向是蘅芜苑；两份 layout.json 逐字节一致且含 zhedai。\n4) cuizhang、rock_close：石面有冷暖色差、层理、苔斑和水渍，石根有碎石杂草过渡；jiayin、hengwu_steps 没有折面和拉伸贴图的石头。\n5) qinfangting_eye：左侧没有过亮巨石；桥头没有棕色方盒子；rain_qinfang 没有发光立方体。\n6) ouxiang 没有圆环；rain_pond 没有超大白鱼和漂浮光球；qinfangzha 不比 before 差。\n7) 53 个视角全部跑通（原 47 个加新增 6 个），errors 0；cuizhang、rock_close 的 fps 比自己副本 before 高至少 3。"
+  }
+ ]
+}

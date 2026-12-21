@@ -4,3 +4,7 @@ shots/
 loop/runs/
 .DS_Store
 *.log
+research/ref_video/
+research/refs_web/
+
+loop/photo/

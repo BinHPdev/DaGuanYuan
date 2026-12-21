@@ -34,19 +34,31 @@ export function tileTexture(base = '#4a4f55') {
   return tex(c);
 }
 
-export function thatchTexture() {
-  const [c, g] = canvas(128, 128);
-  g.fillStyle = '#9c8452'; g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 900; i++) {
-    const x = Math.random() * 128, y = Math.random() * 128;
-    g.strokeStyle = `rgba(${60 + Math.random() * 80},${50 + Math.random() * 60},${20 + Math.random() * 30},0.5)`;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y + 6 + Math.random() * 8); g.stroke();
+export function thatchTexture(mud = false) {
+  const [c,g]=canvas(512,512), N=makeNoise(17);
+  g.fillStyle=mud?'#947c5b':'#8a7a5c'; g.fillRect(0,0,512,512);
+  let seed=753;
+  const rand=()=> (seed=seed*16807%2147483647)/2147483647;
+  for(let i=0;i<12000;i++) {
+    const x=rand()*512,y=rand()*512, length=rand()*(mud?35:156)+4;
+    const angle=mud?rand()*6.28:N(x/38,y/160,2,14)*0.19;
+    g.strokeStyle=rand()+N(x/25,y/150,2,21)*0.42>0.5?'#dbca98':'#352c20';
+    g.globalAlpha=mud?0.16:0.27;
+    g.lineWidth=0.6+rand()*1.7;g.beginPath();g.moveTo(x,y);
+    g.lineTo(x+Math.sin(angle)*length,y+Math.cos(angle)*length);g.stroke();
+  }
+  if(!mud) {
+    g.globalAlpha=1;
+    const shadow=g.createLinearGradient(0,0,0,512);
+    shadow.addColorStop(0,'#24190dc9'); shadow.addColorStop(0.32,'#271b0e00');
+    shadow.addColorStop(0.94,'#c0a87821');shadow.addColorStop(1,'#271b0e65');
+    g.fillStyle=shadow; g.fillRect(0,0,512,512);
   }
   return tex(c);
 }
 
 // 步步锦 style lattice with paper behind.
-export function latticeTexture(frame = '#5a2a1c', paper = '#efe6cf') {
+export function latticeTexture(frame = '#5a2a1c', paper = '#cfc6b0') {
   const [c, g] = canvas(128, 256);
   g.fillStyle = paper; g.fillRect(0, 0, 128, 256);
   g.strokeStyle = frame; g.lineWidth = 4;
@@ -67,21 +79,7 @@ export function latticeTexture(frame = '#5a2a1c', paper = '#efe6cf') {
 }
 
 // Painted beam band (青绿彩画, simplified 旋子 pattern).
-export function beamTexture() {
-  const [c, g] = canvas(256, 32);
-  g.fillStyle = '#2d5a6b'; g.fillRect(0, 0, 256, 32);
-  g.fillStyle = '#3f7d5c'; g.fillRect(0, 8, 256, 16);
-  for (let x = 0; x < 256; x += 64) {
-    g.fillStyle = '#c8a24a';
-    g.beginPath(); g.ellipse(x + 32, 16, 20, 9, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#2d5a6b';
-    g.beginPath(); g.ellipse(x + 32, 16, 13, 5.5, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#e8e2d0';
-    g.fillRect(x, 0, 4, 32);
-  }
-  g.fillStyle = '#c8a24a'; g.fillRect(0, 0, 256, 2); g.fillRect(0, 30, 256, 2);
-  return tex(c);
-}
+export function beamTexture() { return beamPaint('xuanzi'); }
 
 export function tigerStoneTexture() {
   const [c, g] = canvas(256, 128);
@@ -114,34 +112,106 @@ export function brickTexture(base = '#8d8f8c') {
 
 const FONT = '"Kaiti SC","STKaiti","KaiTi","Songti SC","Noto Serif SC","Noto Serif CJK SC",serif';
 
-// Horizontal plaque (匾额), written left-to-right so modern readers are not misled.
-export function plaqueTexture(text, { bg = '#1d2b3a', fg = '#d8b25a' } = {}) {
-  const chars = [...text];
-  const n = chars.length;
-  const [c, g] = canvas(140 * n + 60, 190);
-  g.fillStyle = '#6b3a1e'; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = fg; g.fillRect(8, 8, c.width - 16, c.height - 16);
-  g.fillStyle = bg; g.fillRect(16, 16, c.width - 32, c.height - 32);
-  g.fillStyle = fg; g.font = `bold 118px ${FONT}`;
+// 匾额 styles, after the 87 版 garden: 'lacquer' 黑漆金字 (怡红院), 'wood' 本色木地绿字 (潇湘馆),
+// 'cartouche' 卷书额 with rolled ends (沁芳亭). Characters run right-to-left as on the real boards.
+const PLAQUE = {
+  lacquer: { bg: '#1a1714', fg: '#e3bd5e', frame: '#3a2a1e', line: '#c3a253' },
+  wood: { bg: '#b9a074', fg: '#3e6b4c', frame: '#7d6440', line: '#5e4a2e' },
+  cartouche: { bg: '#1d1915', fg: '#e3bd5e', frame: '#3a2a1e', line: '#c3a253' },
+};
+function grain(g, x, y, w, h, base, k = 0.08) {
+  g.fillStyle = base; g.fillRect(x, y, w, h);
+  for (let i = 0; i < h; i += 3) {
+    g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${(Math.random() * k).toFixed(3)})`;
+    g.fillRect(x, y + i, w, 1 + Math.random() * 2);
+  }
+}
+export function plaqueTexture(text, { style = 'lacquer', bg, fg, frame, line, rtl = true } = {}) {
+  const P = { ...PLAQUE[style] || PLAQUE.lacquer };
+  if (bg) P.bg = bg; if (fg) P.fg = fg; if (frame) P.frame = frame; if (line) P.line = line;
+  const chars = [...text], n = chars.length;
+  const cw = 150, H = 200, ends = style === 'cartouche' ? 70 : 0, pad = 34;
+  const [c, g] = canvas(cw * n + pad * 2 + ends * 2, H);
+  const W = c.width;
+  g.clearRect(0, 0, W, H);
+  const body = new Path2D();
+  if (style === 'cartouche') {
+    // scroll-book outline: a long cushion whose two ends curl back on themselves
+    body.moveTo(ends, 10); body.lineTo(W - ends, 10);
+    body.bezierCurveTo(W - 8, 6, W - 4, H / 2 - 30, W - 30, H / 2);
+    body.bezierCurveTo(W - 4, H / 2 + 30, W - 8, H - 6, W - ends, H - 10);
+    body.lineTo(ends, H - 10);
+    body.bezierCurveTo(8, H - 6, 4, H / 2 + 30, 30, H / 2);
+    body.bezierCurveTo(4, H / 2 - 30, 8, 6, ends, 10);
+    body.closePath();
+    g.save(); g.clip(body); grain(g, 0, 0, W, H, P.frame, 0.06); g.restore();
+    g.save(); g.translate(W / 2, H / 2); g.scale((W - 40) / W, (H - 40) / H); g.translate(-W / 2, -H / 2);
+    g.clip(body); grain(g, 0, 0, W, H, P.bg, 0.05); g.restore();
+    g.strokeStyle = P.line; g.lineWidth = 4;
+    g.save(); g.translate(W / 2, H / 2); g.scale((W - 26) / W, (H - 26) / H); g.translate(-W / 2, -H / 2); g.stroke(body); g.restore();
+    for (const sx of [1, -1]) { // the rolled ends
+      g.beginPath(); g.arc(sx > 0 ? W - 44 : 44, H / 2, 16, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.arc(sx > 0 ? W - 44 : 44, H / 2, 7, 0, Math.PI * 2); g.stroke();
+    }
+  } else {
+    grain(g, 0, 0, W, H, P.frame, 0.07);
+    grain(g, 14, 14, W - 28, H - 28, P.bg, style === 'wood' ? 0.12 : 0.05);
+    g.strokeStyle = P.line; g.lineWidth = 3; g.strokeRect(20, 20, W - 40, H - 40);
+  }
+  g.font = `bold 132px ${FONT}`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  chars.forEach((ch, i) => g.fillText(ch, 30 + 140 * i + 70, 100));
+  chars.forEach((ch, i) => {
+    const x = pad + ends + cw * (rtl ? n - 1 - i : i) + cw / 2;
+    g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillText(ch, x + 3, H / 2 + 7); // carved shadow
+    g.fillStyle = P.fg; g.fillText(ch, x, H / 2 + 4);
+  });
+  const t = tex(c, false);
+  t.userData = { aspect: W / H, alpha: style === 'cartouche', gilt: style !== 'wood' && !fg };
+  return t;
+}
+
+// Vertical couplet board (楹联).
+export function coupletTexture(text, { style = 'lacquer', bg, fg, border } = {}) {
+  const P = PLAQUE[style] || PLAQUE.lacquer;
+  bg ??= P.bg; fg ??= P.fg; border ??= P.line;
+  const chars = [...text];
+  const [c, g] = canvas(110, 104 * chars.length + 40);
+  grain(g, 0, 0, c.width, c.height, bg, style === 'wood' ? 0.12 : 0.05);
+  g.strokeStyle = border; g.lineWidth = 3; g.strokeRect(7, 7, c.width - 14, c.height - 14);
+  g.font = `bold 84px ${FONT}`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  chars.forEach((ch, i) => {
+    g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillText(ch, 57, 20 + 104 * i + 56);
+    g.fillStyle = fg; g.fillText(ch, 55, 20 + 104 * i + 52);
+  });
   const t = tex(c, false);
   t.userData = { aspect: c.width / c.height };
   return t;
 }
 
-// Vertical couplet board (楹联).
-export function coupletTexture(text, { bg = '#20160f', fg = '#d8b25a', border = '#b38b45' } = {}) {
-  const chars = [...text];
-  const [c, g] = canvas(110, 104 * chars.length + 40);
-  g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
-  g.strokeStyle = border; g.lineWidth = 6; g.strokeRect(6, 6, c.width - 12, c.height - 12);
-  g.fillStyle = fg; g.font = `bold 84px ${FONT}`;
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  chars.forEach((ch, i) => g.fillText(ch, 55, 20 + 104 * i + 52));
-  const t = tex(c, false);
-  t.userData = { aspect: c.width / c.height };
-  return t;
+// 萝薜: one hanging strand of 薜荔/女萝 — a wandering stem with small oval leaves, alpha-cut.
+export function vineStrandTexture() {
+  const [c, g] = canvas(96, 384);
+  g.clearRect(0, 0, 96, 384);
+  let x = 48;
+  const pts = [];
+  for (let y = 0; y <= 384; y += 8) { x += (Math.random() - 0.5) * 5; x = Math.max(34, Math.min(62, x)); pts.push([x, y]); }
+  g.strokeStyle = '#4a4026'; g.lineWidth = 2.2; g.beginPath(); pts.forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.stroke();
+  pts.forEach(([px, py], i) => {
+    if (i % 1 !== 0) return;
+    const k = 1 - py / 384 * 0.55; // leaves get smaller towards the tip
+    for (const sd of [-1, 1]) {
+      if (Math.random() < 0.25) continue;
+      const a = sd * (0.6 + Math.random() * 0.7), len = (13 + Math.random() * 8) * k, wid = len * 0.55;
+      g.save(); g.translate(px + sd * 2, py + Math.random() * 4); g.rotate(a);
+      const hue = 95 + Math.random() * 30, light = 22 + Math.random() * 16;
+      g.fillStyle = Math.random() < 0.06 ? `hsl(${18 + Math.random() * 20},55%,38%)` : `hsl(${hue},${40 + Math.random() * 20}%,${light}%)`;
+      g.beginPath(); g.ellipse(0, len / 2, wid / 2, len / 2, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(255,255,230,0.18)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, 1); g.lineTo(0, len - 2); g.stroke();
+      g.restore();
+    }
+  });
+  return tex(c, false);
 }
 
 // Leaf cards with alpha.
@@ -153,7 +223,8 @@ export function leafTexture(kind) {
       const x = 10 + Math.random() * 108, y = 10 + Math.random() * 108;
       const a = Math.PI * (0.55 + Math.random() * 0.4) * (Math.random() < 0.5 ? 1 : -1) + Math.PI / 2;
       g.save(); g.translate(x, y); g.rotate(a);
-      g.fillStyle = `hsl(${90 + Math.random() * 25},${45 + Math.random() * 20}%,${38 + Math.random() * 18}%)`;
+      // 竹叶: deep, slightly bluish green with the odd yellowing leaf — not neon
+      g.fillStyle = Math.random() < 0.08 ? `hsl(${55 + Math.random() * 12},38%,${48 + Math.random() * 10}%)` : `hsl(${82 + Math.random() * 26},${26 + Math.random() * 18}%,${26 + Math.random() * 20}%)`;
       g.beginPath(); g.ellipse(0, 0, 15, 2.6, 0, 0, Math.PI * 2); g.fill();
       g.restore();
     }
@@ -203,50 +274,35 @@ export function leafTexture(kind) {
 }
 
 // ---------------------------------------------------------------- v0.2 detail textures
-// Eave fascia seen from outside: a row of round tile-ends (瓦当) over drip tiles (滴水).
-export function eaveTexture(base = '#3e4348') {
-  const [c, g] = canvas(256, 32);
-  g.fillStyle = '#2b2f33'; g.fillRect(0, 0, 256, 32);
-  for (let x = 0; x < 256; x += 32) {
-    g.fillStyle = base;
-    g.beginPath(); g.arc(x + 8, 11, 7, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1.2; g.beginPath(); g.arc(x + 8, 11, 4, 0, Math.PI * 2); g.stroke();
-    g.fillStyle = '#34383d';
-    g.beginPath(); g.moveTo(x + 17, 6); g.lineTo(x + 31, 6); g.lineTo(x + 24, 26); g.closePath(); g.fill();
-  }
-  return tex(c);
-}
+export function eaveTexture(base = '#392f29') { return eaveTexture2(base); }
 
-// Roof underside: rafters (椽子) in red-brown with blue-green painted rafter heads at the eave edge.
+// Plain underside boards behind the modelled rafter tails.
 export function soffitTexture() {
   const [c, g] = canvas(128, 128);
-  g.fillStyle = '#4a2b20'; g.fillRect(0, 0, 128, 128);
-  for (let x = 0; x < 128; x += 16) {
-    const gr = g.createLinearGradient(x, 0, x + 12, 0);
-    gr.addColorStop(0, '#6b3a28'); gr.addColorStop(0.5, '#8a4a30'); gr.addColorStop(1, '#5a3122');
-    g.fillStyle = gr; g.fillRect(x + 2, 0, 11, 128);
-  }
-  g.fillStyle = 'rgba(30,50,60,0.25)';
-  for (let y = 0; y < 128; y += 32) g.fillRect(0, y, 128, 2);
+  g.fillStyle = '#4a2c26'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#35281f';
+  for (let y = 0; y < 128; y += 32) g.fillRect(0, y, 128, 1);
+  ageCanvas(c, { desat: 0.08, dark: 1, soot: 0.1, flake: 0, seed: 46, sootTop: false });
   return tex(c);
 }
 
 // 隔扇 door leaves: four leaves, lattice upper part (格心), panelled lower part (裙板).
-export function doorTexture(frame = '#6a2418', paper = '#efe6cf') {
+export function doorTexture(frame = '#7c2f2b', paper = '#cfc6b0') {
   const [c, g] = canvas(256, 256);
   g.fillStyle = frame; g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 4; i++) {
     const x = i * 64;
-    g.fillStyle = paper; g.fillRect(x + 7, 10, 50, 140);
+    g.clearRect(x + 7, 10, 50, 140); // paper pane: alpha-cut, drawn behind by the lattice shader
     g.strokeStyle = frame; g.lineWidth = 2.5;
     for (let y = 18; y < 150; y += 12) { g.beginPath(); g.moveTo(x + 7, y); g.lineTo(x + 57, y); g.stroke(); }
     for (let xx = x + 15; xx < x + 57; xx += 10) { g.beginPath(); g.moveTo(xx, 10); g.lineTo(xx, 150); g.stroke(); }
-    g.fillStyle = '#7d2c1c'; g.fillRect(x + 7, 160, 50, 12);
-    g.fillStyle = '#5a1e14'; g.fillRect(x + 7, 180, 50, 66);
+    g.fillStyle = frame; g.fillRect(x + 7, 160, 50, 12);
+    g.fillStyle = frame; g.fillRect(x + 7, 180, 50, 66);
     g.strokeStyle = '#b8863b'; g.lineWidth = 2; g.strokeRect(x + 13, 188, 38, 50);
     g.fillStyle = '#b8863b'; g.beginPath(); g.arc(x + (i % 2 ? 9 : 55), 150, 2.5, 0, 7); g.fill();
   }
-  return tex(c, false);
+  ageCanvas(c, { desat: 0.3, dark: 0.85, soot: 0.15, flake: 0.15, seed: 50, sootTop: false });
+  { const t = tex(c, false); t.userData.paper = paper; return t; }
 }
 
 // 倒挂楣子: open lattice band hung under the eave beam (alpha).
@@ -309,30 +365,7 @@ export function pebbleTexture() {
 }
 
 // Painted beam with 旋子 ends and a central 包袱 (Suzhou-style landscape panel).
-export function richBeamTexture() {
-  const [c, g] = canvas(512, 64);
-  g.fillStyle = '#244f5e'; g.fillRect(0, 0, 512, 64);
-  g.fillStyle = '#2f6b52'; g.fillRect(0, 14, 512, 36);
-  // 箍头 and 旋子 at both ends
-  for (const x0 of [0, 400]) {
-    g.fillStyle = '#c8a24a'; g.fillRect(x0 + 6, 0, 6, 64); g.fillRect(x0 + 100, 0, 6, 64);
-    for (let k = 0; k < 3; k++) {
-      g.fillStyle = k % 2 ? '#e7dcc0' : '#2b5d7a';
-      g.beginPath(); g.ellipse(x0 + 56, 32, 34 - k * 9, 22 - k * 6, 0, 0, 7); g.fill();
-    }
-    g.fillStyle = '#c8a24a'; g.beginPath(); g.arc(x0 + 56, 32, 5, 0, 7); g.fill();
-  }
-  // 包袱: semicircular panel with a little landscape
-  g.fillStyle = '#efe6cf';
-  g.beginPath(); g.moveTo(170, 0); g.lineTo(342, 0); g.quadraticCurveTo(342, 70, 256, 62); g.quadraticCurveTo(170, 70, 170, 0); g.fill();
-  g.strokeStyle = '#c8a24a'; g.lineWidth = 3; g.stroke();
-  g.fillStyle = '#7f9a8a';
-  g.beginPath(); g.moveTo(186, 40); g.lineTo(210, 14); g.lineTo(232, 38); g.lineTo(255, 20); g.lineTo(290, 44); g.lineTo(186, 44); g.fill();
-  g.fillStyle = '#5a7a6a'; g.beginPath(); g.moveTo(250, 46); g.lineTo(285, 22); g.lineTo(326, 46); g.fill();
-  g.fillStyle = '#b3473a'; g.fillRect(232, 34, 10, 6);
-  g.fillStyle = '#c8a24a'; g.fillRect(0, 0, 512, 3); g.fillRect(0, 61, 512, 3);
-  return tex(c);
-}
+export function richBeamTexture() { return beamPaint('su'); }
 
 // Foliage cluster cards (white/grey so vertex colours tint them). kind: leaf | blossom | needle | willow
 export function foliageTexture(kind = 'leaf') {
@@ -433,56 +466,140 @@ function fromPixels(w, h, fn, srgb = true) {
   return t;
 }
 const clamp255 = (v) => Math.max(0, Math.min(255, v));
+// Canvas pixels are sRGB: take a hex colour's sRGB components (THREE.Color stores linear values).
+function srgbColor(hex) { const o = new THREE.Color(hex).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace); const c = new THREE.Color(); c.r = o.r; c.g = o.g; c.b = o.b; return c; }
 
-// Roof tiles: 4 rows of 筒瓦 (cover tubes) over concave 板瓦, 4 courses per tile (uv 1.1 m × 1 m).
-export function tilePBR(base = '#565c63', seed = 3) {
-  const W = 512, Hh = 512, N = makeNoise(seed), H = new Float32Array(W * Hh);
-  const bc = new THREE.Color(base);
-  const col = W / 4;
-  const tileVar = Array.from({ length: 64 }, () => 0.85 + Math.random() * 0.3);
+// Weather a painted canvas in place: desaturate, darken, soot from the top edge, faded and flaked patches.
+// Gold (bright, saturated yellow) dulls to a dark ochre. Used by every 彩画 / 椽头 / 山花 texture.
+function ageCanvas(c, { desat = 0.5, dark = 0.78, soot = 0.35, flake = 0.25, seed = 41, sootTop = true, gold: goldK = 1 } = {}) {
+  const g = c.getContext('2d'), w = c.width, h = c.height, img = g.getImageData(0, 0, w, h), d = img.data;
+  const N = makeNoise(seed), sx = Math.max(w, h) / 64;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4; if (d[o + 3] === 0) continue;
+    let r = d[o] / 255, gg = d[o + 1] / 255, b = d[o + 2] / 255;
+    const L = 0.3 * r + 0.55 * gg + 0.15 * b;
+    const gold = Math.max(0, Math.min(r, gg) - b - 0.15) * 2 * goldK; // yellow-ish highlights (goldK < 1: 贴金 kept brighter)
+    const ds = Math.min(1, desat + gold * 0.25);
+    r += (L - r) * ds; gg += (L - gg) * ds; b += (L - b) * ds;
+    if (gold > 0) { r *= 1 - gold * 0.15; gg *= 1 - gold * 0.25; b *= 1 - gold * 0.4; }
+    const n1 = N(x / sx / 3, y / sx / 3, 3, 64), n2 = sootTop ? N(x / sx + 9, y / sx + 4, 1, 64) : 0;
+    let k = dark * (0.9 + n1 * 0.25);
+    if (sootTop) k *= 1 - soot * Math.pow(1 - y / h, 3) * (0.6 + n2 * 0.6);   // smoke/dust settles on the upper edge
+    k *= 1 - soot * 0.35 * Math.max(0, n1);                                     // general grime
+    // faded / flaked paint: lighter, greyer patches where the pigment has gone
+    const f = Math.max(0, N(x / sx * 1.7 + 31, y / sx * 1.7, 2, 64) - (0.32 - flake * 0.3)) * 3 * flake;
+    r = r * k * (1 - f) + 0.52 * f; gg = gg * k * (1 - f) + 0.48 * f; b = b * k * (1 - f) + 0.42 * f;
+    d[o] = clamp255(r * 255); d[o + 1] = clamp255(gg * 255); d[o + 2] = clamp255(b * 255);
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// Normal map from a texture's luminance (raised 沥粉 lines / carved relief catch the lamp light).
+export function reliefNormal(t, strength = 2) {
+  const c = t.image, w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const H = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) H[i] = (0.3 * d[i * 4] + 0.55 * d[i * 4 + 1] + 0.15 * d[i * 4 + 2]) / 255;
+  const n = normalFromHeight(H, w, h, strength);
+  n.wrapS = t.wrapS; n.wrapT = t.wrapT;
+  return n;
+}
+
+// 斗拱 block face: weathered base colour, a pale 粉线 border, dark inner edge and grime toward the bottom.
+export function dougongTexture(base = '#2d5a6b', seed = 51) {
+  return beamPaint('dougong',base,seed);
+}
+
+// 白石台基 with 西番草 carving: pale stone, shallow scrolling grooves (shadowed lower lip, lit upper lip).
+export function xifancaoTexture() {
+  const [c, g] = canvas(512, 64);
+  const N = makeNoise(61);
+  const img = g.createImageData(512, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 512; x++) {
+    const v = (0.78 + N(x / 20, y / 20, 3, 25.6) * 0.1) * 255, o = (y * 512 + x) * 4;
+    img.data[o] = clamp255(v * 0.98); img.data[o + 1] = clamp255(v * 0.96); img.data[o + 2] = clamp255(v * 0.9); img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const scroll = (off, col, lw) => {
+    g.strokeStyle = col; g.lineWidth = lw; g.lineCap = 'round';
+    for (let x0 = 0; x0 < 512; x0 += 64) {
+      g.beginPath(); g.moveTo(x0, 40 + off);
+      g.bezierCurveTo(x0 + 16, 12 + off, x0 + 40, 12 + off, x0 + 44, 30 + off);
+      g.bezierCurveTo(x0 + 46, 40 + off, x0 + 34, 44 + off, x0 + 30, 34 + off); g.stroke();
+      g.beginPath(); g.moveTo(x0 + 44, 30 + off); g.quadraticCurveTo(x0 + 56, 52 + off, x0 + 64, 40 + off); g.stroke();
+    }
+  };
+  scroll(1.5, 'rgba(70,64,56,0.55)', 3.5); scroll(-1, 'rgba(255,252,240,0.45)', 2);
+  g.fillStyle = 'rgba(60,55,48,0.35)'; g.fillRect(0, 0, 512, 4); g.fillRect(0, 60, 512, 4);
+  return tex(c);
+}
+
+// Roof tiles: 4 rows of 筒瓦 (cover tubes) over concave 板瓦, 4 courses per tile (UV width = 4 pitches, height = 1.2 m).
+// One shared 1024² field: the albedo is neutral grey (the material colour tints it), so every roof
+// colour reuses the same map + normal. Per-tile variation, moss, dust and streaks are added in-shader
+// in world space (arch.js tileWeather), which breaks the repetition of this tile.
+let TILE_FIELD = null;
+function tileField() {
+  if (TILE_FIELD) return TILE_FIELD;
+  const W = 1024, Hh = 1024, N = makeNoise(3), H = new Float32Array(W * Hh), col = W / 4, crs = Hh / 4;
+  const tr = 0.25, trPx = tr * col;
+  const AO = new Float32Array(W * Hh);
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
-    const cx = (x % col) / col;                 // 0..1 across a row
-    const course = (y % (Hh / 4)) / (Hh / 4);   // 0..1 down a course
-    const tube = Math.abs(cx - 0.5) < 0.26 ? Math.sqrt(1 - ((cx - 0.5) / 0.26) ** 2) : 0;
-    const pan = -Math.cos((cx - 0.5) * Math.PI * 2) * 0.12;
-    const lip = course < 0.08 ? (0.08 - course) * 2.5 : 0;  // overlap step at each course
-    H[y * W + x] = tube * 1.0 + (tube ? 0 : pan) + lip * (tube ? 0.6 : 1) + N(x / 32, y / 32, 3, 16) * 0.05;
+    // CanvasTexture flips Y. Put the raised edge on the uphill tile,
+    // matching the 25 mm bevel in tileWeather at the geometry transition.
+    const course = 1 - ((y % crs) + 0.5) / crs;
+    const cx = (x % col) / col - 0.5;
+    const u = Math.abs(cx) / tr;
+    const pan = -0.105*col*Math.sin(Math.max(0,Math.abs(cx)-tr)/(0.5-tr)*Math.PI/2);
+    const base = u<1 ? trPx*Math.sqrt(1-u*u) : pan;
+    const lip = (0.010 / 0.30) * crs * Math.max(0, 1 - course / (0.025 / 0.30));
+    H[y * W + x] = base + lip + N(x / 40, y / 40, 3, 25.6) * 1.6 + N(x / 24, y / 24, 2, 42.67) * 0.12;
+    // cavity AO: gully bottom and the fillet next to each tube are darker, the tube crown lighter
+    // Broad first harmonic survives the mip chain without a sharp flashing fillet.
+    const crown = Math.cos(cx * 2 * Math.PI);
+    AO[y * W + x] = 0.81 + 0.19 * crown - 0.075 * Math.exp(-((u - 1.14) ** 2) * 17);
   }
   const map = fromPixels(W, Hh, (x, y) => {
-    const h = H[y * W + x];
-    const ti = (Math.floor(x / col) + Math.floor(y / (Hh / 4)) * 4) % 64;
-    const lich = Math.max(0, N(x / 40 + 7, y / 40 + 3, 4, 12.8) - 0.18) * 2.2; // lichen/stain patches
-    const ao = 0.62 + 0.38 * Math.min(1, Math.max(0, h + 0.15));
-    const v = ao * tileVar[ti] * (0.94 + N(x / 6, y / 6, 2, 85.33) * 0.12);
-    return [clamp255((bc.r * v * (1 - lich * 0.25) + lich * 0.18) * 255), clamp255((bc.g * v * (1 - lich * 0.15) + lich * 0.2) * 255), clamp255((bc.b * v * (1 - lich * 0.4) + lich * 0.08) * 255)];
+    // The non-repeating row tint comes from tileWeather, not this four-row atlas.
+    const v = AO[y * W + x] * (0.95 + N(x / 32, y / 32, 2, 32) * 0.04) * 222;
+    return [clamp255(v), clamp255(v), clamp255(v)];
   });
-  return { map, normalMap: normalFromHeight(H, W, Hh, 6) };
+  // Linear occlusion has its own mip chain. Keep the crowns unoccluded.
+  const aoMap = fromPixels(W, Hh, (x, y) => {
+    const occlusion = 255 * (0.56 + 0.44 * AO[y * W + x]);
+    return [occlusion, occlusion, occlusion];
+  }, false);
+  const normalMap = normalFromHeight(H, W, Hh, 0.18);
+  for (const t of [map, normalMap, aoMap]) {
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.anisotropy = 16;
+  }
+  return (TILE_FIELD = { map, normalMap, aoMap });
+}
+export function tilePBR(base = '#66686a') {
+  const f = tileField();
+  return { map: f.map, normalMap: f.normalMap, aoMap: f.aoMap, color: new THREE.Color(base) };
 }
 
 // Wood with vertical grain; lacquer=true gives weathered red/green paint over wood.
 export function woodPBR(base = '#6e4a2c', { lacquer = false, seed = 5 } = {}) {
-  const W = 256, Hh = 512, N = makeNoise(seed), H = new Float32Array(W * Hh);
-  const bc = new THREE.Color(base), woodC = new THREE.Color('#5a3a22');
+  const W = lacquer ? 1024 : 256, Hh = 512, N = makeNoise(seed), H = new Float32Array(W * Hh);
+  const bc = srgbColor(base);
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
-    const grain = Math.sin(x * 0.35 + N(x / 24, y / 96, 3, 10.67) * 9) * 0.5 + 0.5;
+    const grain = Math.sin(x * (lacquer ? 1.63 : 0.35) + N(x / 24, y / 96, 3, 10.67) * 9) * 0.5 + 0.5;
     H[y * W + x] = grain * 0.15 + N(x / 8, y / 8, 2, 32) * 0.08;
   }
   const map = fromPixels(W, Hh, (x, y) => {
     const g = H[y * W + x];
-    let c = bc.clone().multiplyScalar(0.82 + g * 1.4);
-    if (lacquer) {
-      const wear = N(x / 30 + 11, y / 30, 4, 8.53);
-      if (wear > 0.28) c = c.lerp(woodC, Math.min(1, (wear - 0.28) * 4));     // paint worn through
-      c.multiplyScalar(0.92 + N(x / 3, y / 50, 2, 85) * 0.1);
-    }
+    const c = bc.clone().multiplyScalar(lacquer ? 1+(g-0.075)*0.11 : 0.82+g*1.4);
     return [c.r * 255, c.g * 255, c.b * 255].map(clamp255);
   });
-  return { map, normalMap: normalFromHeight(H, W, Hh, 3) };
+  return { map, normalMap: normalFromHeight(H, W, Hh, lacquer ? 0.09 : 3) };
 }
 
 // White plaster: low-frequency mottling (dirt gradient and rain streaks are added in-shader from uv).
 export function plasterTexture(base = '#efebe2', seed = 9) {
-  const N = makeNoise(seed), bc = new THREE.Color(base);
+  const N = makeNoise(seed), bc = srgbColor(base);
   return fromPixels(256, 256, (x, y) => {
     const v = 0.93 + N(x / 40, y / 40, 4, 6.4) * 0.12 + N(x / 4, y / 4, 2, 64) * 0.03;
     return [bc.r * v * 255, bc.g * v * 255, bc.b * v * 255].map(clamp255);
@@ -491,7 +608,7 @@ export function plasterTexture(base = '#efebe2', seed = 9) {
 
 // Grey brick (水磨砖) with recessed mortar: map + normal.
 export function brickPBR(base = '#8c8e8b', seed = 13) {
-  const W = 256, Hh = 256, N = makeNoise(seed), H = new Float32Array(W * Hh), bc = new THREE.Color(base);
+  const W = 256, Hh = 256, N = makeNoise(seed), H = new Float32Array(W * Hh), bc = srgbColor(base);
   const bw = 64, bh = 32;
   const bv = Array.from({ length: 64 }, () => 0.86 + Math.random() * 0.24);
   const inMortar = (x, y) => { const row = Math.floor(y / bh), off = row % 2 ? bw / 2 : 0; return (y % bh) < 3 || ((x + off) % bw) < 3; };
@@ -507,108 +624,275 @@ export function brickPBR(base = '#8c8e8b', seed = 13) {
 
 // Stone with fine speckle (青白石 / 汉白玉) — used world-mapped (triplanar).
 export function stoneTexture(base = '#cfcabd', seed = 21, speck = 0.12) {
-  const N = makeNoise(seed), bc = new THREE.Color(base);
+  const N = makeNoise(seed), bc = srgbColor(base);
   return fromPixels(256, 256, (x, y) => {
     const v = 0.9 + N(x / 30, y / 30, 4, 8.53) * 0.12 + (Math.random() - 0.5) * speck;
     return [bc.r * v * 255, bc.g * v * 255, bc.b * v * 255].map(clamp255);
   });
 }
 
-// Lattice patterns for 槅扇 / 槛窗: bubujin 步步锦, denglong 灯笼框, binglie 冰裂纹, guibei 龟背锦, wanzi 万字.
-export function latticePattern(pattern = 'bubujin', frame = '#5a2a1c', paper = '#efe6cf') {
-  const [c, g] = canvas(256, 512);
-  g.fillStyle = paper; g.fillRect(0, 0, 256, 512);
-  g.strokeStyle = frame; g.lineCap = 'square';
+// Lattice patterns for 槅扇 / 槛窗 (清式): bubujin 步步锦, denglong 灯笼锦, binglie 冰裂纹, guibei 龟背锦,
+// wanzi 万字, linghua 正搭斜交菱花 (palace halls), taofang 套方.
+// One canvas = one leaf. Bars are all the same width (~2 cm at a 0.8 m leaf), straight and evenly
+// spaced; the 格心 is alpha-cut (paper behind, see arch.js latticeShade). skirt: the lower third is a
+// 绦环板 + 裙板 with a plain raised moulding (素面起线), no carving; skirt = false gives a 槛窗 leaf.
+// w, h: the leaf's size in metres. Drawing units are physical (640 per metre: 棂条 11 ≈ 1.7 cm, 边梃 26 ≈
+// 4 cm, cells 9–15 cm) whatever the leaf size, and the canvas is stored 256 px wide (≈ 3 mm/px).
+export function latticePattern(pattern = 'bubujin', frame = '#5a2a1c', paper = '#cfc6b0', { skirt = true, w = 0.8, h = 2.4 } = {}) {
+  const CW = Math.round(w * 640), CH = Math.round(h * 640), BW = 11, FR = 26, PX = 256 / CW;
+  const [c, g] = canvas(256, Math.min(1536, Math.round(CH * PX)));
+  g.clearRect(0, 0, c.width, c.height); g.setTransform(PX, 0, 0, c.height / CH, 0, 0);
+  g.strokeStyle = frame; g.fillStyle = frame; g.lineCap = 'square'; g.lineJoin = 'miter'; g.lineWidth = BW;
   const L = (x0, y0, x1, y1) => { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
-  const area = [14, 14, 242, 380]; // 格心
-  g.save(); g.beginPath(); g.rect(area[0], area[1], area[2] - area[0], area[3] - area[1]); g.clip();
-  g.lineWidth = 4;
+  const R = (x0, y0, x1, y1) => g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  const top = skirt ? CH * 2 / 3 : CH - FR;          // 裙板 + 绦环板 occupy the lower third
+  const A = [FR, FR, CW - FR, top];                          // 格心 (inside the frame)
+  const [ax0, ay0, ax1, ay1] = A, aw = ax1 - ax0, ah = ay1 - ay0;
+  g.save(); g.beginPath(); g.rect(ax0 - 1, ay0 - 1, aw + 2, ah + 2); g.clip();
+  // 仔边: a thin inner border bar all round the 格心
+  const ZB = 18; R(ax0 + ZB, ay0 + ZB, ax1 - ZB, ay1 - ZB);
+  const B = [ax0 + ZB, ay0 + ZB, ax1 - ZB, ay1 - ZB], [bx0, by0, bx1, by1] = B, bw = bx1 - bx0, bh = by1 - by0;
+  let s = { bubujin: 7, denglong: 11, binglie: 5, guibei: 3, wanzi: 13, linghua: 17, taofang: 19 }[pattern] || 7;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const flower = (x, y, r) => { // 卡子花 / 团花: a small carved rosette clipping two bars together
+    g.beginPath(); for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2; g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.arc(x + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55, r * 0.45, 0, 7); } g.fill();
+    g.beginPath(); g.arc(x, y, r * 0.5, 0, 7); g.fill();
+  };
   if (pattern === 'bubujin') {
-    for (let y = 14; y < 380; y += 36) for (let x = 14; x < 242; x += 36) {
-      const o = ((y / 36) | 0) % 2 ? 18 : 0;
-      L(x + o, y, x + o, y + 22); L(x, y + 22, x + 26, y + 22); L(x + 10, y + 10, x + 30, y + 10);
+    // 步步锦: rings of 棂条 stepping in toward the centre. In each band between two rings the 支条 run
+    // across the band (vertical struts on the top/bottom bands, horizontal on the sides); successive
+    // bands alternate between narrow and wide so the cells read as steps. 工字 blocks hold the corners.
+    // Tall leaves repeat the motif in stacked units, so the whole 格心 is filled.
+    const units = Math.max(1, Math.round(bh / (bw * 1.6))), uh = bh / units;
+    for (let u = 0; u < units; u++) {
+      let [x0, y0, x1, y1] = [bx0, by0 + u * uh, bx1, by0 + (u + 1) * uh];
+      if (u) L(bx0, y0, bx1, y0);
+      for (let k = 0; k < 8; k++) {
+        const dx = k % 2 ? 36 : 50, dy = k % 2 ? 44 : 60;               // 5.5–9 cm bands
+        const nx0 = x0 + dx, ny0 = y0 + dy, nx1 = x1 - dx, ny1 = y1 - dy;
+        if (nx1 - nx0 < 56 || ny1 - ny0 < 64) break;
+        R(nx0, ny0, nx1, ny1);
+        const nsx = Math.max(1, Math.round((nx1 - nx0) / 95)) + (k % 2);
+        for (let i = 1; i <= nsx; i++) { const x = nx0 + ((nx1 - nx0) * i) / (nsx + 1); L(x, y0, x, ny0); L(x, ny1, x, y1); }
+        const nsy = Math.max(1, Math.round((ny1 - ny0) / 110)) + ((k + 1) % 2);
+        for (let i = 1; i <= nsy; i++) { const y = ny0 + ((ny1 - ny0) * i) / (nsy + 1); L(x0, y, nx0, y); L(nx1, y, x1, y); }
+        [x0, y0, x1, y1] = [nx0, ny0, nx1, ny1];
+      }
     }
   } else if (pattern === 'denglong') {
-    g.strokeRect(70, 90, 116, 200);
-    L(128, 14, 128, 90); L(128, 290, 128, 380); L(14, 190, 70, 190); L(186, 190, 242, 190);
-    for (const y of [40, 340]) L(14, y, 242, y);
-    for (const x of [40, 216]) L(x, 14, x, 380);
+    // 灯笼锦: a large open 灯笼 rectangle in the middle (paper shows plain), framed by a ring of short
+    // 棂条 cells; 团花 卡子花 on the four struts that hold the lantern.
+    const ix0 = bx0 + bw * 0.24, ix1 = bx1 - bw * 0.24, iy0 = by0 + bh * 0.2, iy1 = by1 - bh * 0.2;
+    R(ix0, iy0, ix1, iy1);
+    R(ix0 + 26, iy0 + 26, ix1 - 26, iy1 - 26);                              // lantern's own inner frame
+    const mx = (bx0 + bx1) / 2, my = (by0 + by1) / 2;
+    L(mx, by0, mx, iy0); L(mx, iy1, mx, by1); L(bx0, my, ix0, my); L(ix1, my, bx1, my);
+    for (const y of [by0 + (iy0 - by0) / 2, iy1 + (by1 - iy1) / 2]) L(bx0, y, bx1, y);
+    for (const x of [bx0 + (ix0 - bx0) / 2, ix1 + (bx1 - ix1) / 2]) { L(x, by0, x, by1); }
+    for (const [x, y] of [[mx, by0 + (iy0 - by0) / 2], [mx, iy1 + (by1 - iy1) / 2], [bx0 + (ix0 - bx0) / 2, my], [ix1 + (bx1 - ix1) / 2, my]]) flower(x, y, 15);
   } else if (pattern === 'binglie') {
-    let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    const pts = Array.from({ length: 34 }, () => [14 + r() * 228, 14 + r() * 366]);
-    g.lineWidth = 3.5;
-    for (const [x, y] of pts) {
-      const near = pts.map((p) => [Math.hypot(p[0] - x, p[1] - y), p]).sort((a, b) => a[0] - b[0]).slice(1, 4);
-      for (const [, p] of near) L(x, y, p[0], p[1]);
+    // 冰裂纹: a rectangle split again and again by straight cuts running edge to edge of a cell, until
+    // the pieces are 8–14 cm across. Angles stay away from horizontal/vertical, like cracking ice.
+    // Each cut goes through (near) the centroid, roughly across the piece's longest direction, so the
+    // pieces stay chunky (convex polygons, 4–6 sides) instead of turning into slivers.
+    const area = (P) => Math.abs(P.reduce((a, p, i) => { const q = P[(i + 1) % P.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+    const cut = (P, cx, cy, dx, dy) => { // split convex P by the line through (cx,cy) along (dx,dy)
+      const side = (p) => (p[0] - cx) * dy - (p[1] - cy) * dx, A1 = [], A2 = [], hits = [];
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], q = P[(i + 1) % P.length], sp = side(p), sq = side(q);
+        (sp >= 0 ? A1 : A2).push(p);
+        if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq), x = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; A1.push(x); A2.push(x); hits.push(x); }
+      }
+      return hits.length === 2 ? [A1, A2, hits[0], hits[1]] : null;
+    };
+    let polys = [[[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]]];
+    const cuts = [];
+    for (let it = 0; it < 300 && polys.length; it++) {
+      polys.sort((p, q) => area(q) - area(p));
+      const P = polys[0]; if (area(P) < 88 * 88) break;
+      const cx = P.reduce((a, p) => a + p[0], 0) / P.length, cy = P.reduce((a, p) => a + p[1], 0) / P.length;
+      let mx = 0, my = 0; for (const p of P) { const d = Math.hypot(p[0] - cx, p[1] - cy); if (d > Math.hypot(mx, my)) { mx = p[0] - cx; my = p[1] - cy; } }
+      let res = null;
+      for (let tries = 0; tries < 10 && !res; tries++) {
+        const ang = Math.atan2(my, mx) + Math.PI / 2 + (rnd() - 0.5) * 1.1;
+        const dx = Math.cos(ang), dy = Math.sin(ang), off = (rnd() - 0.5) * 0.3;
+        const a2 = Math.abs(Math.atan2(dy, dx)) % (Math.PI / 2), straight = Math.min(a2, Math.PI / 2 - a2);
+        if (straight < 0.2) continue;                                         // ice never cracks square
+        const r = cut(P, cx + mx * off, cy + my * off, dx, dy);
+        if (r && Math.min(area(r[0]), area(r[1])) > 40 * 40) res = r;
+      }
+      polys.shift();
+      if (!res) continue;                                                     // leave this piece as it is
+      polys.push(res[0], res[1]); cuts.push([res[2], res[3]]);
     }
+    g.lineCap = 'round';
+    for (const [p, q] of cuts) L(p[0], p[1], q[0], q[1]);
   } else if (pattern === 'guibei') {
-    const R = 22;
-    for (let y = 0; y < 400; y += R * 1.5) for (let x = 0; x < 270; x += R * Math.sqrt(3)) {
-      const ox = ((y / (R * 1.5)) | 0) % 2 ? (R * Math.sqrt(3)) / 2 : 0;
+    // 龟背锦: octagons with small squares between them, on a regular grid
+    const S = 92, k = S * 0.29;
+    for (let y = by0 - S; y < by1 + S; y += S) for (let x = bx0 - S / 2; x < bx1 + S; x += S) {
       g.beginPath();
-      for (let k = 0; k <= 6; k++) { const a = (k / 6) * Math.PI * 2 + Math.PI / 6; g.lineTo(x + ox + Math.cos(a) * R * 0.8, y + Math.sin(a) * R * 0.8); }
-      g.stroke();
+      g.moveTo(x + k, y); g.lineTo(x + S - k, y); g.lineTo(x + S, y + k); g.lineTo(x + S, y + S - k);
+      g.lineTo(x + S - k, y + S); g.lineTo(x + k, y + S); g.lineTo(x, y + S - k); g.lineTo(x, y + k); g.closePath(); g.stroke();
     }
   } else if (pattern === 'wanzi') {
-    for (let y = 14; y < 380; y += 48) for (let x = 14; x < 242; x += 48) {
-      L(x + 24, y + 4, x + 24, y + 44); L(x + 4, y + 24, x + 44, y + 24);
-      L(x + 24, y + 4, x + 44, y + 4); L(x + 44, y + 24, x + 44, y + 44); L(x + 24, y + 44, x + 4, y + 44); L(x + 4, y + 24, x + 4, y + 4);
+    // 万字: continuous interlocking 卍
+    const U = 84, a = U / 2;
+    for (let y = by0 + a; y < by1 + U; y += U) for (let x = bx0 + a; x < bx1 + U; x += U) {
+      L(x, y - a, x, y + a); L(x - a, y, x + a, y);
+      L(x, y - a, x + a, y - a); L(x + a, y, x + a, y + a); L(x, y + a, x - a, y + a); L(x - a, y, x - a, y - a);
     }
+  } else if (pattern === 'linghua') {
+    // 正搭斜交 (三交) 菱花: vertical 棂条 crossed by two families at ±30°, all through the same nodes of a
+    // triangular lattice; a ring-shaped 菱花 on every node
+    const S = 60, a = (2 * S) / Math.sqrt(3), k = 1 / Math.sqrt(3), x00 = bx0 + S / 2;
+    for (let x = x00; x < bx1; x += S) L(x, by0, x, by1);
+    const c0 = by0 - x00 * k;
+    for (let c = c0 - Math.ceil((bw * k + a) / a) * a; c < by1 + bw * k + a; c += a) { L(bx0, c + bx0 * k, bx1, c + bx1 * k); }
+    const d0 = by0 + x00 * k;
+    for (let d = d0 - Math.ceil((bw * k + a) / a) * a; d < by1 + bw * k * 2 + a; d += a) { L(bx0, d - bx0 * k, bx1, d - bx1 * k); }
+    g.lineWidth = 6;
+    for (let x = x00, i = 0; x < bx1; x += S, i++) for (let y = by0 + (i % 2) * a / 2; y < by1 + a; y += a) { g.beginPath(); g.arc(x, y, S * 0.27, 0, 7); g.stroke(); }
+    g.lineWidth = BW;
+  } else if (pattern === 'taofang') {
+    // 套方: squares set inside squares on a lattice of plain 棂条
+    const U = 92;
+    for (let x = bx0 + U; x < bx1; x += U) L(x, by0, x, by1);
+    for (let y = by0 + U; y < by1; y += U) L(bx0, y, bx1, y);
+    for (let y = by0 + U; y < by1; y += U) for (let x = bx0 + U; x < bx1; x += U) { g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.strokeRect(-U * 0.3, -U * 0.3, U * 0.6, U * 0.6); g.restore(); }
   }
   g.restore();
-  // frame, 绦环板 and carved 裙板
-  g.lineWidth = 10; g.strokeRect(5, 5, 246, 502);
-  g.fillStyle = frame; g.fillRect(0, 380, 256, 132);
-  g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(24, 392, 208, 22); g.fillRect(24, 428, 208, 70);
-  g.strokeStyle = '#b8863b'; g.lineWidth = 2.5; g.strokeRect(28, 396, 200, 14); g.strokeRect(30, 434, 196, 58);
-  g.beginPath(); g.ellipse(128, 463, 52, 20, 0, 0, Math.PI * 2); g.stroke();
-  return tex(c, false);
+  // 边梃 / 抹头 frame
+  g.fillStyle = frame;
+  g.fillRect(0, 0, CW, FR); g.fillRect(0, 0, FR, CH); g.fillRect(CW - FR, 0, FR, CH); g.fillRect(0, top, CW, CH - top);
+  const bevel = (x0, y0, x1, y1, w = 3) => { // raised 线脚: light upper-left, dark lower-right
+    g.lineWidth = w; g.strokeStyle = 'rgba(255,240,220,0.16)'; g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y0); g.lineTo(x1, y0); g.stroke();
+    g.strokeStyle = 'rgba(0,0,0,0.38)'; g.beginPath(); g.moveTo(x1, y0); g.lineTo(x1, y1); g.lineTo(x0, y1); g.stroke();
+  };
+  bevel(FR - 2, FR - 2, CW - FR + 2, top + 2, 4);
+  if (skirt) {
+    const t1 = top + FR, t2 = t1 + 110, s1 = t2 + FR, s2 = CH - FR;
+    g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(FR, t1, CW - 2 * FR, t2 - t1); g.fillRect(FR, s1, CW - 2 * FR, s2 - s1);
+    bevel(FR, t1, CW - FR, t2); bevel(FR, s1, CW - FR, s2);
+    bevel(FR + 22, t1 + 14, CW - FR - 22, t2 - 14, 2);       // 起线 on the 绦环板
+    bevel(FR + 26, s1 + 26, CW - FR - 26, s2 - 26, 2);       // 起线 on the 裙板, plain field
+  }
+  ageCanvas(c, { desat: 0.3, dark: 0.85, soot: 0.12, flake: 0.12, seed: 49, sootTop: false });
+  const t = tex(c, false); t.userData.paper = paper;
+  return t;
 }
 
-// Beam paintings: hexi 和玺 (gold 圭线 + dragon roundels on blue/green), su 苏式 (包袱), xuanzi 旋子.
-export function beamPaint(kind = 'su') {
-  if (kind === 'su') return richBeamTexture();
-  if (kind === 'xuanzi') return beamTexture();
-  const [c, g] = canvas(1024, 96);
-  g.fillStyle = '#1f4a63'; g.fillRect(0, 0, 1024, 96);
-  g.fillStyle = '#2c6b4f'; g.fillRect(0, 0, 1024, 48);
-  g.strokeStyle = '#e2b84f'; g.lineWidth = 5; g.fillStyle = '#e2b84f';
-  // W-shaped 圭线光 dividing 箍头 / 藻头 / 枋心
-  for (const x0 of [0, 1024]) {
-    const s = x0 ? -1 : 1;
-    g.beginPath(); g.moveTo(x0 + s * 30, 0); g.lineTo(x0 + s * 30, 96); g.stroke();
-    g.beginPath(); g.moveTo(x0 + s * 170, 0); g.lineTo(x0 + s * 230, 48); g.lineTo(x0 + s * 170, 96); g.stroke();
-    g.beginPath(); g.moveTo(x0 + s * 290, 0); g.lineTo(x0 + s * 350, 48); g.lineTo(x0 + s * 290, 96); g.stroke();
-    // 藻头 dragon roundel
-    g.beginPath(); g.arc(x0 + s * 100, 48, 26, 0, 7); g.stroke();
-    for (let k = 0; k < 7; k++) { const a = k * 0.9; g.beginPath(); g.arc(x0 + s * 100 + Math.cos(a) * 14, 48 + Math.sin(a) * 14, 4, 0, 7); g.fill(); }
+// Symmetrical 箍头 / 卡子 / 找头, with a hand-drawn cloud border enclosing the 包袱.
+export function beamPaint(kind = 'su', base = '#305259', seed = 43) {
+  const W=2048,H=256,[c,g]=canvas(W,H), N=makeNoise(seed);
+  const gold='#e5b957', blue=['#213d45','#3c666e','#709598'], green=['#19473f','#347663','#78ab8d'];
+  const stroke=(color,width)=>{ g.strokeStyle=color; g.lineWidth=width; g.stroke(); };
+  const shade=(tones)=>{ [31,20,10].forEach((w,i)=>stroke(tones[i],w)); stroke(gold,3); };
+  const rect=(x,y,w,h,color)=>{ g.fillStyle=color; g.fillRect(x,y,w,h); };
+  const branch=(x,y,s,color)=>{
+    g.save(); g.translate(x,y); g.scale(s,s);
+    g.beginPath(); g.moveTo(0,0); g.bezierCurveTo(69,-3,66,-72,146,-64);
+    g.bezierCurveTo(190,-57,211,-98,252,-88); stroke(color,5);
+    for (const [a,b,d] of [[59,-24,-1],[95,-54,1],[155,-64,-1],[202,-77,1]]) {
+      g.beginPath(); g.moveTo(a,b); g.bezierCurveTo(a+28,b+9*d,a+10,b+45*d,a+52,b+37*d); stroke(color,2.5);
+      for (let j=0;j<3;j++) {
+        const cx=a+30+j*13,cy=b+d*(32+8*Math.cos(j*4));
+        for (let k=0;k<5;k++) {
+          const t=k*2*Math.PI/5;
+          g.beginPath(); g.ellipse(cx+5*Math.cos(t),cy+5*Math.sin(t),5,3,t,0,7);
+          g.fillStyle=j===1?'#c47b66':'#ece0bc'; g.fill();
+        }
+        rect(cx-2,cy-2,4,4,gold);
+      }
+    }
+    g.restore();
+  };
+  g.lineCap='round'; g.lineJoin='round';
+  rect(0,0,W,H,base);
+  for (const sign of [1,-1]) {
+    g.save(); if (sign<0) {g.translate(W,0);g.scale(-1,1);}
+    rect(18,20,142,216,'#24594c');
+    for (let y=28;y<216;y+=40) for (let x=28;x<148;x+=40) {
+      g.beginPath(); g.moveTo(x,y+32); g.lineTo(x,y); g.lineTo(x+32,y); g.lineTo(x+32,y+31);
+      g.lineTo(x+10,y+31); g.lineTo(x+10,y+10); g.lineTo(x+22,y+10); g.lineTo(x+22,y+21); stroke(gold,3);
+    }
+    for (const x of [12,174,266]) { g.beginPath(); g.moveTo(x,20); g.lineTo(x,236); shade(blue); }
+    g.beginPath();g.moveTo(222,22);g.bezierCurveTo(272,85,164,94,222,128);
+    g.bezierCurveTo(164,162,272,171,222,234); shade(green);
+    for (let j=0;j<2;j++) {
+      g.save(); g.translate(298+j*222,128);
+      if (j) g.scale(1,-1);
+      g.beginPath(); g.moveTo(0,48); g.bezierCurveTo(56,54,46,-85,138,-76);
+      g.bezierCurveTo(251,-58,209,86,120,57); g.bezierCurveTo(57,32,114,-47,152,-13);
+      g.bezierCurveTo(172,6,148,31,129,12); shade(j?blue:green);
+      g.beginPath(); g.moveTo(6,16); g.quadraticCurveTo(25,-62,86,-78);
+      g.quadraticCurveTo(48,-23,6,16); g.fillStyle=green[1];g.fill(); stroke(gold,3);
+      g.restore();
+    }
+    g.restore();
   }
-  // 枋心: long gold dragon (abstract sinuous line with flames)
-  g.lineWidth = 7; g.beginPath();
-  for (let x = 360; x <= 664; x += 4) g.lineTo(x, 48 + Math.sin((x - 360) * 0.045) * 20);
-  g.stroke();
-  g.beginPath(); g.arc(380, 40, 12, 0, 7); g.fill();
-  for (let x = 400; x < 660; x += 26) { g.beginPath(); g.moveTo(x, 48 + Math.sin((x - 360) * 0.045) * 20); g.lineTo(x + 6, 26 + Math.sin(x) * 6); g.lineTo(x + 12, 48 + Math.sin((x - 348) * 0.045) * 20); g.fill(); }
-  g.fillStyle = '#e2b84f'; g.fillRect(0, 0, 1024, 4); g.fillRect(0, 92, 1024, 4);
-  return tex(c);
+  if (kind==='dougong') {
+    branch(850,191,1.34,gold);
+  } else {
+    g.beginPath();g.moveTo(722,226);
+    g.bezierCurveTo(698,165,764,178,771,146);
+    g.bezierCurveTo(777,93,816,134,847,93);
+    g.bezierCurveTo(880,44,925,77,954,53);
+    g.bezierCurveTo(990,26,1058,26,1094,53);
+    g.bezierCurveTo(1123,77,1168,44,1201,93);
+    g.bezierCurveTo(1232,134,1271,93,1277,146);
+    g.bezierCurveTo(1284,178,1350,165,1326,226);g.closePath();
+    g.fillStyle='#ede6d1';g.fill();
+    stroke(blue[0],38);stroke(gold,31);stroke(green[1],24);stroke('#89b8b2',15);stroke('#efe7ce',6);
+    g.save();g.clip();
+    if (kind!=='xuanzi') {
+      for(let k=0;k<4;k++) {
+        const y=90+35*k;
+        const grad=g.createLinearGradient(0,y-25,0,y+46);
+        grad.addColorStop(0,['#a4b4ae','#7f9994','#4c7370','#2e4f4c'][k]);
+        grad.addColorStop(1,'#e3ddc8');
+        g.beginPath();g.moveTo(700,246);
+        for(let x=700;x<=1350;x+=2)
+          g.lineTo(x,y+N(x/93,2.7*k+1,5,24)*72+N(x/19,4+k,3,96)*12);
+        g.lineTo(1350,246);g.closePath();g.fillStyle=grad;g.fill();
+      }
+    }
+    if (kind!=='su') branch(764,206,kind==='hexi'?1.05:1.5,'#453c2c');
+    g.restore();
+    if(kind==='hexi') {
+      for(const side of [1,-1]) {
+        g.save();g.translate(1024,128);g.scale(side,1);
+        g.beginPath();g.moveTo(14,-104);g.bezierCurveTo(218,-108,265,-24,330,-42);
+        g.bezierCurveTo(407,-65,353,60,320,12);stroke(gold,5);g.restore();
+      }
+    }
+  }
+  for(const y of [12,244]) {
+    g.beginPath();g.moveTo(0,y);g.lineTo(W,y);shade(green);
+  }
+  // Isolate leaf before weathering. Dark ground fissures also enter reliefNormal.
+  const rgba=g.getImageData(0,0,W,H).data;
+  const orm=fromPixels(W,H,(x,y)=>{
+    const o=4*(y*W+x), k=THREE.MathUtils.clamp((rgba[o+1]-rgba[o+2]-35)/60,0,1);
+    return [255,205-116*k,204*k];
+  },false);
+  // Keep hairline cracks out of the normal map to avoid specular scratches.
+  const t=tex(c);
+  t.userData.relief=reliefNormal(t,2.5);
+  for(let i=0;i<46;i++) {
+    const x=i*44.5,y=H*(0.5+N(i,4,2,256));
+    g.beginPath();g.moveTo(x,y);
+    for(let j=1;j<12;j++) g.lineTo(x+N(i,j,2,256)*8+j*0.75,y+2*j);
+    stroke('rgba(0,0,0,0.20)',1);
+  }
+  ageCanvas(c,{seed,desat:0.40,dark:0.89,soot:0.22,flake:0.07,gold:0.22});
+  t.userData.orm=orm;
+  return t;
 }
 
-// Eave front: 勾头/滴水 row above, red 连檐 board, then blue/green painted 椽头 (rafter ends).
-export function eaveTexture2(base = '#4a4f55') {
-  const [c, g] = canvas(512, 128);
-  g.fillStyle = '#2b2f33'; g.fillRect(0, 0, 512, 128);
-  for (let x = 0; x < 512; x += 64) {
-    g.fillStyle = base; g.beginPath(); g.arc(x + 16, 22, 15, 0, 7); g.fill();
-    g.strokeStyle = 'rgba(255,255,255,0.22)'; g.lineWidth = 2; g.beginPath(); g.arc(x + 16, 22, 9, 0, 7); g.stroke();
-    g.fillStyle = '#3a3e43'; g.beginPath(); g.moveTo(x + 34, 10); g.lineTo(x + 62, 10); g.lineTo(x + 48, 50); g.closePath(); g.fill();
-  }
-  g.fillStyle = '#8a2c20'; g.fillRect(0, 56, 512, 18);        // 连檐 / 瓦口
-  for (let x = 0; x < 512; x += 32) {                          // 飞椽头 (green) and 檐椽头 (blue)
-    g.fillStyle = '#2f6b4f'; g.fillRect(x + 6, 78, 18, 18);
-    g.fillStyle = '#e2b84f'; g.fillRect(x + 12, 84, 6, 6);
-    g.fillStyle = '#244f6e'; g.beginPath(); g.arc(x + 15, 112, 10, 0, 7); g.fill();
-    g.fillStyle = '#efe6cf'; g.beginPath(); g.arc(x + 15, 112, 4, 0, 7); g.fill();
-  }
+export function eaveTexture2(base = '#392f29') {
+  const [c,g]=canvas(64,16);
+  g.fillStyle=base; g.fillRect(0,0,64,16);
   return tex(c);
 }
 
@@ -623,6 +907,7 @@ export function shanhuaTexture() {
     g.beginPath(); g.moveTo(256 + s * 30, 168); g.bezierCurveTo(256 + s * 90, 230, 256 + s * 150, 120, 256 + s * 210, 220); g.stroke();
   }
   for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; g.beginPath(); g.arc(256 + Math.cos(a) * 20, 150 + Math.sin(a) * 20, 4, 0, 7); g.fill(); }
+  ageCanvas(c, { desat: 0.45, dark: 0.75, soot: 0.4, seed: 47 });
   return tex(c, false);
 }
 

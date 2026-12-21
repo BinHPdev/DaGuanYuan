@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大观园 · 同景对照与游园图录</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f2ecde;color:#252e2b;margin:0;font:16px/1.7 system-ui}
+main{width:min(1320px,94%);margin:3vh auto 6vh}
+header,footer,.tabs,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header,footer{justify-content:space-between}header{border-bottom:1px solid #b1ab98;padding-bottom:14px}
+h1{font:normal clamp(24px,4vw,38px) "Songti SC",serif;letter-spacing:.1em;margin:0}
+h1 b{display:inline-block;font:normal .54em/1.4 serif;letter-spacing:.04em;color:#fffaeb;background:#87372e;padding:3px 5px;vertical-align:middle}
+button,a{font:inherit;border:1px solid #a7a38e;padding:4px 12px;background:transparent;color:inherit;text-decoration:none;border-radius:2px;cursor:pointer}
+button[aria-pressed=true]{background:#234c42;color:#fff8e9;border-color:#234c42}
+button:focus-visible,a:focus-visible{outline:3px solid #cd7a40}
+nav{padding:14px 0;gap:7px}nav button{font-size:14px}
+figure{position:relative;overflow:hidden;aspect-ratio:16/10;background:#25312c;--split:42%;margin:0}
+img,input{width:100%;height:100%;position:absolute;inset:0;margin:0}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+input{cursor:ew-resize;opacity:0}
+i{position:absolute;left:var(--split);height:100%;border-left:2px solid #fff;pointer-events:none}
+i:after{content:'↔';position:absolute;top:50%;transform:translate(-50%,-50%);font:24px/40px system-ui;text-align:center;width:40px;background:#fffaed;border-radius:50%}
+figure:focus-within{outline:3px solid #ab5527}
+figure span{background:#18211ce8;color:#fff8e6;padding:2px 11px;position:absolute;top:10px;font-size:14px}
+#before{left:10px}#after{right:10px}
+figcaption{margin:12px 0 20px}
+small{color:#595c4c}
+@media(max-width:700px){.tabs button,nav button{font-size:13px;padding:4px 7px}figure span{font-size:11px;padding:1px 4px}body{font-size:14px}}
+</style>
+<main>
+<header><h1><b>紅樓</b> 大觀園 · 桥与岸</h1><div class="tabs" aria-label="对照模式"></div></header>
+<strong style="display:block;margin-top:14px">同机位 · 桥与岸</strong><nav aria-label="图录选景"></nav>
+<strong>导览停靠 · 不同机位</strong><nav id="stops" aria-label="导览构图"></nav>
+<figure>
+<img id="fresh" alt="">
+<img id="old" alt="">
+<span id="before">R6</span><span id="after">R7</span><i></i>
+<input type="range" min="0" max="100" value="42" aria-label="R6 画面占比">
+</figure>
+<figcaption aria-live="polite"></figcaption>
+<footer><small>本机 Chrome · 纯园景 · 高画质 · 日间 · 桥岸 1280 × 800，导览 1440 × 900　水波、风动与散布细节随帧变化。</small><a href="README.md">查看复查记录</a></footer>
+</main>
+<script>
+const scenes=[
+ ['fold','折带桥 · 入苑','留意近处内栏的断头、木板的黑缝，以及左岸通往苑门的云步石梯。'],
+ ['bank','折带桥 · 侧影','从水面上方看支点。原先五道实墩挤占水道，现由两个折点承托三跨。'],
+ ['north','折带桥 · 回望','从北岸看栏杆与桥面转折处。朱栏收进同一根角柱，木纹顺横板延伸。'],
+ ['landing','云步石梯','第四十回写贾母下船进苑。旧阶向水面升高，新阶从泊船处起步向门前抬升。'],
+ ['entry','翠嶂','“曲径通幽处”从石面移到右侧独立木牌，行路方向仍由山口提示。'],
+ ['qin','沁芳桥','从水边辨三孔券石、分水尖、栏板与兽面出水。'],
+ ['willow','蓼汀花溆','洞右裸露的陡坡改由岩面与垂藤收边。仍能看到部分重复的石面纹理。'],
+ ['dicui','滴翠亭','折桥转角下方补排架与斜撑。单开间的灯移到匾额两侧。'],
+ ['feng','蜂腰桥','从水侧看收腰桥板与下部排架。近处有树遮挡，导览留在桥上看收窄的走面。'],
+ ['zigzag','东溪曲桥','去掉堆在落脚处的岸石，补横梁和斜撑，沿折线拼接桥板。'],
+ ['arch','南溪石拱桥','留意拱洞内原有的封面与放射状黑缝。新券石沿弧面切成楔形。'],
+ ['court','蘅芜苑内','近看素廊檐下垂藤和果实。画面中心留出通往正房的铺地。']
+];
+scenes.push(
+ ['stop-zhengmen','正门','把停靠点放在门外，入园前看到台阶、开间和匾额。'],
+ ['stop-cuizhang','翠嶂','在山口前驻足，看到右侧木牌和将要转弯的路径。'],
+ ['stop-huajing','花径','从入口小径侧望牡丹亭，让春花落在视线前方。'],
+ ['stop-zhedai','折带桥','站在桥头看向蘅芜苑，保留三个桥段的方向变化。'],
+ ['stop-aojing','凹晶溪馆','沿廊斜望，左侧留出山墙、灯和檐，右侧见临水竹栏。'],
+ ['stop-qinfangzha','沁芳闸','视线从陆地转向上游。石栏仍挡住部分闸槽，完整水帘需另取岸边视角。'],
+ ['stop-dicui','滴翠亭','后退到转折处，避开灯笼，看到完整屋顶和临水槅扇。'],
+ ['stop-fengyao','蜂腰桥','从桥头看走面由宽变窄。'],
+ ['stop-ouxiang','藕香榭','从竹桥看水榭正面与廊下倒影。']
+);
+const el=s=>document.querySelector(s);
+const input=el('input');
+function split(percent){
+ input.value=percent;
+ el('figure').style.setProperty('--split',percent+'%');
+ el('#before').hidden=percent<9;
+ el('#after').hidden=percent>91;
+ el('i').hidden=percent==0||percent==100;
+}
+input.oninput=()=>split(input.value);
+for(const [name,pct] of [['旧版',100],['拖动对照',42],['新版',0]]){
+ const b=document.createElement('button');
+ b.textContent=name;
+ b.onclick=()=>split(pct);
+ el('.tabs').append(b);
+}
+for(const [id,name,note] of scenes){
+ const b=document.createElement('button');b.textContent=name;
+ b.onclick=()=>{
+   for(const e of document.querySelectorAll('nav button'))e.setAttribute('aria-pressed',String(e===b));
+   for(const [target,version] of [['#old','r6'],['#fresh','r7']]){
+     el(target).src=version+'/'+id+'.jpg';
+     el(target).alt=version+' '+name;
+   }
+   el('figcaption').textContent=note;
+   history.replaceState(null,'','#'+id);
+ };
+ b.dataset.id=id;el(id.startsWith('stop-')?'#stops':'nav').append(b);
+}
+([...document.querySelectorAll('nav button')].find(b=>b.dataset.id===location.hash.slice(1))||el('nav button')).click();
+</script>
+</html>
