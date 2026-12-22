@@ -26,4 +26,16 @@ python3 film/web/reach.py [地点…]            # 检查从起点能不能走�
 ```
 地点在 `film/web/places.py` 里配置，现有 qinfang、xiaoxiang、yihong、zhengmen、xingqin。数据写到 `web/public/film/<地点>/`（每处 70～290MB，不进 git）。打开 `http://localhost:5173/walk.html?at=<地点>` 游走，走到路口可去下一处。
 
+### 全园（连成一片）
+`http://localhost:5173/walk.html` 打开的就是全园，`?to=<景点>` 直接到某处。场景由 `film/world/yuan.py` 按 `layout.json` 拼成，切成 42 个 60 米的格子（`y<西→东 0–6><南→北 0–5>`），网页只载入人身边的几格。数据在 `web/public/film/yuan/`（约 2GB，不进 git）。
+```
+B=/Applications/Blender.app/Contents/MacOS/Blender
+$B -b --factory-startup -P film/web/export.py -- y30     # 烘一格，2～20 分钟；各格要逐个跑
+$B -b --factory-startup -P film/web/yuan_index.py        # 总图、远景、草皮、景点；换过格子后要重跑
+python3 film/web/chunk.py                                # 建筑切块（只画视野内），换过格子后要重跑
+python3 film/web/reach.py yuan                           # 从正门能不能走到每一处
+cd web && node shoot-yuan.mjs <目录> [名:x,y,z,tx,ty,tz,fov …]   # 截图
+```
+各格共用的花木在 `yuan/common/`，已有就不重做；改了某种花木，要先放一个同名的 `<编号>.redo`。
+
 内存：显卡烘焙固定多占约 7GB，单处峰值约 13GB；省亲别墅面数太多，改用 CPU 烘焙（峰值约 7GB，约 30 分钟）。新地点若吃紧，在 `places.py` 里加 `device='CPU'`。

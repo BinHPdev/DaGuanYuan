@@ -82,7 +82,7 @@ export async function loadGarden(base, renderer, progress, start) {
   }
 
   // ---------- tiles ----------
-  const thin = [];  // thatch far from the walker is drawn with fewer straws
+  const thin = [];  // from a few steps away only the upper faces of the straws are drawn
   const vertexMats = new Map(), away = (t, x, y) => Math.hypot(Math.max(t.box[0] - x, 0, x - t.box[1]), Math.max(t.box[2] - y, 0, y - t.box[3]));
   async function open(t) {
     t.state = 1; const dirn = `${t.name}/`, [J, bin] = await Promise.all([get(base + dirn + 'scene.json', 'json'), get(base + dirn + 'scene.bin', 'arrayBuffer')]), set = new THREE.Group(), own = [];
@@ -103,5 +103,5 @@ export async function loadGarden(base, renderer, progress, start) {
   const water = pool(depth, I.depth, dir, small, [424, 364], [1024, 576], plain); scene.add(water);
   const floor = (x, z) => { const y = -z; for (const t of tiles.values()) { const [a, b, c, d] = t.box; if (x < a || x >= b || y < c || y >= d) continue; if (t.state !== 2) return -9; const w = t.walk, i = Math.floor((x - w.x0) / w.g), j = Math.floor((y - w.y0) / w.g); return i < 0 || j < 0 || i >= w.nx || j >= w.ny ? -9 : t.grid[j * w.nx + i] / 1000 - 10; } return -9; };
   let n = 0; const total = [...tiles.values()].filter((t) => away(t, start[0], -start[1]) < IN).length, watch = setInterval(() => { n = [...tiles.values()].filter((t) => t.state === 2).length; progress(.4 + .6 * n / total); }, 200); await around(start[0], start[1]); clearInterval(watch); clearInterval(pump);
-  return { scene, floor, around, J: { ...I, at: [0, 0], links: [], start }, tiles, cull(cam) { const c = cam.position; water.still = c.z > 147 || !wet.some((p) => pl[0].distanceToPoint(p) > -8 && pl[1].distanceToPoint(p) > -8) || I.courts.some((k) => { const s = Math.sin(k.rot), o = Math.cos(k.rot), dx = c.x - k.at[0], dy = k.at[1] - c.z, u = dx * o + dy * s, v = dy * o - dx * s; return Math.abs(u) < k.box[0] && v > -k.box[1] && v < k.box[2]; }); for (const { o, n, few } of thin) { const b = o.geometry.boundingSphere; o.geometry.drawRange.count = b.center.distanceTo(c) - b.radius > 14 ? few : n; } flush(1); shade(cam); fill(cam, false); } };
+  return { scene, floor, around, J: { ...I, at: [0, 0], links: [], start }, tiles, cull(cam) { const c = cam.position; water.still = c.z > 147 || !wet.some((p) => (c.y > 4 || Math.hypot(p.x - c.x, p.z - c.z) < 60) && pl[0].distanceToPoint(p) > -8 && pl[1].distanceToPoint(p) > -8) || I.courts.some((k) => { const s = Math.sin(k.rot), o = Math.cos(k.rot), dx = c.x - k.at[0], dy = k.at[1] - c.z, u = dx * o + dy * s, v = dy * o - dx * s; return Math.abs(u) < k.box[0] && v > -k.box[1] && v < k.box[2]; }); for (const { o, n, few } of thin) { const b = o.geometry.boundingSphere; o.geometry.drawRange.count = b.center.distanceTo(c) - b.radius > 5 ? few : n; } flush(1); shade(cam); fill(cam, false); } };
 }
