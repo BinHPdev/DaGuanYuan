@@ -67,7 +67,7 @@ export function dome(tex) {
     vertexShader: 'varying vec3 d; void main() { d = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.); gl_Position = p.xyww; }',
     fragmentShader: `uniform sampler2D t; varying vec3 d;${HAZE}
 void main() { vec3 n = normalize(d); vec2 uv = vec2(atan(n.z, n.x) * .15915494 + .5, asin(clamp(n.y, -1., 1.)) * .31830989 + .5);
-gl_FragColor = vec4(haze(textureLod(t, uv, 0.).rgb, 62.), 1.);
+gl_FragColor = vec4(haze(textureLod(t, uv, 0.).rgb, 1e5), 1.);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }` });

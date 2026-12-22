@@ -106,12 +106,15 @@ def xingqin(W, log):
     from film.world import xingqin as m; m.build(W, np.random.default_rng(18), (-10.6, -43, 1.9)); log('film scene'); ground = lambda x, y: np.full(np.shape(x), -.01)
     G = next(o for o in W.all_objects if o.name == '地'); bm = bmesh.new(); bm.from_mesh(G.data); bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == 0], context='FACES'); bm.to_mesh(G.data); bm.free(); b = Builder('草地'); X, Y = np.meshgrid(np.linspace(-42, 42, 90), np.linspace(-62, 42, 110), indexing='ij'); b.grid(np.stack([X, Y, ground(X, Y)], -1), mats.moss_dark()); o = b.build(W)
     bpy.ops.object.select_all(action='DESELECT'); G.select_set(True); o.select_set(True); bpy.context.view_layer.objects.active = G; bpy.ops.object.join()
+    for o in W.all_objects:  # storeys and high galleries are only ever seen from twenty metres or more
+        n, far = o.name.split('.')[0], o.location.y > 10; k = {'樓閣屋面': .28 if far else .55, '樓閣': .5 if far else 1, '廊顶': .28 if far else 1}.get(n, 1)
+        if k < 1: o.modifiers.new('far', 'DECIMATE').ratio = k
     outside(W, ('地', ground), (-42, 42, -62, 42), (-34, 34, -48, 38), np.random.default_rng(118), 130); return NS(ground=ground, shore=None)
 
 every = lambda x, y: np.ones(np.shape(x), bool)
 def court(w, y0, y1, out): return lambda x, y: ((np.abs(x) < w) & (y > y0) & (y < y1)) | ((np.abs(x) < 2.4) & (y > out) & (y <= y0 + .5))
 fov = lambda lens: round(math.degrees(2 * math.atan(10.125 / lens)), 1)
-def place(build, ground, sky, box, reach, shadow, page, walk=every, after=None, cliffs=False, tall=3.6): return NS(cliffs=cliffs, tall=tall, build=build, ground=ground, sky=sky, box=box, reach=reach, shadow=shadow, page=page, walk=walk, after=after)
+def place(build, ground, sky, box, reach, shadow, page, walk=every, after=None, cliffs=False, tall=3.6, atlas=4096, device='GPU', grain=False): return NS(grain=grain, device=device, atlas=atlas, cliffs=cliffs, tall=tall, build=build, ground=ground, sky=sky, box=box, reach=reach, shadow=shadow, page=page, walk=walk, after=after)
 
 PLACES = dict(
     qinfang=place(qinfang, '地', (.42, 200, (50, 23, 5.5, (1, .82, .60), 1.0)), (-64, 64, -40, 44), (17, 17, 3.55), (46, 40), after=qinfang_after, tall=2.2, page=dict(
@@ -130,7 +133,8 @@ PLACES = dict(
         title='大觀園正門', text='只見迎面一帶翠嶂擋在前面，其中微露羊腸小徑。', at=[0, 148], exposure=.75, haze=[26, 110, .54, .57, .57, .30], start=[0, 20, 0],
         links=[['xiaoxiang', -30, -37, 3.2], ['yihong', 30, -37, 3.2], ['qinfang', 0, -37, 4]],
         views=dict(film=[-6.0, 1.35, 15.2, .9, 3.55, 0, fov(25)], front=[0, 1.65, 20, 0, 3, 0, 55], inner=[0, 2.4, -4.4, 0, 2.6, -20, 65], left=[-2, 1.7, -9, -24, 2, -11, 60], right=[2, 1.7, -9, 24, 2, -11, 60], bend=[-24, 1.7, -11.5, -31, 1.7, -26, 60], cave=[-1.2, 1.7, -14, .8, 1.9, -22, 60], back=[0, 1.8, -34, 0, 3, -20, 60]))),
-    xingqin=place(xingqin, '地', (.20, 40, (-120, 38, .10, (.55, .70, 1), 1.0), (.22, .38, .95)), (-42, 42, -62, 42), (24, 47, None), (46, 46), walk=lambda x, y: (np.abs(x) < 23) & (y > -46) & (y < 34), page=dict(
+    xingqin=place(xingqin, '地', (.20, 40, (-120, 38, .10, (.55, .70, 1), 1.0), (.22, .38, .95)), (-42, 42, -62, 42), (24, 47, None), (46, 46), grain=True, device='CPU',  # the GPU kernels alone take 7 GB; this place is too heavy to add to that
+        walk=lambda x, y: (np.abs(x) < 23) & (y > -46) & (y < 34), page=dict(
         title='省親別墅', text='正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就。', at=[10, -110], exposure=1.7, haze=[40, 140, .030, .050, .110, .45], start=[0, 43, 0],
         links=[['qinfang', 0, 45, 1.6]],
         views=dict(film=[-10.6, 1.9, 43, -1.6, 8.6, 0, fov(27)], front=[0, 1.7, 44, 0, 6.5, 24, 60], dragon=[-.6, 1.7, 30.5, -3.2, 3.6, 24.5, 55], under=[1.2, 1.7, 28.5, -.5, 7.6, 24.5, 70], yard=[0, 1.7, 21, 0, 6, 0, 65], terrace=[-5, 3.2, 8.5, 2, 4.5, 0, 65], back=[0, 3.3, 5, 0, 6, 25, 65], gallery=[-13.2, 2.0, 33, -13.2, 1.9, 0, 60]))),

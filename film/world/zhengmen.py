@@ -41,9 +41,10 @@ def side_roads(c, rng):
         for e in (L, R_):
             i = 0
             while i < 236: j = min(239, i + int(rng.integers(4, 7))); u = f(e)[[i, j]]; (abs(u[0, 0]) > 1.6) and b.beam(u[0], u[1] - (u[1] - u[0]) * .012, .20, .16, st, tint=rng.uniform(), bevel=.02); i = j
-    arch.stairs(b, -2.0, 2.0, 6.35 + .34 * 5, .34, 0, .73, 5, mats.stone('white'), -1, .36); b.box((0, 8.7, .06), (4.8, 1.9, .165), pv); b.build(c)  # the gate stood without steps on its inner side
+    arch.stairs(b, -2.0, 2.0, 6.35 + .34 * 5, .34, 0, .73, 5, mats.stone('white'), -1, .36); b.box((0, 9.2, .06), (4.8, 2.95, .165), pv); b.build(c)  # the gate stood without steps on its inner side
     for o in list(bpy.context.scene.collection.all_objects):  # nothing grows or lies on the road
         x, y = abs(o.location.x), o.location.y
+        if o.type == 'MESH' and x < 2.6 and 6 < y < 10.8 and any(m and any(w in m.name for w in ('grass', 'fern', 'weed', 'shrub', 'searsia')) for m in o.data.materials): bpy.data.objects.remove(o); continue  # the landing by the steps
         if o.type == 'MESH' and 6 < y < 42 and x > .5 and any(m and any(w in m.name for w in ('grass', 'fern', 'weed', 'shrub', 'searsia', 'dry_leaf', 'rock', 'island', 'jacaranda')) for m in o.data.materials) and np.hypot(R[:, 0] - x, R[:, 1] - y).min() < half + (1.1 if any('rock' in m.name or 'island' in m.name or 'jacaranda' in m.name for m in o.data.materials) else .15): bpy.data.objects.remove(o)
 
 def build(coll, rng, eye):

@@ -19,8 +19,11 @@ python3 film/gen_textures.py     # 生成彩画贴图
 
 ## 可游走的网页场景
 ```
-film/web/check.sh <输出目录> full     # 重新导出（约 4 分钟）并截图、测帧率；需要先在 web/ 里跑 npx vite
-film/web/check.sh <输出目录> plants   # 只重导花木（约 80 秒，建筑与地面用缓存）
-film/web/check.sh <输出目录> none     # 不导出，只截图
+film/web/check.sh <地点> <输出目录>          # 重新导出并截图、测帧率（1～8 分钟，省亲别墅约 30 分钟）；需要先在 web/ 里跑 npx vite
+film/web/check.sh <地点> <输出目录> plants   # 只重导花木（约 1～2 分钟，建筑与地面用缓存）
+film/web/check.sh <地点> <输出目录> none     # 不导出，只截图
+python3 film/web/reach.py [地点…]            # 检查从起点能不能走到每个去处
 ```
-数据写到 `web/public/film/qinfang/`（约 103MB，不进 git）。打开 `http://localhost:5173/walk.html` 游走。
+地点在 `film/web/places.py` 里配置，现有 qinfang、xiaoxiang、yihong、zhengmen、xingqin。数据写到 `web/public/film/<地点>/`（每处 70～290MB，不进 git）。打开 `http://localhost:5173/walk.html?at=<地点>` 游走，走到路口可去下一处。
+
+内存：显卡烘焙固定多占约 7GB，单处峰值约 13GB；省亲别墅面数太多，改用 CPU 烘焙（峰值约 7GB，约 30 分钟）。新地点若吃紧，在 `places.py` 里加 `device='CPU'`。
