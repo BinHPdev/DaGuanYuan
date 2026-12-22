@@ -22,7 +22,9 @@ class Builder:
         if mat not in self.mats: self.mats.append(mat)
         k = self.mats.index(mat)
         self.v.append(verts); self.t.append(np.broadcast_to(np.asarray(tint, float), (len(verts),)))
-        if isinstance(faces, np.ndarray): fl = (faces + self.n).tolist()
+        if isinstance(faces, np.ndarray):
+            fl = (faces + self.n).tolist()
+            if faces.shape[1] == 4 and (faces[:, 2] == faces[:, 3]).any(): fl = [f[:3] if f[2] == f[3] else f for f in fl]  # triangles written as quads: a repeated corner hangs Blender's mesh tools
         else: fl = [[i + self.n for i in f] for f in faces]
         self.f += fl; self.m += [k] * len(fl); self.s += [smooth] * len(fl); self.n += len(verts)
     def box(self, c, size, mat, rot=None, tint=0.5, bevel=0.0):

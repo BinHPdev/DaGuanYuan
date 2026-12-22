@@ -1,8 +1,10 @@
 // Shared look: haze, tone curve, and the shader patch that feeds Cycles-baked light into standard materials.
 import * as THREE from 'three';
 
-export const HAZE = /* glsl */`
-vec3 haze(vec3 c, float d) { return mix(c, vec3(.50, .54, .56), .42 * clamp((d - 32.) / 168., 0., 1.)); }`;
+export let HAZE = '';
+/** [start, end, r, g, b, amount], as in the film's grade. Call before any material is made. */
+export function setHaze([a, b, r, g, bl, k]) { HAZE = /* glsl */`
+vec3 haze(vec3 c, float d) { return mix(c, vec3(${[r, g, bl].map((v) => v.toFixed(4))}), ${k.toFixed(4)} * clamp((d - ${a.toFixed(2)}) / ${(b - a).toFixed(2)}, 0., 1.)); }`; }
 export const time = { value: 0 };
 
 // Blender's "AgX - Medium High Contrast" look, applied where three's AgX leaves it neutral.
@@ -17,8 +19,9 @@ export const time = { value: 0 };
 const swap = (s, a, b) => { if (!s.includes(a)) throw new Error('shader chunk missing: ' + a); return s.replace(a, b); };
 
 /** Material whose diffuse ambient comes from a bake; the environment map only adds reflections. */
-export function baked({ range, sky0, map, normalMap, light, detail, detailN, rough = .7, metal = 0, vertex, plant, leaf, cut, bend = 0, sway = 0, height = 1, gain = 1 }) {
+export function baked({ range, sky0, map, normalMap, light, detail, detailN, rough = .7, metal = 0, vertex, plant, leaf, cut, bend = 0, sway = 0, height = 1, gain = 1, emit }) {
   const m = new THREE.MeshStandardMaterial({ ...(map && { map }), ...(normalMap && { normalMap }), roughness: rough, metalness: metal, side: plant && leaf ? THREE.DoubleSide : THREE.FrontSide, alphaTest: cut ? .42 : 0 });
+  if (emit) m.emissive.setRGB(...emit);
   if (normalMap && plant) m.normalScale.setScalar(.8);
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uBake: { value: light }, uD: { value: detail }, uDN: { value: detailN }, uTime: time });
@@ -49,7 +52,7 @@ ${detail ? `{ vec3 a = texture2D(uDN, q.zy).xyz * 2. - 1., b = texture2D(uDN, q.
 vec3 dn = vec3(0., a.y, a.x) * tw.x + vec3(b.x, 0., b.y) * tw.y + vec3(c.x, c.y, 0.) * tw.z; normal = normalize(normal + mat3(viewMatrix) * dn); }` : ''}`);
     f = swap(f, '#include <lights_fragment_maps>', `#include <lights_fragment_maps>
 vec3 bk = ${light ? `texture2D(uBake, vMapUv).rgb; bk = bk * bk * ${range.toFixed(2)};` : 'vBake;'}
-bk = max(bk, vec3(.055, .052, .046)); irradiance += bk * PI; iblIrradiance = vec3(0.); radiance *= clamp(dot(bk, vec3(.3333)) / ${sky0.toFixed(4)}, 0., 1.);`);
+bk = max(bk, vec3(.083, .079, .070) * ${sky0.toFixed(4)}); irradiance += bk * PI; iblIrradiance = vec3(0.); radiance *= clamp(dot(bk, vec3(.3333)) / ${sky0.toFixed(4)}, 0., 1.);`);
     f = swap(f, '#include <lights_fragment_end>', `#include <lights_fragment_end>
 ${leaf ? 'reflectedLight.directDiffuse += max(dot(-geometryNormal, directLight.direction), 0.) * directLight.color * diffuseColor.rgb * vec3(1.10, 1.12, .50) * 1.05 * RECIPROCAL_PI;' : ''}`);
     s.fragmentShader = swap(f, '#include <tonemapping_fragment>', 'gl_FragColor.rgb = haze(gl_FragColor.rgb, length(vViewPosition));\n#include <tonemapping_fragment>');

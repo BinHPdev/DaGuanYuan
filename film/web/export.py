@@ -1,40 +1,26 @@
-"""Turn the 沁芳亭 film scene into a real-time package for web/walk.html.
-Run: Blender -b --factory-startup -P film/web/qinfang.py [-- plants]   (plants: reuse the baked architecture and ground)
+"""Turn a film scene into a real-time package for web/walk.html. Places are described in film/web/places.py.
+Run: Blender -b --factory-startup -P film/web/export.py -- <place> [plants]   (plants: reuse the baked architecture and ground)
 Architecture keeps its geometry. Cycles bakes albedo and sky/bounce light into vertices (dense parts) or atlases (large flat parts);
-the sun stays real-time. Foliage is thinned: a share of the leaves is kept and enlarged. Output: web/public/film/qinfang/"""
+the sun stays real-time. Foliage is thinned: a share of the leaves is kept and enlarged. Output: web/public/film/<place>/"""
 import sys, os, json, math, time, re; ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); sys.path.insert(0, ROOT)
 import bpy, bmesh, numpy as np
 from mathutils.bvhtree import BVHTree
 from film import stage
 from film.lib.core import collection, ASSETS, Builder
 from film.lib import mats, plants
-from film.world import qinfang as Q, qinfang_site as site
-OUT = os.path.join(ROOT, 'web/public/film/qinfang'); os.makedirs(OUT, exist_ok=True); T0 = time.time(); log = lambda *a: print(f'EXP {time.time() - T0:5.0f}s', *a, flush=True)
-ATLAS = {'ashlar', 'paving', 'caihua', 'plaque', 'mouth'}      # large faces with a pattern: textures
-SKY, ROT, SUN = .42, 200, (50, 23, 5.5, (1, .82, .60), 1.0)     # same light as the film shot
-rng = np.random.default_rng(7); CACHE = os.path.join(ROOT, 'film/out/web_qinfang.npz'); FAST = sys.argv[-1] == 'plants' and os.path.exists(CACHE)
+from film.web.places import PLACES
+ARG = sys.argv[sys.argv.index('--') + 1:]; NAME = ARG[0]; P_ = PLACES[NAME]
+OUT = os.path.join(ROOT, 'web/public/film', NAME); os.makedirs(OUT, exist_ok=True); T0 = time.time(); log = lambda *a: print(f'EXP {time.time() - T0:5.0f}s', *a, flush=True)
+DET = {'stone_white': (.55, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.30, 1), 'tile_grey': (.68, 0), 'pebble': (.45, 0), 'gauze_warm': (.85, 0), 'gauze_green': (.85, 0), 'crane_white': (.75, 0)}  # roughness, metal
+ATLAS = {'ashlar', 'paving', 'caihua', 'plaque', 'mouth', 'plaster', 'brick', 'rubble'}      # large faces with a pattern: textures
+base = lambda n: re.sub(r'\.\d+$', '', n)
+SKY, ROT, SUN, *TINT = P_.sky; TINT = TINT[0] if TINT else None     # same light as the film shot
+rng = np.random.default_rng(7); CACHE = os.path.join(ROOT, 'film/out/web_%s.npz' % NAME); FAST = ARG[-1] == 'plants' and os.path.exists(CACHE)
 
 # ---------- scene ----------
-S = stage.reset(); W = collection('world'); Q.build(W, np.random.default_rng(3)); site.build(W, np.random.default_rng(11), (0, -13, 0)); stage.sky('kloppenheim_03_puresky', SKY, ROT, SUN); c = S.cycles; c.max_bounces = 5; c.use_denoising = False; c.sample_clamp_indirect = 4; log('film scene')
+S = stage.reset(); W = collection('world'); site = P_.build(W, log); stage.sky('kloppenheim_03_puresky', SKY, ROT, SUN, TINT); c = S.cycles; c.max_bounces = 5; c.use_denoising = False; c.sample_clamp_indirect = 4; log('film scene')
 
-# The film only looks west; a walker looks everywhere. Let the stream bend away into the trees in the east,
-# fill the ground behind the quay walls, and close the horizon with an earthen rise (土山) and more trees.
-import importlib.util; sp = importlib.util.spec_from_file_location('film.world.site_film', site.__file__); film_site = importlib.util.module_from_spec(sp); sp.loader.exec_module(film_site); old_shore_, old_ground_ = film_site.shore, film_site.ground; old_ground = site.ground
-def shore(x, y):
-    x, y = np.asarray(x, float), np.asarray(y, float); e = np.maximum(x - 26, 0); w = 9.0 + 5.5 * np.exp(-((x - 10) / 17) ** 2) + 1.6 * np.sin(x * .21 + .8) + .9 * np.sin(x * .47); ax = np.abs(x)
-    w = np.where(ax < 5.5, 12.4, w); w = np.where(ax < 19, np.minimum(w, 13.7 + np.maximum(ax - 15.8, 0) * 1.6), w); w = w - 3.2 * np.clip(e / 24, 0, 1); yc = 2.6 * np.sin(x * .045) * np.clip((ax - 8) / 20, 0, 1) + .021 * e ** 2; slope = np.sqrt(1 + (.042 * e) ** 2)
-    return np.maximum((np.abs(y - yc) - w) / slope, (-x - 56) * .8)
-site.shore = shore
-def ground(x, y): d = shore(x, y); r = np.hypot(x, np.asarray(y) * 1.12); return old_ground(x, y) + np.clip(r - 54, 0, 34) * .15 * np.clip(d / 8, 0, 1) * (1 + .35 * np.sin(np.arctan2(y, x) * 9))
-site.ground = ground
-T_ = next(o for o in W.all_objects if o.name == '地').data; q = np.empty(len(T_.vertices) * 3, 'f4'); T_.vertices.foreach_get('co', q); q = q.reshape(-1, 3); was = q[:, 2].copy(); q[:, 2] = ground(q[:, 0], q[:, 1]); T_.vertices.foreach_set('co', q.ravel()); T_.update(); moved = float(np.abs(q[:, 2] - was).max())
-gone = 0
-for o in [o for o in W.all_objects if o.type == 'MESH' and max(abs(o.location.x), abs(o.location.y)) > 6 and not any('lotus' in m.name or 'pod' in m.name for m in o.data.materials if m)]:
-    x, y = o.location.x, o.location.y; rock = any(re.search('rock|boulder', m.name) for m in o.data.materials if m)
-    if (rock and x > 30) or (not rock and float(shore(x, y)) < .3 and float(old_shore_(x, y)) >= .15): bpy.data.objects.remove(o); gone += 1
-    else: o.location.z += float(ground(x, y)) - float(old_ground_(x, y))
-log('stream bends east; ground moved up to %.1f m, %d plants cleared' % (moved, gone))
-objs = [o for o in W.all_objects]; fixed = {'沁芳亭', '沁芳桥', '池岸石栏', '沁芳亭_paint'}
+objs = [o for o in W.all_objects]
 for o in objs:
     if o.type == 'FONT': o.data.resolution_u = 2; o.data.bevel_depth = 0
     for s in o.material_slots:  # bakes need diffuse colour on metals too
@@ -50,8 +36,8 @@ def arrays(me):
         if a in me.color_attributes: r[a] = g(me.color_attributes[a].data, 'color', 4)[L, :3]
     return r
 def real(o):
-    """Evaluated copy in world space."""
-    dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); me.transform(o.matrix_world); return me
+    """Copy in world space; only text needs evaluating."""
+    me = o.data.copy() if o.type == 'MESH' and not o.modifiers else bpy.data.meshes.new_from_object(o.evaluated_get(DG)); me.transform(o.matrix_world); return me
 
 # ---------- output buffer ----------
 blob, MESH, MATS = bytearray(), {}, {}
@@ -97,7 +83,7 @@ def islands(tri, nv):
         m = np.minimum(l[e[:, 0]], l[e[:, 1]]); n = l.copy(); np.minimum.at(n, e[:, 0], m); np.minimum.at(n, e[:, 1], m); n = n[n]
         if (n == l).all(): return l
         l = n
-LEAF = re.compile('lea(f|ves)|grass|fern|weed|shrub|twig|petal', re.I)
+LEAF = re.compile('lea(f|ves)|grass|fern|weed|shrub|twig|petal|haitang|ivy|needle', re.I)
 def cards(co, uv, tint, tv, tl, keep, seed, by_size=False):
     """Replace every small island (a leaf, twig or blade) by one textured quad in its own plane, with the UVs fitted to it."""
     lab = islands(tv, len(co)); used = np.unique(tv); own = lab[used]; ids, k = np.unique(own, return_inverse=True); n = len(ids); p = co[used].astype(float); vuv = np.zeros((len(co), 2)); vuv[tv.ravel()] = uv[tl.ravel()]; w = vuv[used]
@@ -123,6 +109,12 @@ def thin(me, name, rule, seed=0):
         t, l = tv[k], tl[k]
         if mode == 'willow':
             lab = islands(t, len(co)); ids = np.unique(lab[t[:, 0]]); x = min(1, num / len(ids)); b = ids[np.random.default_rng(seed).uniform(size=len(ids)) < x]; gr = x ** -.5; a = co[b]; mid = (co[b + 1] + co[b + 3]) / 2; ax = co[b + 7] - a; w = (co[b + 1] - co[b + 3]) * min(gr * 1.2, 2.6); P = np.stack([a, mid + w / 2, a + ax * min(gr ** .6, 1.45), mid - w / 2], 1).reshape(-1, 3); F = (np.array([[0, 1, 2], [0, 2, 3]])[None] + np.arange(len(b))[:, None, None] * 4).reshape(-1, 3); q = (P, F, np.zeros((len(F) * 3, 2)), np.repeat(tint[b], 4))
+        elif mode == 'tris':  # needles: fewer and wider
+            m_ = min(num, len(t)); a = co[t[np.random.default_rng(seed).permutation(len(t))[:m_]]].astype(float); mid = (a[:, 0] + a[:, 1]) / 2; g_ = min(len(t) / m_, 6.); a[:, 0], a[:, 1] = mid + (a[:, 0] - mid) * g_, mid + (a[:, 1] - mid) * g_; q = (a.reshape(-1, 3), np.arange(m_ * 3).reshape(-1, 3), np.zeros((m_ * 3, 2)), np.full(m_ * 3, .5))
+        elif mode == 'stem':  # the main culm keeps its nodes; side twigs are thinned, or left out far away
+            lab = islands(t, len(co)); w = lab[t[:, 0]]; ids, cnt = np.unique(w, return_counts=True); k0 = w == ids[np.argmax(cnt)]
+            if num: q = deci(co, uv, t[k0], l[k0], 1e9); a = deci(co, uv, t[~k0], l[~k0], num); q = (np.concatenate([q[0], a[0]]), np.concatenate([q[1], a[1] + len(q[0])]), np.concatenate([q[2], a[2]]), np.concatenate([q[3], a[3]]))
+            else: q = deci(co, uv, t[k0], l[k0], 330)
         elif mode == 'deci': q = deci(co, uv, t, l, num)
         else: q = cards(co, uv, tint, t, l, num, seed, mode == 'big')
         parts.append((*q, i))
@@ -133,10 +125,19 @@ def thin(me, name, rule, seed=0):
 BUDGET = (  # name pattern of the material, near rule, far rule, draw distance
     ('island_tree', [('leaves', 'cards', 21000), ('branches', 'big', 7000), ('.', 'deci', 7000)], [('leaves', 'cards', 5200), ('branches', 'big', 1300), ('.', 'deci', 2200)], 1e4), ('jacaranda', None, None, 0),
     ('willow', [('leaf', 'willow', 44000), ('.', 'deci', 26000)], [('leaf', 'willow', 19000), ('.', 'deci', 9000)], 1e4), ('searsia', [('leaves', 'cards', 6000), ('twigs', 'cards', 400), ('.', 'big', 2600)], [('leaves', 'cards', 1100), ('twigs', 'drop', 0), ('.', 'big', 260)], 1e4),
-    ('shrub_02', [('.', 'deci', 1e9)], [('.', 'deci', 900)], 70), ('shrub_0', [('.', 'deci', 1600)], None, 26), ('fern|weed', [('.', 'deci', 1e9)], None, 26), ('grass', [('.', 'deci', 1100)], [('.', 'deci', 260)], 36), ('lotus|pod', None, None, 1e4), ('rock|boulder', [('.', 'deci', 3200)], [('.', 'deci', 700)], 1e4))
-inst = {}
+    ('shrub_02', [('.', 'deci', 1e9)], [('.', 'deci', 900)], 70), ('shrub_0', [('.', 'deci', 1600)], None, 26), ('fern|weed', [('.', 'deci', 1e9)], None, 26), ('bamboo_leaf|culm', [('leaf', 'willow', 3400), ('.', 'stem', 1600)], [('leaf', 'willow', 1300), ('.', 'stem', 0)], 1e4), ('dry_leaf', [('.', 'willow', 1e9)], None, 24),
+    ('haitang|tree_leaf', [('haitang', 'cards', 52000), ('leaf', 'willow', 1e9), ('.', 'deci', 30000)], [('haitang', 'cards', 21000), ('leaf', 'willow', 4000), ('.', 'deci', 9000)], 1e4), ('needle', [('needle', 'tris', 46000), ('.', 'deci', 16000)], [('needle', 'tris', 15000), ('.', 'deci', 5000)], 1e4), ('ivy', [('ivy', 'willow', 1e9), ('.', 'deci', 9000)], [('ivy', 'willow', 26000), ('.', 'drop', 0)], 1e4), ('banana', [('.', 'deci', 1e9)], [('.', 'deci', 9000)], 1e4), ('grass', [('.', 'deci', 1100)], [('.', 'deci', 260)], 36), ('lotus|pod', None, None, 1e4), ('rock|boulder', [('.', 'deci', 3200)], [('.', 'deci', 700)], 1e4))
+PLANT = re.compile('|'.join(r[0] for r in BUDGET) + '|bark')
+def is_plant(o): return o.type == 'MESH' and (any(m and m.name == 'ivy' for m in o.data.materials) or all(m and PLANT.search(m.name) for m in o.data.materials))
+def is_land(o): return o.name.split('.')[0] == P_.ground or o.name.startswith('水')
+G = next(o for o in objs if o.name == P_.ground)
+if len(G.data.materials) > 1:  # paving and kerbs built into the ground object belong to the architecture
+    for part, keep in (('铺地', False), (None, True)):
+        me = G.data.copy() if part else G.data; bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.delete(bm, geom=[f for f in bm.faces if (f.material_index == 0) != keep], context='FACES'); bm.to_mesh(me); bm.free()
+        if part: q = bpy.data.objects.new(part, me); W.objects.link(q); objs.append(q)
+arch_ = [o for o in objs if o.type in ('MESH', 'FONT') and not is_plant(o) and not is_land(o)]; inst = {}
 for o in objs:
-    if o.type == 'MESH' and o.name.split('.')[0] not in fixed and not o.name.startswith(('匾', '地', '水')): inst.setdefault(o.data.name, []).append(o)
+    if is_plant(o) and not is_land(o): inst.setdefault(o.data.name, []).append(o)
 protos, extra = {}, []
 for dn, L in inst.items():
     m0 = ' '.join(m.name for m in L[0].data.materials); row = next((r for r in BUDGET if re.search(r[0], m0)), None); assert row, m0
@@ -144,52 +145,51 @@ for dn, L in inst.items():
     src = L[0]; me0 = src.data
     if row[0].startswith('lotus'): near = me0.copy(); tmp = bpy.data.objects.new('t', near); W.objects.link(tmp); k = len(near.polygons); d = tmp.modifiers.new('d', 'DECIMATE'); d.ratio = min(1, (260 if 'petal' not in m0 else 420) / k); bpy.context.view_layer.update(); lod = [bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))]; bpy.data.objects.remove(tmp)
     else: lod = [thin(me0, dn + '_%d' % i, b, i) for i, b in enumerate(row[1:3]) if b]
-    protos[dn] = dict(lod=lod, mats=[m.name for m in me0.materials], far=row[3], M=[(o.location.copy(), o.rotation_euler.copy(), o.scale.copy()) for o in L])
+    protos[dn] = dict(lod=lod, src=me0, mats=[m.name for m in me0.materials], far=row[3], M=[(o.location.copy(), o.rotation_euler.copy(), o.scale.copy()) for o in L])
     for o in L: o.data = lod[-1] if row[0] in ('island_tree', 'searsia') else lod[0]
-gk = [k for k in protos if 'grass' in protos[k]['mats'][0]]; from mathutils import Vector, Euler
-for x, y in rng.uniform((-34, -30), (36, 32), (15000, 2)):  # the lens of the film stood elsewhere: thicken the turf where people walk
-    d = float(site.shore(np.array(x), np.array(y)))
-    if d > .2 and not (abs(x) < 2.9 and abs(y) > 11) and not (abs(x) < 16 and d < .9): protos[gk[rng.integers(len(gk))]]['M'].append((Vector((x, y, float(site.ground(np.array(x), np.array(y))) - .02)), Euler((0, 0, rng.uniform(0, 6.28))), Vector((1, 1, 1)) * rng.uniform(.6, 1.15)))
 tk = [k for k in protos if 'island_tree' in protos[k]['mats'][0]]
-ring = 0
-while ring < 64:  # trees where the film never looked: the east and the south, and rocks along the new bend
-    t = rng.uniform(-2.9, .95); r = rng.uniform(34, 80); x, y = r * math.cos(t), r * math.sin(t)
-    if abs(x) > 88 or float(site.shore(x, y)) < 2.5 or (abs(x) < 7 and y > -34) or any((x - o[0].x) ** 2 + (y - o[0].y) ** 2 < 16 for k in tk for o in protos[k]['M']): continue
-    k = tk[ring % len(tk)]; o = bpy.data.objects.new('t', protos[k]['lod'][-1]); o.location = (x, y, float(site.ground(x, y)) - .1); o.rotation_euler.z = rng.uniform(0, 6.28); o.scale = (rng.uniform(1.7, 2.6),) * 3; W.objects.link(o); protos[k]['M'].append((o.location.copy(), o.rotation_euler.copy(), o.scale.copy())); ring += 1
-rk = [k for k in protos if 'rock_moss' in protos[k]['mats'][0]]
-for x in np.arange(30.5, 58, .9):
-    for up in (-1, 1):
-        yc = 2.6 * math.sin(x * .045) + .021 * (x - 26) ** 2; yy = yc + up * np.linspace(3, 22, 300); d = site.shore(np.full(300, x), yy); y = float(yy[np.argmax(d > -.2)]) + rng.uniform(-.3, .3)
-        if rng.uniform() < .75: k = rk[rng.integers(len(rk))]; protos[k]['M'].append((Vector((x + rng.uniform(-.4, .4), y, float(site.ground(x, y)) - .12)), Euler((rng.normal(0, .15), rng.normal(0, .15), rng.uniform(0, 6.28))), Vector((1, 1, 1)) * rng.uniform(.35, .8)))
+if P_.after: P_.after(site, protos, rng, W)
 for i, (loc, rz) in enumerate(extra):  # distant jacarandas become island trees
-    k = tk[i % len(tk)]; o = bpy.data.objects.new('t', protos[k]['lod'][-1]); o.location = loc; o.rotation_euler.z = rz; o.scale = (2.2,) * 3; W.objects.link(o); protos[k]['M'].append((o.location.copy(), o.rotation_euler.copy(), o.scale.copy()))
-small = [o for o in W.all_objects if o.type == 'MESH' and re.search('grass|weed|fern|shrub_03|shrub_04', ' '.join(m.name for m in o.data.materials if m))]
+    k = tk[i % len(tk)]; o = bpy.data.objects.new('t', protos[k]['lod'][-1]); o.location = loc; o.rotation_euler.z = rz; o.scale = (P_.tall,) * 3; W.objects.link(o); protos[k]['M'].append((o.location.copy(), o.rotation_euler.copy(), o.scale.copy()))
+small = [o for o in W.all_objects if o.type == 'MESH' and re.search('grass|weed|fern|shrub_03|shrub_04|dry_leaf', ' '.join(m.name for m in o.data.materials if m))]
 for o in small: o.hide_render = True
 bpy.context.view_layer.update(); log('thinned', len(protos), 'plants')
 
 # ---------- architecture ----------
-bits = [o for o in W.all_objects if o.name.split('.')[0] in fixed or o.name.startswith(('匾', '字'))]; J = []
-for o in bits: h = mesh_ob('A', real(o)); J.append(h); o.hide_render = True
+J = []
+DG = bpy.context.evaluated_depsgraph_get(); parts = [real(o) for o in arch_]; log('architecture parts', len(parts))  # read all first: every new object makes the whole scene evaluate again
+for o, me in zip(arch_, parts): J.append(mesh_ob('A', me)); o.hide_render = True
 bpy.ops.object.select_all(action='DESELECT'); [h.select_set(True) for h in J]; bpy.context.view_layer.objects.active = J[0]; bpy.ops.object.join(); arch = J[0]; names = [m.name for m in arch.data.materials]
+def bvh(me):
+    """Read everything in bulk: per-element access recomputes the whole mesh each time."""
+    v = np.empty(len(me.vertices) * 3, 'f4'); me.vertices.foreach_get('co', v); lv = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('vertex_index', lv); st = np.empty(len(me.polygons), 'i4'); me.polygons.foreach_get('loop_start', st); lv, e = lv.tolist(), st.tolist() + [len(lv)]
+    return BVHTree.FromPolygons(v.reshape(-1, 3).tolist(), [lv[a:b] for a, b in zip(e[:-1], e[1:])])
 def face_out(me):
     """Give each island consistent winding, then turn it so its front looks at the more open side: bakes light only the front."""
-    bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(me); bm.free(); T = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [tuple(p.vertices) for p in me.polygons]); n = len(me.polygons); ls = np.array([p.loop_start for p in me.polygons]); ce = [p.center.copy() for p in me.polygons]; no = [p.normal.copy() for p in me.polygons]; ar = np.array([p.area for p in me.polygons]); lv = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('vertex_index', lv); f0 = lv[ls]
-    e = np.array([k for ed in me.edges for k in ed.vertices]).reshape(-1, 2); l = np.arange(len(me.vertices))
+    bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.normal_update(); ce, no, ar = [f.calc_center_median() for f in bm.faces], [f.normal.copy() for f in bm.faces], np.array([f.calc_area() for f in bm.faces]); bm.to_mesh(me); bm.free(); T = bvh(me); n = len(me.polygons); get = lambda a, k, t: (lambda q: (me.polygons.foreach_get(a, q), q)[1])(np.empty(n * k, t)); ls, sm = get('loop_start', 1, 'i4'), get('use_smooth', 1, bool); lv = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('vertex_index', lv); f0 = lv[ls]
+    e = np.empty(len(me.edges) * 2, 'i4'); me.edges.foreach_get('vertices', e); e = e.reshape(-1, 2); l = np.arange(len(me.vertices))
     while True:
         m = np.minimum(l[e[:, 0]], l[e[:, 1]]); q = l.copy(); np.minimum.at(q, e[:, 0], m); np.minimum.at(q, e[:, 1], m); q = q[q]
         if (q == l).all(): break
         l = q
-    isl = l[f0]; cnt = np.zeros(len(me.edges), int); le = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('edge_index', le); np.add.at(cnt, le, 1); opened = np.zeros(len(l), bool); opened[l[e[cnt != 2][:, 0]]] = True; flip = np.zeros(n, bool); sm = np.array([p.use_smooth for p in me.polygons]); score = np.zeros(n); todo = np.flatnonzero(opened[isl])  # closed solids already face out
+    isl = l[f0]; cnt = np.zeros(len(me.edges), int); le = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('edge_index', le); np.add.at(cnt, le, 1); opened = np.zeros(len(l), bool); opened[l[e[cnt != 2][:, 0]]] = True; flip = np.zeros(n, bool); score = np.zeros(n); todo = np.flatnonzero(opened[isl])  # closed solids already face out
+    up = {i for i, m in enumerate(me.materials) if m.name == 'pebble'}; mi = np.empty(n, 'i4'); me.polygons.foreach_get('material_index', mi)
     for i in todo:
+        if mi[i] in up: score[i] = no[i].z; continue  # cobbles crowd each other: rays mislead
         for sg in (1, -1):
-            d = no[i] * sg; h = T.ray_cast(ce[i] + d * .004, d, 6.0); score[i] += sg * (h[3] if h[0] else 6.0)
+            d = no[i] * sg; h = T.ray_cast(ce[i] + d * .004, d, 6.0); score[i] += sg * (h[3] if h[0] else 6.0) + .15 * d.z * sg
     vote = np.bincount(isl, score * ar, len(l)); flip[todo] = np.where(sm[todo], vote[isl[todo]] < 0, score[todo] < 0)
     bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bmesh.ops.reverse_faces(bm, faces=[bm.faces[i] for i in np.flatnonzero(flip)]); bm.to_mesh(me); bm.free(); log('facing: turned', int(flip.sum()), 'of', len(todo), 'open faces')
 if not FAST: face_out(arch.data)
-co = [v.co.copy() for v in arch.data.vertices]; tree = BVHTree.FromPolygons(co, [tuple(p.vertices) for p in arch.data.polygons])
+tree = bvh(arch.data)
 def split(keep):
-    me = arch.data.copy(); bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.delete(bm, geom=[f for f in bm.faces if (names[f.material_index] in ATLAS) != keep], context='FACES')
+    me = arch.data.copy(); bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.delete(bm, geom=[f for f in bm.faces if (base(names[f.material_index]) in ATLAS) != keep], context='FACES')
     if not keep:
+        F = [f for f in bm.faces if names[f.material_index].startswith('gauze')]; bm.normal_update()  # window gauze is seen from both sides
+        if F:
+            D = [f for f in bmesh.ops.duplicate(bm, geom=F)['geom'] if isinstance(f, bmesh.types.BMFace)]
+            for v in {v for f in D for v in f.verts}: v.co -= v.link_faces[0].normal * .004
+            bmesh.ops.reverse_faces(bm, faces=D)
         for _ in range(4):
             E = [e for e in bm.edges if e.calc_length() > .55]
             if not E: break
@@ -216,10 +216,14 @@ if not FAST:
           f = L.reshape(-1, 3, 3).max(1); fc = np.repeat(f, 3, 0); av = np.stack([np.bincount(v, fc[:, i], n) / np.bincount(v, minlength=n) for i in range(3)], 1)[v]; L = np.maximum(L, av * .82)
       return L
   L_ = fill(A, L_)
-  DET = {'stone_white': (.55, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.30, 1), 'tile_grey': (.68, 0)}
+  def shine(n):
+      """Light a material gives off by itself: lanterns, coals, lit window gauze."""
+      for x in bpy.data.materials[n].node_tree.nodes:
+          if x.type == 'EMISSION': return [round(v * x.inputs[1].default_value, 4) for v in tuple(x.inputs[0].default_value)[:3]]
+          if x.type == 'BSDF_PRINCIPLED' and x.inputs['Emission Strength'].default_value > 0: return [round(v * x.inputs['Emission Strength'].default_value, 4) for v in tuple(x.inputs['Emission Color'].default_value)[:3]]
   for i, n in enumerate(vn):
       k = np.isin(A['mat'], [j for j, x in enumerate(vn) if x == n])
-      if k.any() and vn.index(n) == i: emit(n, A, k, L_); MATS[n] = dict(vertex=1, detail=n + '_d.webp', detailN=n + '_dn.webp', rough=DET[n][0], metal=DET[n][1])
+      if k.any() and vn.index(n) == i: emit(n, A, k, L_); MATS[n] = dict(vertex=1, detail=n + '_d.webp', detailN=n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
   log('vertices baked')
   # detail patches: the film material on a 2 m wall, divided by its own low frequencies, made tileable
 def tileable(a): n = a.shape[0]; x = np.abs(np.linspace(-1, 1, n)); w = np.clip((1 - np.maximum(x[:, None], x[None])) / .3, 0, 1); w = (w * w * (3 - 2 * w))[..., None]; return a * w + np.roll(a, (n // 2, n // 2), (0, 1)) * (1 - w)
@@ -230,14 +234,14 @@ def patch(m, flat=False):
         im = bpy.data.images.new('p_' + key, 1024, 1024, float_buffer=True); im.colorspace_settings.name = 'Non-Color'; t = m.node_tree; n = t.nodes.get('BAKE') or t.nodes.new('ShaderNodeTexImage'); n.name = 'BAKE'; n.image = im; [setattr(x, 'select', False) for x in t.nodes]; n.select = True; t.nodes.active = n; bake(o, kind, 4, 'IMAGE_TEXTURES', ps); r[key] = pix(im)[..., :3].copy()
     bpy.data.objects.remove(o); a = tileable(r['alb']); a = a / np.maximum(blur(a, 90), 1e-4); save(np.clip(a * .5, 0, 1), m.name + '_d'); save(np.clip(tileable(r['nor']), 0, 1), m.name + '_dn')
 if not FAST:
-  for n in DET: patch(bpy.data.materials[n])
+  for n in dict.fromkeys(vn): patch(bpy.data.materials[n])
 
 # ---------- ground: planar textures over the walkable part ----------
-G = next(o for o in W.all_objects if o.name == '地'); me = G.data; X0, X1, Y0, Y1 = -64, 64, -40, 44; q = np.empty(len(me.vertices) * 3, 'f4'); me.vertices.foreach_get('co', q); q = q.reshape(-1, 3); lv = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('vertex_index', lv); uv = np.stack([(q[:, 0] - X0) / (X1 - X0), (q[:, 1] - Y0) / (Y1 - Y0)], 1)
+me = G.data; X0, X1, Y0, Y1 = P_.box; q = np.empty(len(me.vertices) * 3, 'f4'); me.vertices.foreach_get('co', q); q = q.reshape(-1, 3); lv = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('vertex_index', lv); uv = np.stack([(q[:, 0] - X0) / (X1 - X0), (q[:, 1] - Y0) / (Y1 - Y0)], 1)
 bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.delete(bm, geom=[v for v in bm.verts if not (X0 < v.co.x < X1 and Y0 < v.co.y < Y1)], context='VERTS'); gm = bpy.data.meshes.new('gn'); bm.to_mesh(gm); bm.free(); [gm.materials.append(m) for m in me.materials if not len(gm.materials)]
 q = np.empty(len(gm.vertices) * 3, 'f4'); gm.vertices.foreach_get('co', q); q = q.reshape(-1, 3); lv = np.empty(len(gm.loops), 'i4'); gm.loops.foreach_get('vertex_index', lv); uv = np.stack([(q[:, 0] - X0) / (X1 - X0), (q[:, 1] - Y0) / (Y1 - Y0)], 1)[lv]; gm.uv_layers.new(name='u').uv.foreach_set('vector', uv.astype('f4').ravel()); gn = mesh_ob('gn', gm); G.hide_render = True
 if not FAST:
-  B = ibake(gn, 2048, 1024, 160, False); gl = blur(B['sky'] + B['bounce'], .8); save(srgb(np.clip(B['alb'], 0, 1)), 'ground', 90); save(np.sqrt(np.clip(gl / R_, 0, 1)), 'ground_l', 90); A = arrays(gm); emit('ground', A, np.ones(len(A['mat']), bool)); patch(bpy.data.materials['earth'], True); MATS['ground'] = dict(map='ground.webp', light='ground_l.webp', detail='earth_d.webp', detailN='earth_dn.webp', rough=.95); gn.hide_render = True; G.hide_render = False; log('ground baked')
+  B = ibake(gn, 2048, 1024, 160, False); gl = blur(B['sky'] + B['bounce'], .8); save(srgb(np.clip(B['alb'], 0, 1)), 'ground', 90); save(np.sqrt(np.clip(gl / R_, 0, 1)), 'ground_l', 90); A = arrays(gm); emit('ground', A, np.ones(len(A['mat']), bool)); soil = gm.materials[0]; patch(soil, True); MATS['ground'] = dict(map='ground.webp', light='ground_l.webp', detail=soil.name + '_d.webp', detailN=soil.name + '_dn.webp', rough=.95); gn.hide_render = True; G.hide_render = False; log('ground baked')
   # land beyond the texture, coarse
   A = arrays(me); cx = A['pos'].reshape(-1, 3, 3).mean(1); k = np.repeat(~((cx[:, 0] > X0 + 1) & (cx[:, 0] < X1 - 1) & (cx[:, 1] > Y0 + 1) & (cx[:, 1] < Y1 - 1)), 3); A['alb'] = np.tile(B['alb'].mean((0, 1)), (len(k), 1)); emit('outer', A, k, np.tile(gl.mean((0, 1)), (len(k), 1))); MATS['outer'] = dict(vertex=1, rough=.95)
   np.savez(CACHE, blob=np.frombuffer(bytes(blob), 'u1'), meta=json.dumps([MESH, MATS]), gl=gl)
@@ -248,7 +252,16 @@ PS = bpy.data.scenes.new('plant'); PS.world = S.world; PS.render.engine = 'CYCLE
 def alone(name, me): o = bpy.data.objects.new(name, me); PS.collection.objects.link(o); return o
 def tex(m):
     """Pack colour + alpha and the normal map of a scanned material at 1K."""
-    im = {}; 
+    im = {}
+    if re.search(r'^rock.*\.\d+$', m.name):  # whitened, mossy variant of a scan: bake it through the scan's own UVs
+        rs = [P['src'] for P in protos.values() if m.name in P['mats']]; os_ = [alone('pale', x) for x in rs]; me = rs[0]; u = bpy.data.images.new('pale', 1024, 1024, float_buffer=True); u.colorspace_settings.name = 'Non-Color'
+        for x in me.materials: t = x.node_tree; n = t.nodes.get('BAKE') or t.nodes.new('ShaderNodeTexImage'); n.name = 'BAKE'; n.image = u; [setattr(y, 'select', False) for y in t.nodes]; n.select = True; t.nodes.active = n
+        
+        for j, o in enumerate(os_): o.location.x = 60 * j; bpy.context.view_layer.update(); bake(o, 'DIFFUSE', 2, 'IMAGE_TEXTURES', {'COLOR'}, 3); a = pix(u).copy(); acc = a if j == 0 else np.where(a[..., :3].max(2, keepdims=True) > 1e-5, a, acc)  # rocks share one sheet
+        u.pixels.foreach_set(acc.ravel()); f = m.name.replace('.', '_'); q = dict(map=save(srgb(np.clip(pix(u)[..., :3], 0, 1)), f, 88), rough=.85); [x.node_tree.nodes.remove(x.node_tree.nodes['BAKE']) for x in me.materials]; [bpy.data.objects.remove(o) for o in os_]
+        nm = next((x.image for x in m.node_tree.nodes if x.type == 'TEX_IMAGE' and x.image and '_nor' in x.image.filepath.lower()), None)
+        if nm: nm = nm.copy(); nm.scale(1024, 1024); q['normal'] = save(pix(nm)[..., :3], f + '_n', 84)
+        return q
     for n in m.node_tree.nodes:
         if n.type == 'TEX_IMAGE' and n.image and not re.search('dry|mask', n.image.filepath):
             f = os.path.basename(n.image.filepath).lower(); k = next((k for k in ('diff', 'nor', 'rough', 'alpha', 'opacity') if k in f), None)
@@ -269,6 +282,9 @@ for n, (dn, P) in enumerate(protos.items()):
         if need: me.color_attributes.new('alb', 'FLOAT_COLOR', 'CORNER'); me.color_attributes.active_color = me.color_attributes['alb']; bake(o, 'DIFFUSE', 1, 'VERTEX_COLORS', {'COLOR'})
         A = arrays(me); q = A['pos']; z = q[:, 2]; H = max(z.max(), .05); A['flex'] = np.clip(z / H, 0, 1); parts = []; tag = me.materials[0].name; up = A['nor'][:, 2] * .5 + .5
         if re.search('island|willow|bark|searsia|shrub_02', ' '.join(m.name for m in me.materials)): d = q - [0, 0, H * .58]; rr = np.linalg.norm(d / [np.abs(q[:, 0]).max(), np.abs(q[:, 1]).max(), H * .5], axis=1); lv_ = (.36 + .64 * np.clip(rr, 0, 1) ** 2) * (.62 + .38 * np.clip(d[:, 2] / H * 2 + .4, 0, 1))
+        elif 'bamboo' in ' '.join(m.name for m in me.materials): lv_ = .24 + .56 * A['flex'] ** 1.3
+        elif 'banana' in tag: lv_ = .45 + .55 * A['flex']
+        elif len(me.materials) == 1 and tag in ('haitang', 'dry_leaf'): lv_ = np.full(len(z), .95)
         elif re.search('rock|boulder', tag): lv_ = .30 + .65 * up
         elif 'lotus' in tag: lv_ = np.full(len(z), .85)
         else: lv_ = .38 + .62 * A['flex']
@@ -282,26 +298,40 @@ for n, (dn, P) in enumerate(protos.items()):
             key = f'p{n}_{li}_{i}'; tot += emit(key, A, k, A['sky']); parts.append([key, m.name])
         e['lods'].append(parts); bpy.data.objects.remove(o)
     v = np.array([tuple(x) for x in np.array([[c for c in b] for b in ob] if False else [tuple(v.co) for v in P['lod'][0].vertices])]); e['r'] = round(float(np.linalg.norm(v, axis=1).max()), 2)
-    for loc, rot, sc in P['M']: qn = rot.to_quaternion(); g = 1.0 if 'lotus' in P['mats'][0] else glight(loc.x, loc.y); e['m'].append([round(a, 3) for a in (loc.x, loc.z, -loc.y, qn.x, qn.z, -qn.y, qn.w, *((sc.x,) if True else ()), g)])
+    for loc, rot, sc in P['M']: qn = rot.to_quaternion(); g = 1.0 if 'lotus' in P['mats'][0] else glight(loc.x, loc.y); g = .35 + .65 * g if 'culm' in P['mats'] else g; e['m'].append([round(a, 3) for a in (loc.x, loc.z, -loc.y, qn.x, qn.z, -qn.y, qn.w, *((sc.x,) if True else ()), g)])
     INST.append(e)
 log('plants', tot, 'tris in prototypes')
 
 # ---------- where one can walk: 15 cm grid ----------
-g = .15; nx, ny = int((X1 - X0) / g), int((Y1 - Y0) / g); xs, ys = X0 + (np.arange(nx) + .5) * g, Y0 + (np.arange(ny) + .5) * g; XX, YY = np.meshgrid(xs, ys); gz = site.ground(XX, YY); fl = np.where(site.shore(XX, YY) > .35, gz, -9.0); D = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
+if P_.cliffs:  # stacked rocks carry and stop a walker like walls do
+    V_, F_, n0 = [], [], 0
+    for P in protos.values():
+        if not re.search('rock', P['mats'][0]): continue
+        me = P['lod'][0]; v = np.empty(len(me.vertices) * 3, 'f4'); me.vertices.foreach_get('co', v); v = v.reshape(-1, 3); me.calc_loop_triangles(); f = np.empty(len(me.loop_triangles) * 3, 'i4'); me.loop_triangles.foreach_get('vertices', f); f = f.reshape(-1, 3)
+        for loc, rot, sc in P['M']:
+            if loc.y < 2 or abs(loc.x) > 32: continue
+            V_.append(v * sc.x @ np.array(rot.to_matrix()).T + np.array(loc)); F_.append(f + n0); n0 += len(v)
+    rocky = BVHTree.FromPolygons(np.concatenate(V_).tolist(), np.concatenate(F_).tolist())
+    class Both:
+        def ray_cast(self, *a): x, y = arch_tree.ray_cast(*a), rocky.ray_cast(*a); return x if y[0] is None or (x[0] is not None and x[3] < y[3]) else y
+    arch_tree, tree = tree, Both()
+g = .15; nx, ny = int((X1 - X0) / g), int((Y1 - Y0) / g); xs, ys = X0 + (np.arange(nx) + .5) * g, Y0 + (np.arange(ny) + .5) * g; XX, YY = np.meshgrid(xs, ys); gz = site.ground(XX, YY); wet = site.shore or (lambda x, y: np.full(np.shape(x), 99.)); fl = np.where((wet(XX, YY) > .35) & P_.walk(XX, YY), gz, -9.0); D = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
 for j in range(ny):
     for i in range(nx):
         x, y = xs[i], ys[j]
-        if abs(x) > 17 or abs(y) > 17: continue
-        h = tree.ray_cast((x, y, 3.55), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
-        if z < .3 and site.shore(np.array(x), np.array(y)) < .35: z = -9
+        if abs(x) > P_.reach[0] or abs(y) > P_.reach[1] or fl[j, i] < -5 and P_.reach[2] is None: continue
+        h = tree.ray_cast((x, y, P_.reach[2] or gz[j, i] + 2.35), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
+        if z < .3 and wet(np.array(x), np.array(y)) < .35: z = -9
         if z > -5 and any((r := tree.ray_cast((x, y, z + hh), d, .24))[0] for hh in (.55, 1.1) for d in D): z = -9
         fl[j, i] = z
-rocks = [(o[0].x, o[0].y, 0.35 * max(P['lod'][0].vertices[0].co.length * 0 + 1, .1) * o[2].x) for P in protos.values() if re.search('rock|boulder', P['mats'][0]) for o in P['M'] if o[2].x > .5]; trunks = [(o[0].x, o[0].y, .45) for P in protos.values() if re.search('island|willow|bark', ' '.join(P['mats'])) for o in P['M']]
+rocks = [] if P_.cliffs else [(o[0].x, o[0].y, 0.35 * max(P['lod'][0].vertices[0].co.length * 0 + 1, .1) * o[2].x) for P in protos.values() if re.search('rock|boulder', P['mats'][0]) for o in P['M'] if o[2].x > .5]; trunks = [(o[0].x, o[0].y, .12 if 'culm' in P['mats'] else .45) for P in protos.values() if re.search('island|willow|bark|culm', ' '.join(P['mats'])) for o in P['M']]
 for x, y, r in rocks + trunks: fl[(XX - x) ** 2 + (YY - y) ** 2 < r * r] = -9
 f16 = np.round((fl + 10) * 1000).astype('<u2'); walk = dict(off=len(blob), nx=nx, ny=ny, g=g, x0=X0, y0=Y0); blob.extend(f16.tobytes()); blob.extend(b'\0' * (-len(blob) % 4))
-dep = np.where(site.shore(XX, YY) < 1, gz, 1.0); save(np.clip(-dep / 2.2, 0, 1)[..., None].repeat(3, 2), 'depth', 90); log('walk grid', int((fl > -5).sum()), 'cells')
+
+if site.shore: dep = np.where(wet(XX, YY) < 1, gz, 1.0); save(np.clip(-dep / 2.2, 0, 1)[..., None].repeat(3, 2), 'depth', 90)
+log('walk grid', int((fl > -5).sum()), 'cells')
 
 # ---------- sky resampled to three.js directions, strength included ----------
-im = bpy.data.images.load(os.path.join(ASSETS, 'hdri', 'kloppenheim_03_puresky.hdr')); src = pix(im)[..., :3]; h, w = 1024, 2048; u, v = np.meshgrid((np.arange(w) + .5) / w, (np.arange(h) + .5) / h); ph, th = (u - .5) * 2 * math.pi, (v - .5) * math.pi; dx, dy, dz = np.cos(th) * np.cos(ph), -np.cos(th) * np.sin(ph), np.sin(th); a = math.radians(ROT); ex, ey = dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a); su, sv = np.arctan2(ey, -ex) / (2 * math.pi) + .5, np.arcsin(np.clip(dz, -1, 1)) / math.pi + .5; H_, W_ = src.shape[:2]; sky = src[np.clip((sv * H_).astype(int), 0, H_ - 1), (su * W_).astype(int) % W_] * SKY
+im = bpy.data.images.load(os.path.join(ASSETS, 'hdri', 'kloppenheim_03_puresky.hdr')); src = pix(im)[..., :3]; h, w = 1024, 2048; u, v = np.meshgrid((np.arange(w) + .5) / w, (np.arange(h) + .5) / h); ph, th = (u - .5) * 2 * math.pi, (v - .5) * math.pi; dx, dy, dz = np.cos(th) * np.cos(ph), -np.cos(th) * np.sin(ph), np.sin(th); a = math.radians(ROT); ex, ey = dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a); su, sv = np.arctan2(ey, -ex) / (2 * math.pi) + .5, np.arcsin(np.clip(dz, -1, 1)) / math.pi + .5; H_, W_ = src.shape[:2]; sky = src[np.clip((sv * H_).astype(int), 0, H_ - 1), (su * W_).astype(int) % W_] * SKY * (TINT or (1, 1, 1))
 hd = bpy.data.images.new('sky', w, h, float_buffer=True); a4 = np.ones((h, w, 4), 'f4'); a4[..., :3] = sky; hd.pixels.foreach_set(a4.ravel()); hd.file_format = 'HDR'; hd.filepath_raw = os.path.join(OUT, 'sky.hdr'); hd.save()
-MATS['lacquer_dark']['gain'] = 3.0; az, el = math.radians(SUN[0]), math.radians(SUN[1]); open(os.path.join(OUT, 'scene.bin'), 'wb').write(blob); json.dump(dict(range=R_, sky0=sky0, meshes=MESH, materials=MATS, instances=INST, walk=walk, sun=dict(dir=[math.cos(az) * math.cos(el), math.sin(el), -math.sin(az) * math.cos(el)], color=SUN[3], strength=SUN[2])), open(os.path.join(OUT, 'scene.json'), 'w'), ensure_ascii=False, separators=(',', ':')); log('done', len(blob) // 1000000, 'MB')
+MATS.get('lacquer_dark', {})['gain'] = 3.0; az, el = math.radians(SUN[0]), math.radians(SUN[1]); open(os.path.join(OUT, 'scene.bin'), 'wb').write(blob); json.dump(dict(range=R_, sky0=sky0, meshes=MESH, materials=MATS, instances=INST, walk=walk, sun=dict(dir=[math.cos(az) * math.cos(el), math.sin(el), -math.sin(az) * math.cos(el)], color=SUN[3], strength=SUN[2], half=P_.shadow), water=bool(site.shore), **P_.page), open(os.path.join(OUT, 'scene.json'), 'w'), ensure_ascii=False, separators=(',', ':')); log('done', len(blob) // 1000000, 'MB')

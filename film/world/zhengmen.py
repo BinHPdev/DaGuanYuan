@@ -1,7 +1,7 @@
 """大觀園正門。第十七回：「正門五間，上面桶瓦泥鰍脊，那門欄窗槅，皆是細雕新鮮花樣，并無朱粉涂飾，一色水磨群牆，下面白石台磯，鑿成西番草花樣。左右一望，皆雪白粉牆，下面虎皮石，隨勢砌去」。"""
 import math, bpy
 import numpy as np
-from ..lib.core import Builder, V, collection
+from ..lib.core import Builder, V, collection, unit
 from ..lib import mats, arch, roof, plants, kit
 from . import cuizhang
 from .qinfang import plaque
@@ -31,6 +31,21 @@ def gate(c, rng):
     for s in (-1, 1): b.box((s * 8.75, 2.7, F + H / 2 + .3), (.42, 5.8, H + .6), mats.plaster(F)); b.box((s * 8.75, 2.7, F + .6), (.50, 5.9, 1.2), mats.brick()); b.beam((-9.1, 2.7 + s * 2.7, top + .06), (9.1, 2.7 + s * 2.7, top + .06), .22, .18, mats.lacquer('wood'))
     b.box((0, 2.7, top + .7), (17, 5.2, .05), mats.lacquer('wood')); b.build(c); r = Builder('門頂'); roof.gable(r, 19.6, 8.2, 2.75, 0, rng, True, bargeboard='wood'); r.build(c, (0, 2.7, top + .06)); plaque(c, '大觀園', (0, -.24, top - .55), 0, 2.5, .82)
 
+SIDE = np.array([(0, 9.2), (12, 9.4), (22, 10.6), (28.5, 15), (30.5, 24), (30.0, 40)], float)   # east road; the west one mirrors it
+def side_roads(c, rng):
+    """「我們就從此小徑游去，回來由那一邊出去」: inside the gate a paved road parts left and right alike and rounds both ends of the rock screen."""
+    q = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(SIDE, axis=0), axis=1))]); t = np.linspace(0, q[-1], 240); k = np.ones(21) / 21; R = np.stack([np.convolve(np.pad(np.interp(t, q, SIDE[:, i]), 10, 'edge'), k, 'valid') for i in (0, 1)], 1); d = unit(np.gradient(R, axis=0)); n = np.stack([-d[:, 1], d[:, 0]], 1); b = Builder('左右大路'); pv, st = mats.paving(), mats.stone('grey'); half = 1.45
+    hz = lambda x, y: cuizhang.ground(x + .9, y - 21.5) - .05
+    for s in (-1, 1):
+        L, R_ = R + n * half, R - n * half; top = np.max([hz((R[:, 0] + n[:, 0] * u) * s, R[:, 1] + n[:, 1] * u) for u in np.linspace(-1.6, 1.6, 9)], 0); top = np.convolve(np.pad(np.maximum(top, .10), 10, 'edge'), k, 'valid') + .04; f = lambda P, h=0: np.column_stack([P[:, 0] * s, P[:, 1], top + h]); b.grid(np.stack([f(L), f(R), f(R_)]), pv, .5, False, s < 0)
+        for e in (L, R_):
+            i = 0
+            while i < 236: j = min(239, i + int(rng.integers(4, 7))); u = f(e)[[i, j]]; (abs(u[0, 0]) > 1.6) and b.beam(u[0], u[1] - (u[1] - u[0]) * .012, .20, .16, st, tint=rng.uniform(), bevel=.02); i = j
+    arch.stairs(b, -2.0, 2.0, 6.35 + .34 * 5, .34, 0, .73, 5, mats.stone('white'), -1, .36); b.box((0, 8.7, .06), (4.8, 1.9, .165), pv); b.build(c)  # the gate stood without steps on its inner side
+    for o in list(bpy.context.scene.collection.all_objects):  # nothing grows or lies on the road
+        x, y = abs(o.location.x), o.location.y
+        if o.type == 'MESH' and 6 < y < 42 and x > .5 and any(m and any(w in m.name for w in ('grass', 'fern', 'weed', 'shrub', 'searsia', 'dry_leaf', 'rock', 'island', 'jacaranda')) for m in o.data.materials) and np.hypot(R[:, 0] - x, R[:, 1] - y).min() < half + (1.1 if any('rock' in m.name or 'island' in m.name or 'jacaranda' in m.name for m in o.data.materials) else .15): bpy.data.objects.remove(o)
+
 def build(coll, rng, eye):
     cz = cuizhang.build(coll, np.random.default_rng(12), (99, 99, 1))
     for o in cz.objects: o.location.y += 21.5; o.location.x -= .9; o.location.z -= .05
@@ -52,4 +67,5 @@ def build(coll, rng, eye):
         if math.hypot(x - eye[0], y - eye[1]) > 1.2: S = fe if rng.uniform() < .05 else gr; plants.put(c, S[rng.integers(len(S))], P(x, y, -.01), rng.uniform(0, 6.28), rng.uniform(.6, 1.2))
     lit = [plants.litter('門前落叶%d' % i, i + 90, 9, .6) for i in range(4)]
     for _ in range(170): x, y = rng.uniform(-6.4, 6.4), rng.uniform(-22, -3); plants.put(c, lit[rng.integers(4)], (x, y, .024), rng.uniform(0, 6.28), rng.uniform(.4, .7))
+    side_roads(c, np.random.default_rng(141))
     return c
