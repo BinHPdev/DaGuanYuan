@@ -8,3 +8,10 @@ research/ref_video/
 research/refs_web/
 
 loop/photo/
+
+# film (Blender)
+film/assets/
+film/out/
+*.blend
+*.blend1
+__pycache__/
