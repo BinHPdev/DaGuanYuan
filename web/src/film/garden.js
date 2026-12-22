@@ -61,7 +61,7 @@ export async function loadGarden(base, renderer, progress, start) {
     for (const g of live) {
       const cnt = g.lods.map(() => 0), reach = shadow ? Math.min(g.far, HALF * 1.45) : g.far;
       for (const { a, m, n } of g.lists.values()) for (let i = 0; i < n; i++) {
-        const k = i * 9, x = a[k], z = a[k + 2], dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz); if (d > reach) continue; const r = g.r * a[k + 7] + .4;
+        const k = i * 9, x = a[k], z = a[k + 2], dx = x - c.x, dz = z - c.z, r = g.r * a[k + 7] + .4, d = Math.max(0, Math.hypot(dx, dz) - (g.r > 14 ? r : 0)); if (d > reach) continue;
         if (!shadow && (pl[0].distanceToPoint(P.set(x, a[k + 1], z)) < -r || pl[1].distanceToPoint(P) < -r)) continue;
         let l = 0; while (l < g.cuts.length && d > g.cuts[l]) l++; if (shadow && l === 2) l = 1; const w = cnt[l]; if (w >= g.count) continue; cnt[l]++; const s = shadow || g.far > 1000 ? 1 : Math.min(1, (g.far - d) / (g.far * .2));
         for (const o of g.lods[l]) { const t = o.instanceMatrix.array; for (let j = 0; j < 16; j++) t[w * 16 + j] = m[i * 16 + j]; if (s < 1) for (let j = 4; j < 7; j++) t[w * 16 + j] *= s; o.geometry.attributes.iL.array[w] = a[k + 8]; }
@@ -92,5 +92,5 @@ export async function loadGarden(base, renderer, progress, start) {
   const water = pool(depth, I.depth, dir, small, [424, 364], [1024, 576]); scene.add(water);
   const floor = (x, z) => { const y = -z; for (const t of tiles.values()) { const [a, b, c, d] = t.box; if (x < a || x >= b || y < c || y >= d) continue; if (t.state !== 2) return -9; const w = t.walk, i = Math.floor((x - w.x0) / w.g), j = Math.floor((y - w.y0) / w.g); return i < 0 || j < 0 || i >= w.nx || j >= w.ny ? -9 : t.grid[j * w.nx + i] / 1000 - 10; } return -9; };
   let n = 0; const total = [...tiles.values()].filter((t) => away(t, start[0], -start[1]) < IN).length, watch = setInterval(() => { n = [...tiles.values()].filter((t) => t.state === 2).length; progress(.4 + .6 * n / total); }, 200); await around(start[0], start[1]); clearInterval(watch); clearInterval(pump);
-  return { scene, floor, around, J: { ...I, at: [0, 0], links: [], start }, tiles, cull(cam) { flush(1); shade(cam); fill(cam, false); } };
+  return { scene, floor, around, J: { ...I, at: [0, 0], links: [], start }, tiles, cull(cam) { const c = cam.position; water.still = I.courts.some((k) => { const s = Math.sin(k.rot), o = Math.cos(k.rot), dx = c.x - k.at[0], dy = k.at[1] - c.z, u = dx * o + dy * s, v = dy * o - dx * s; return Math.abs(u) < k.box[0] && v > -k.box[1] && v < k.box[2]; }); flush(1); shade(cam); fill(cam, false); } };
 }

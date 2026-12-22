@@ -26,6 +26,6 @@ void main() {
   const u = o.material.uniforms; u.color.value = new THREE.Color(.009, .021, .015); u.uDepth.value = depth; u.uTime = time; u.uSun.value = sun; u.uBox.value = new THREE.Vector4(w.x0, w.y0, 1 / (w.nx * w.g), 1 / (w.ny * w.g));
   o.material.transparent = true; o.rotation.x = -Math.PI / 2;
   const mirror = o.onBeforeRender;  // small plants never show in the mirror
-  o.onBeforeRender = function (...a) { const v = hidden.filter((h) => h.visible); v.forEach((h) => { h.visible = false; }); mirror.apply(o, a); v.forEach((h) => { h.visible = true; }); };
+  o.onBeforeRender = function (...a) { if (o.still) return; const v = hidden.filter((h) => h.visible); v.forEach((h) => { h.visible = false; }); mirror.apply(o, a); v.forEach((h) => { h.visible = true; }); };
   return o;
 }

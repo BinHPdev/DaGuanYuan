@@ -28,8 +28,8 @@ def _leaves(P, D, N, L, W, rng, fold=.25, tw=1.0):
     q = [P, P + D * L * .3 + S * W * .5 + U * W * fold, P + D * L * .3 + U * L * c * .09, P + D * L * .3 - S * W * .5 + U * W * fold, P + D * L * .66 + S * W * .38 + U * (W * fold * .7 + L * c * .43), P + D * L * .66 + U * L * c * .43, P + D * L * .66 - S * W * .38 + U * (W * fold * .7 + L * c * .43), P + D * L * .98 + U * L * c * .96]
     f = np.array([[0, 1, 2, 2], [0, 2, 3, 3], [1, 4, 5, 2], [2, 5, 6, 3], [4, 7, 5, 5], [5, 7, 6, 6]]); return np.stack(q, 1).reshape(-1, 3), (f[None] + np.arange(n)[:, None, None] * 8).reshape(-1, 4)
 
-def willow(name, H=8.0, seed=1, strands=620, floor=.4):
-    """垂柳: leaning trunk, arching limbs, curtains of strands with individual leaves."""
+def willow(name, H=8.0, seed=1, strands=620, floor=.4, lush=False):
+    """垂柳: leaning trunk, arching limbs, curtains of strands with individual leaves. lush: strands from the main boughs too, so the crown is covered."""
     rng = np.random.default_rng(seed); b = Builder(name); bk, lf = mats.bark(), mats.willow_leaf(); limbs = []
     def grow(p, d, L, r, depth, bend):
         n = 14; P = [p]; 
@@ -43,9 +43,9 @@ def willow(name, H=8.0, seed=1, strands=620, floor=.4):
         for _ in range(4):
             m = int(rng.integers(4, 14)); a2 = a + rng.normal(0, .8); q2, r2 = grow(q[m], unit(V(math.cos(a2), math.sin(a2), rng.uniform(.3, 1.1))), H * rng.uniform(.20, .34), r[m] * .6, 2, V(math.cos(a2), math.sin(a2), -1.1))
             for _ in range(2): m2 = int(rng.integers(5, 14)); a3 = a2 + rng.normal(0, .9); grow(q2[m2], unit(V(math.cos(a3), math.sin(a3), rng.uniform(.1, .7))), H * rng.uniform(.09, .17), r2[m2] * .6, 3, V(math.cos(a3), math.sin(a3), -1.6))
-    fine = [l for l in limbs if l[2] >= 2]; LP, LD, LL, LW = [], [], [], []
+    fine = [l for l in limbs if l[2] >= 2] + [l for l in limbs if l[2] == 1] * (4 if lush else 0); LP, LD, LL, LW = [], [], [], []
     for s in range(strands):
-        P, _, _ = fine[rng.integers(len(fine))]; i = int(rng.integers(3, len(P) - 1)); p = P[i] + (P[i + 1] - P[i]) * rng.uniform(); a = math.atan2(p[1] - T[-1][1], p[0] - T[-1][0]) + rng.normal(0, .7); o = V(math.cos(a), math.sin(a), 0); reach = rng.uniform(.15, .8); drop = min(rng.gamma(5, .62), max(p[2] - floor - abs(rng.normal(0, .8)), .5)); u = np.linspace(0, 1, 22); sway = rng.normal(0, .10, 2)
+        P, _, dep = fine[rng.integers(len(fine))]; i = int(rng.integers(3, len(P) - 1)); p = P[i] + (P[i + 1] - P[i]) * rng.uniform(); a = math.atan2(p[1] - T[-1][1], p[0] - T[-1][0]) + rng.normal(0, .7); o = V(math.cos(a), math.sin(a), 0); reach = rng.uniform(.15, .8); drop = min(rng.gamma(5, .62) * (.55 if dep == 1 else 1), max(p[2] - floor - abs(rng.normal(0, .8)), .5)); u = np.linspace(0, 1, 22); sway = rng.normal(0, .10, 2)
         q = p + o * (reach * (1 - np.exp(-3.2 * u)))[:, None] + V(0, 0, 1) * (.22 * reach * np.sin(np.minimum(u * 5, math.pi)) - drop * u ** 1.12)[:, None] + np.stack([sway[0] * u ** 2 + .025 * np.sin(u * 9 + s), sway[1] * u ** 2 + .025 * np.cos(u * 8 + s), 0 * u], 1); b.tube(q, .0042 * (1 - .7 * u) + .0008, lf, 3, .85, False)
         n = int(drop / .030); v = np.sort(rng.uniform(.03, 1, n)) * 21; i0 = np.minimum(v.astype(int), 20); f = (v - i0)[:, None]; bp = q[i0] * (1 - f) + q[i0 + 1] * f; dn = unit(q[i0 + 1] - q[i0]); aa = rng.uniform(0, 6.283, n); out = np.stack([np.cos(aa), np.sin(aa), 0 * aa], 1); LP.append(bp); LD.append(dn * .9 + out * rng.uniform(.25, .75, n)[:, None] - V(0, 0, .2)); LL.append(rng.uniform(.065, .125, n) * (1 - .35 * (v / 21))); LW.append(rng.uniform(.010, .016, n))
     P, D, L, W = map(np.concatenate, (LP, LD, LL, LW)); v, f = _leaves(P, D, rng.normal(0, 1, (len(P), 3)), L, W, rng); b.add(v, f, lf, np.repeat(np.clip(rng.normal(.5, .22, len(P)), 0, 1), 8), True)

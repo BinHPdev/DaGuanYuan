@@ -65,6 +65,7 @@ def film(k, W):
         if o.type == 'LIGHT' or n in ('水', '坡地', '苔地') or any('jacaranda' in x for x in m) or (n in ('地', '院地') and not bare(o)): bpy.data.objects.remove(o); continue
         plant = m and all(pl.GREEN.search(x) for x in m)
         if plant and not tilt(o.location.x, o.location.y) and 'ivy' not in m: bpy.data.objects.remove(o); continue
+        if n == '地': o.name = o.data.name = '鋪地'
         if n in ('地', '院地', '田畦'):  # trim long paving to the court
             bm = bmesh.new(); bm.from_mesh(o.data); e = 18.45 if n == '田畦' else w; bmesh.ops.delete(bm, geom=[t for t in bm.faces if abs((q := t.calc_center_median()).x) > e or not -f < q.y < b], context='FACES'); bm.to_mesh(o.data); bm.free()
     return c
@@ -102,15 +103,23 @@ def place(k, W):
 
 # ---------- roads, bridges, walls ----------
 def roads(c, inside, rng):
-    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey')
-    for P in G.PATHS:
+    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []
+    for i, P in enumerate(G.PATHS):  # round paved landings where roads meet
+        for e in (P[0], P[-1]):
+            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(G.PATHS) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+    for h in hub:
+        if not inside(*h) or float(G.water(*h)) < 1.6: continue
+        a = np.linspace(0, 2 * math.pi, 33); q = h + np.linspace(0, 2.6, 6)[:, None, None] * np.stack([np.cos(a), np.sin(a)], 1); r.grid(np.dstack([q, height(q[..., 0], q[..., 1]) + .095]), pv, .5, False)
+    for pi, P in enumerate(G.PATHS):
+        others = [q for j, q in enumerate(G.PATHS) if j != pi]
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); step = t[1]; Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
-        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = height(E[..., 0], E[..., 1]); zc = np.convolve(np.pad(Z.mean(1), 3, 'edge'), np.ones(7) / 7, 'valid') + .07
+        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = height(E[..., 0], E[..., 1]); zc = np.convolve(np.pad(Z.max(1), 3, 'edge'), np.ones(7) / 7, 'valid') + .06 + .002 * (pi % 6)
         ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(zc[i]) + h)
+        clear = lambda p: all(np.hypot(*(p - h)) > 2.5 for h in hub) and all(float(G.seg(p[0], p[1], q)) > 1.2 for q in others)  # no kerb across another road
         for i in range(len(Q) - 1):
             if not ok[i]: continue
-            if not steep[i]: r.grid(np.array([[f(i, o) for o in off], [f(i + 1, o) for o in off]]), pv, .5, False, True); [r.beam(f(i, q * 1.24, .0), f(i + 1, q * 1.24, .0), .18, .16, st, tint=rng.uniform(), bevel=.018) for q in (-1, 1)]; continue
+            if not steep[i]: r.grid(np.array([[f(i, o) for o in off], [f(i + 1, o) for o in off]]), pv, .5, False, True); [r.beam(f(i, q * 1.24, .0), f(i + 1, q * 1.24, .0), .18, .16, st, tint=rng.uniform(), bevel=.018) for q in (-1, 1) if clear(Q[i] + S[i] * q * 1.24)]; continue
             n = max(1, int(np.ceil(abs(zc[i + 1] - zc[i]) / .16)))
             for a in range(n):  # 石磴
                 u = (a + .5) / n; m = Q[i] * (1 - u) + Q[i + 1] * u; z = zc[i] * (1 - u) + zc[i + 1] * u; r.beam((*(m - S[i] * 1.2), z - .09), (*(m + S[i] * 1.2), z - .09), step / n * 1.15, .22, st, bevel=.02, tint=rng.uniform())
@@ -163,11 +172,14 @@ def plan():
         O.extend(('LOTUS', 0, p, q_, 0., 0., 1., 0., 0.) for p, q_ in zip(x[f], y[f]))
     for (x, y) in P_(-9, 7, 15, 25, 27, 33, 36, 8, -44, 46, 64, 30, 60, 52):  # 蘆葦 by the banks
         u, v = x + rng.normal(0, 5, 60), y + rng.normal(0, 5, 60); d = G.water(u, v); f = (d > -1.4) & (d < .3); lay('RD', u[f], v[f], .8, 1.1, 0)
-    return O
+    # last, so that the draws above stay the same: nothing grows on the forecourt of 省親別墅 or in the view of its archway, no shrub leans over a road
+    e = PL['zhengdian']; court = lambda o: abs(o[2] - e['x']) < 17 and -50 < o[3] + e['z'] < -30 and o[0] in ('T', 'WL', 'HT', 'PN', 'SH', 'XH')
+    road = lambda o: o[0] == 'SH' and min(float(G.seg(o[2], o[3], P)) for P in G.PATHS) < 2.4
+    return [o for o in O if not court(o) and not road(o)]
 
 def sources():
     memo = {}; X = {
-        'T': lambda: plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'), 'PN': lambda: [plants.pine('園松%d' % i, i + 3, h, l, .008) for i, (h, l) in enumerate(((9.5, .28), (8, -.3)))], 'WL': lambda: [plants.willow('園柳%d' % i, h, i + 3, 620) for i, h in enumerate((8.6, 9.4))],
+        'T': lambda: plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'), 'PN': lambda: [plants.pine('園松%d' % i, i + 3, h, l, .008) for i, (h, l) in enumerate(((9.5, .28), (8, -.3)))], 'WL': lambda: [plants.willow('垂楊%d' % i, h, i + 3, 1500, lush=True) for i, h in enumerate((8.6, 9.4))],
         'HT': lambda: [plants.haitang('園棠', 4, 5.6, 6, None, 60, .2, 1.2)], 'XH': lambda: [plants.haitang('園杏%d' % i, i + 60, 5.4, 6, mats.xinghua(), 60, .04, 1.55) for i in range(2)], 'BB': lambda: [plants.bamboo('園竹%d' % i, i, h, .032, 2.4) for i, h in enumerate((9.5, 8.2))],
         'SH': lambda: plants.scan('searsia_lucida', '_[a-e]_LOD0') + plants.scan('shrub_02'), 'RK': lambda: plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'), 'RD': lambda: [plants.reeds('岸葦%d' % i, i, 34, h) for i, h in enumerate((2.0, 2.4))], 'GR': lambda: plants.scan('grass_medium_01', 'large|mid|tall') + plants.scan('grass_medium_02'), 'FE': lambda: plants.scan('fern_02') + plants.scan('weed_plant_02')}
     return lambda k: memo.setdefault(k, None) or memo.__setitem__(k, X[k]()) or memo[k]
