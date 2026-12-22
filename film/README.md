@@ -6,6 +6,8 @@ python3 film/gen_textures.py     # 生成彩画贴图
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P film/shots.py -- qinfang --w 1920 --h 1080 --s 64
 ```
 
+全园的两个镜头共用一次构建，写成 `-- aerial,pond --name '{}_1080'`，内存峰值约 20GB。
+
 镜头列表在 `film/shots.py`，成片输出到 `film/out`。Blender 5.2，要用应用包里的路径，homebrew 的 `blender` 软链找不到自带资源。
 
 - `lib/core.py` 网格工具　`lib/mats.py` 做旧材质　`lib/roof.py` 瓦屋面（攒尖、歇山、卷棚）

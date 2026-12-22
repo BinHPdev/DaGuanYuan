@@ -64,9 +64,24 @@ def longcui(a):
     eye = (1.7, -19.5, 2.0); w = collection('world'); m.build(w, np.random.default_rng(22), eye)
     stage.sky('kloppenheim_03_puresky', .62, 0, (-145, 26, 1.3, (1, .86, .72), 3.0), (.84, .93, 1.08)); stage.camera(eye, (-.5, 0, 3.9), 30, 14, 4.0); stage.grade((16, 75), (.60, .66, .74), .42)
     return dict(exposure=.35)
-SHOTS = {f.__name__: f for f in (qinfang, xiaoxiang, yihong, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, hengwu, longcui)}
+def aerial(a):
+    """全园鸟瞰：自南墙外望省亲别墅，远山借景"""
+    from film.world import garden as m
+    eye = (*m.EYES[0], 56); m.build(collection('world'), np.random.default_rng(24))
+    stage.sky('kloppenheim_03_puresky', .50, 90, (194, 27, 11, (1, .82, .60), .6)); stage.camera(eye, (6, 0, 9), 32); stage.grade((150, 3600), (.44, .50, .57), .80, falloff='LINEAR', sky_amount=.10)
+    return dict(exposure=.35)
+def pond(a):
+    """低空：越过滴翠亭，望藕香榭与大观楼"""
+    from film.world import garden as m
+    eye = (*m.EYES[1], 21); m.build(collection('world'), np.random.default_rng(24))
+    stage.sky('kloppenheim_03_puresky', .50, 90, (202, 24, 11, (1, .80, .57), .6)); stage.camera(eye, (-2, 62, 3.5), 30); stage.grade((60, 3600), (.44, .50, .57), .80, falloff='LINEAR', sky_amount=.10)
+    return dict(exposure=.45)
+SHOTS = {f.__name__: f for f in (qinfang, xiaoxiang, yihong, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, hengwu, longcui, aerial, pond)}
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(); p.add_argument('shot'); p.add_argument('--w', type=int, default=960); p.add_argument('--h', type=int, default=540); p.add_argument('--s', type=int, default=32); p.add_argument('--name'); p.add_argument('--border'); a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
-    stage.reset(); t = time.time(); kw = SHOTS[a.shot](a); dg = bpy.context.evaluated_depsgraph_get(); n = sum(len(i.object.data.polygons) for i in dg.object_instances if i.object.type == 'MESH'); print(f'BUILD {time.time() - t:.0f}s objects {len(bpy.data.objects)} instanced polys {n / 1e6:.1f}M')
-    stage.render(a.name or a.shot, a.w, a.h, a.s, border=[float(x) for x in a.border.split(',')] if a.border else None, **kw)
+    stage.reset(); names = a.shot.split(',')  # shots of the same world share one build: aerial,pond
+    for q in names:
+        for o in [o for o in bpy.context.scene.collection.objects if o.type in ('LIGHT', 'CAMERA')]: bpy.data.objects.remove(o)
+        t = time.time(); kw = SHOTS[q](a); print(f'BUILD {q} {time.time() - t:.0f}s objects {len(bpy.data.objects)} unique tris {sum(len(x.loops) - 2 * len(x.polygons) for x in bpy.data.meshes) / 1e6:.1f}M')
+        stage.render((a.name or '{}').format(q) if len(names) > 1 else a.name or q, a.w, a.h, a.s, border=[float(x) for x in a.border.split(',')] if a.border else None, **kw)

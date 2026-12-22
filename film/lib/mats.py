@@ -269,3 +269,7 @@ def snow_all(skip=('snow', 'hongmei', 'water', 'glow', 'gauze', 'gold')):
         g = object.__new__(G); g.m, g.t = m, m.node_tree; o = next((n for n in g.t.nodes if n.type == 'OUTPUT_MATERIAL'), None)
         if not o or not o.inputs[0].links: continue
         g.out = o; src = o.inputs[0].links[0].from_socket; co = g.pos(); f = g.math('MULTIPLY', g.ramp(g.math('ADD', g.up(), g.math('MULTIPLY', g.noise(6, 5, co=co), .35)), .52, .80), g.ramp(g.noise(1.3, 5, co=co), .25, .45, .55, 1)); s = g.n('ShaderNodeBsdfPrincipled'); g.set(s.inputs['Base Color'], (.80, .83, .88)); s.inputs['Roughness'].default_value = .65; x = g.n('ShaderNodeMixShader'); g.set(x.inputs[0], f); g.t.links.new(src, x.inputs[1]); g.t.links.new(s.outputs[0], x.inputs[2]); g.t.links.new(x.outputs[0], o.inputs[0])
+@mat
+def park():
+    """Garden floor seen from the air: grass, trodden earth and moss in broad patches."""
+    g = G('park'); co = g.pos(); a = g.hsv(g.tex('forrest_ground_01', 'diff', .30, True), s=.8, v=.8); c = g.mix(g.noise(.35, 8, .7, co), (.030, .050, .012), (.085, .110, .030)); c = g.mix(g.ramp(g.noise(.055, 8, .65, co), .52, .66), c, a); z = g.xyz(co)[2]; c = g.mix(g.ramp(z, .05, .55, .8, 0), c, (.055, .045, .030)); g.bsdf(c, .95, g.bump(g.math('ADD', g.noise(1.5, 9, .75, co), g.math('MULTIPLY', g.noise(9, 6, .7, co), .4)), .25, 1)); return g.m
