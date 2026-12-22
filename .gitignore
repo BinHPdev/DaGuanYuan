@@ -8,3 +8,13 @@ research/ref_video/
 research/refs_web/
 
 loop/photo/
+
+# film (Blender)
+film/assets/
+film/out/
+*.blend
+*.blend1
+__pycache__/
+
+# walkable scene data, made by film/web/qinfang.py (about 4 minutes)
+web/public/film/
