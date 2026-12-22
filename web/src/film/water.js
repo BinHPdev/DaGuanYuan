@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { HAZE, time } from './look.js';
 
-export function pool(depth, w, sun, hidden, size = [190, 120], res = [1280, 720]) {
+export function pool(depth, w, sun, hidden, size = [190, 120], res = [1280, 720], plain = []) {
   const shader = { name: 'pool', uniforms: { tDiffuse: { value: null }, textureMatrix: { value: null }, color: { value: null }, uDepth: { value: null }, uTime: { value: 0 }, uSun: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector4() } },
     vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv4; varying vec3 vW; void main() { vUv4 = textureMatrix * vec4(position, 1.); vec4 p = modelMatrix * vec4(position, 1.); vW = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
     fragmentShader: /* glsl */`uniform sampler2D tDiffuse, uDepth; uniform float uTime; uniform vec3 uSun, color; uniform vec4 uBox; varying vec4 vUv4; varying vec3 vW;${HAZE}
@@ -26,6 +26,6 @@ void main() {
   const u = o.material.uniforms; u.color.value = new THREE.Color(.009, .021, .015); u.uDepth.value = depth; u.uTime = time; u.uSun.value = sun; u.uBox.value = new THREE.Vector4(w.x0, w.y0, 1 / (w.nx * w.g), 1 / (w.ny * w.g));
   o.material.transparent = true; o.rotation.x = -Math.PI / 2;
   const mirror = o.onBeforeRender;  // small plants never show in the mirror
-  o.onBeforeRender = function (...a) { if (o.still) return; const v = hidden.filter((h) => h.visible); v.forEach((h) => { h.visible = false; }); mirror.apply(o, a); v.forEach((h) => { h.visible = true; }); };
+  o.onBeforeRender = function (...a) { if (o.still) return; const v = hidden.filter((h) => h.visible); v.forEach((h) => { h.visible = false; }); plain.forEach((h) => { h.visible = h.count > 0; }); mirror.apply(o, a); plain.forEach((h) => { h.visible = false; }); v.forEach((h) => { h.visible = true; }); };
   return o;
 }

@@ -104,6 +104,10 @@ def place(k, W):
     return c
 
 # ---------- roads, bridges, walls ----------
+def soil(x, y, st=.4):
+    """Top of the ground as it is meshed (a 0.4 m lattice), whichever way its squares are split."""
+    u, v = (np.asarray(x, float) + 224) / st, (np.asarray(y, float) + 194) / st; i, j = np.floor(u), np.floor(v); u, v = u - i, v - j; a, b, c, d = (height((i + p) * st - 224, (j + q) * st - 194) for p, q in ((0, 0), (1, 0), (0, 1), (1, 1)))
+    return np.maximum(np.where(u > v, a + u * (b - a) + v * (d - b), a + v * (c - a) + u * (d - c)), np.where(u + v < 1, a + u * (b - a) + v * (c - a), d + (1 - u) * (c - d) + (1 - v) * (b - d)))
 def roads(c, inside, rng):
     r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []; PATHS = G.PATHS + LINKS
     for i, P in enumerate(PATHS):  # round paved landings where roads meet
@@ -111,17 +115,18 @@ def roads(c, inside, rng):
             if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(PATHS) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
     for h in hub:
         if not inside(*h) or float(G.water(*h)) < 1.6: continue
-        a = np.linspace(0, 2 * math.pi, 33); q = h + np.linspace(0, 2.6, 6)[:, None, None] * np.stack([np.cos(a), np.sin(a)], 1); r.grid(np.dstack([q, height(q[..., 0], q[..., 1]) + .095]), pv, .5, False)
+        a = np.linspace(0, 2 * math.pi, 33); q = h + np.linspace(0, 2.6, 11)[:, None, None] * np.stack([np.cos(a), np.sin(a)], 1); r.grid(np.dstack([q, soil(q[..., 0], q[..., 1]) + .095]), pv, .5, False)
     for pi, P in enumerate(PATHS):
         others = [q for j, q in enumerate(PATHS) if j != pi]
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); step = t[1]; Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
-        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = height(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); zc = ZC.mean(1)  # lies on the slope, across as well as along
+        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = soil(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); zc = ZC.mean(1)  # lies on the slope, across as well as along
         ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; near = lambda n: np.convolve(np.pad(steep.astype(float), n), np.ones(2 * n + 1), 'valid') > 0; lift = np.convolve(np.pad((np.maximum(ZC, Z + .04).max(1) - zc) * near(2), 1, 'edge'), np.ones(3) / 3, 'valid') * near(1); f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(np.interp(o, off, ZC[i])) + h)
         clear = lambda p: all(np.hypot(*(p - h)) > 2.5 for h in hub) and all(float(G.seg(p[0], p[1], q)) > 1.2 for q in others)  # no kerb across another road
+        kerb = {q: [s[-1] > 5 and clear(Q[i] + S[i] * q * 1.24) and ok[i] and not steep[i] for i in range(len(Q))] for q in (-1, 1)}; run = lambda q, i: any(all(kerb[q][max(j, 0):j + 3]) for j in range(i - 2, i + 1))  # nor single stones left over
         for i in range(len(Q) - 1):
-            if not ok[i]: continue
-            if not steep[i]: r.grid(np.array([[f(i, o) for o in off], [f(i + 1, o) for o in off]]), pv, .5, False, True); [r.beam(f(i, q * 1.24, .0), f(i + 1, q * 1.24, .0), .18, .16, st, tint=rng.uniform(), bevel=.018) for q in (-1, 1) if clear(Q[i] + S[i] * q * 1.24)]; continue
+            if not ok[i] or (float(G.water(*Q[i])) > 1.6 and any(max(np.hypot(*(Q[i] - h)), np.hypot(*(Q[i + 1] - h))) < 2.2 for h in hub)): continue  # the landing covers it
+            if not steep[i]: r.grid(np.array([[f(i, o) for o in off], [f(i + 1, o) for o in off]]), pv, .5, False, True); [r.beam(f(i, q * 1.24, .0), f(i + 1, q * 1.24, .0), .18, .16, st, tint=rng.uniform(), bevel=.018) for q in (-1, 1) if kerb[q][i] and run(q, i)]; continue
             n = max(1, int(np.ceil(abs(zc[i + 1] - zc[i]) / .16)))
             for a in range(n):  # 石磴
                 u = (a + .5) / n; m = Q[i] * (1 - u) + Q[i + 1] * u; z = (zc[i] + lift[i]) * (1 - u) + (zc[i + 1] + lift[i + 1]) * u; h = .42 + 2 * lift[i]; r.beam((*(m - S[i] * 1.2), z + .02 - h / 2), (*(m + S[i] * 1.2), z + .02 - h / 2), step / n * 1.15, h, st, bevel=.02, tint=rng.uniform())

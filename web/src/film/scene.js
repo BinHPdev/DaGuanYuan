@@ -5,7 +5,7 @@ import { baked, dome, setHaze } from './look.js';
 import { pool } from './water.js';
 
 export const SWAY = [[/willow_leaf/, .22], [/bamboo_leaf/, .06], [/ivy/, 0], [/needle/, .015], [/haitang|tree_leaf|banana/, .03], [/island|searsia/, .05], [/grass|weed|fern|shrub/, .05], [/lotus/, .02]];
-export const LOD = [[/xinghua|haitang|hongmei/, 15], [/island|jacaranda/, 24], [/bamboo|culm/, 11], [/banana/, 14], [/willow|bark/, 26], [/searsia|shrub_02/, 13], [/rock|boulder/, 13], [/grass/, 9]];
+export const LOD = [[/xinghua|haitang|hongmei/, 11], [/island|jacaranda/, 24], [/bamboo|culm/, 11], [/banana/, 14], [/willow|bark/, 26], [/searsia|shrub_02/, 13], [/rock|boulder/, 13], [/grass/, 9]];
 export const hit = (table, s, or) => (table.find(([r]) => r.test(s)) || [0, or])[1];
 
 /** One mesh of a package: 28-byte vertices written by emit() in export.py. */

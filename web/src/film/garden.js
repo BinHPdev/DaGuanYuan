@@ -6,7 +6,7 @@ import { baked, dome, setHaze } from './look.js';
 import { pool } from './water.js';
 import { unpack, SWAY, LOD, hit } from './scene.js';
 
-const IN = 30, OUT = 62, STEP = 9, HALF = 58, FAR = 60, get = async (u, k) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r[k](); };
+const IN = 30, OUT = 62, STEP = 9, HALF = 58, FAR = 42, get = async (u, k) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r[k](); };
 
 export async function loadGarden(base, renderer, progress, start) {
   const I = await get(base + 'index.json', 'json'), scene = new THREE.Scene(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()); setHaze(I.haze);
@@ -42,14 +42,18 @@ export async function loadGarden(base, renderer, progress, start) {
   await Promise.all([...tiles.values()].map(async (t) => { const J = await get(`${base}${t.name}/far.json`, 'json'); if (!J.meshes.far) return; const o = new THREE.Mesh(unpack(J, await get(`${base}${t.name}/far.bin`, 'arrayBuffer'), 'far'), farMat); o.castShadow = o.receiveShadow = true; o.name = 'far'; scene.add(o); t.far = o; })); progress(.2);
 
   // ---------- plants: one set of instance buffers for the whole garden ----------
-  const groups = new Map(), small = [], M = new THREE.Matrix4(), q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), wide = new Set(I.trees.map((t) => t.p));
+  const groups = new Map(), small = [], plain = [], M = new THREE.Matrix4(), q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), wide = new Set(I.trees.map((t) => t.p));
   const group = (p) => { if (!groups.has(p)) groups.set(p, (async () => {
     const [J, bin] = await Promise.all([get(`${base}common/${p}.json`, 'json'), get(`${base}common/${p}.bin`, 'arrayBuffer')]), all = J.lods.flat().map((x) => x[1]).join(), tree = J.far > 1000, count = tree ? (I.trees.find((t) => t.p === p)?.n || 4000) : 7000, first = hit(LOD, all, 14), cuts = J.lods.length > 2 ? [first, FAR] : J.lods.length > 1 ? [first] : [];
     const lods = await Promise.all(J.lods.map((parts) => Promise.all(parts.map(async ([k, mn]) => {
       const g = unpack(J, bin, k), h = J.meshes[k].lo[1] + J.meshes[k].size[1], big = /island|willow|bark|searsia|bamboo|haitang|xinghua|hongmei|tree_leaf/.test(mn), m = J.materials[mn], low = /grass|weed|fern/.test(mn);
       const o = new THREE.InstancedMesh(g, await material(m, 'common/', { sway: m.leaf ? hit(SWAY, mn, 0) : 0, bend: m.leaf ? (big ? .55 : low ? .75 : 0) : 0, height: low ? -2 : h }), count);
       g.setAttribute('iL', new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage)); o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.frustumCulled = false; o.castShadow = o.receiveShadow = true; o.count = 0; o.name = mn; scene.add(o); if (J.far < 100) small.push(o); return o; }))));
-    return { p, lods, cuts, far: J.far, r: J.r, count, lists: new Map() }; })().then((g) => { live.push(g); dirty = true; return g; })); return groups.get(p); };
+    const mirror = J.lods.length > 1 && J.far >= 100 ? lods.at(-1).map((l) => {  // what the water shows: every plant in view, in its plainest version
+      const g = new THREE.BufferGeometry(); g.index = l.geometry.index; for (const [k, a] of Object.entries(l.geometry.attributes)) if (k !== 'iL') g.setAttribute(k, a); g.setAttribute('iL', new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage)); g.boundingSphere = l.geometry.boundingSphere;
+      const o = new THREE.InstancedMesh(g, l.material, count); o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.frustumCulled = false; o.receiveShadow = true; o.count = 0; o.visible = false; o.name = l.name + '~'; scene.add(o); return o; }) : null;
+    if (mirror) { plain.push(...mirror); small.push(...lods.flat()); }
+    return { p, lods, mirror, cuts, far: J.far, r: J.r, count, lists: new Map() }; })().then((g) => { live.push(g); dirty = true; return g; })); return groups.get(p); };
   const live = []; let dirty = true, shaded = null;
   const list = (buf, off, n) => { const a = new Float32Array(buf, off, n * 9), m = new Float32Array(n * 16); for (let i = 0; i < n; i++) { const k = i * 9; M.compose(P.set(a[k], a[k + 1], a[k + 2]), q.set(a[k + 3], a[k + 4], a[k + 5], a[k + 6]), S.setScalar(a[k + 7])).toArray(m, i * 16); } return { a, m, n }; };
   await Promise.all(I.trees.map(async (t) => { (await group(t.p)).lists.set('all', list(trees, t.off, t.n)); })); progress(.4);
@@ -59,13 +63,15 @@ export async function loadGarden(base, renderer, progress, start) {
   function fill(cam, shadow) {
     const c = cam.position; if (!shadow) { const v = VP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).elements; if (!dirty && v.every((x, i) => Math.abs(x - key[i]) < 1e-4)) return; key.set(v); dirty = false; pl[0].setComponents(v[3] + v[0], v[7] + v[4], v[11] + v[8], v[15] + v[12]).normalize(); pl[1].setComponents(v[3] - v[0], v[7] - v[4], v[11] - v[8], v[15] - v[12]).normalize(); }
     for (const g of live) {
-      const cnt = g.lods.map(() => 0), reach = shadow ? Math.min(g.far, HALF * 1.45) : g.far;
+      let seen = 0; const cnt = g.lods.map(() => 0), reach = shadow ? Math.min(g.far, HALF * 1.45) : g.far;
       for (const { a, m, n } of g.lists.values()) for (let i = 0; i < n; i++) {
         const k = i * 9, x = a[k], z = a[k + 2], dx = x - c.x, dz = z - c.z, r = g.r * a[k + 7] + .4, d = Math.max(0, Math.hypot(dx, dz) - (g.r > 14 ? r : 0)); if (d > reach) continue;
         if (!shadow && (pl[0].distanceToPoint(P.set(x, a[k + 1], z)) < -r || pl[1].distanceToPoint(P) < -r)) continue;
         let l = 0; while (l < g.cuts.length && d > g.cuts[l]) l++; if (shadow && l === 2) l = 1; const w = cnt[l]; if (w >= g.count) continue; cnt[l]++; const s = shadow || g.far > 1000 ? 1 : Math.min(1, (g.far - d) / (g.far * .2));
         for (const o of g.lods[l]) { const t = o.instanceMatrix.array; for (let j = 0; j < 16; j++) t[w * 16 + j] = m[i * 16 + j]; if (s < 1) for (let j = 4; j < 7; j++) t[w * 16 + j] *= s; o.geometry.attributes.iL.array[w] = a[k + 8]; }
+        if (!shadow && g.mirror && seen < g.count) { for (const o of g.mirror) { const t = o.instanceMatrix.array; for (let j = 0; j < 16; j++) t[seen * 16 + j] = m[i * 16 + j]; o.geometry.attributes.iL.array[seen] = a[k + 8]; } seen++; }
       }
+      const sent = (o, n) => { o.count = n; for (const [e, s] of [[o.instanceMatrix, 16], [o.geometry.attributes.iL, 1]]) { e.clearUpdateRanges(); e.addUpdateRange(0, n * s); e.needsUpdate = true; } }; if (!shadow) g.mirror?.forEach((o) => sent(o, seen));
       g.lods.forEach((L, l) => L.forEach((o) => { o.count = cnt[l]; o.visible = cnt[l] > 0; o.instanceMatrix.clearUpdateRanges(); o.instanceMatrix.addUpdateRange(0, cnt[l] * 16); o.instanceMatrix.needsUpdate = true; const e = o.geometry.attributes.iL; e.clearUpdateRanges(); e.addUpdateRange(0, cnt[l]); e.needsUpdate = true; }));
     }
   }
@@ -76,21 +82,26 @@ export async function loadGarden(base, renderer, progress, start) {
   }
 
   // ---------- tiles ----------
+  const thin = [];  // thatch far from the walker is drawn with fewer straws
   const vertexMats = new Map(), away = (t, x, y) => Math.hypot(Math.max(t.box[0] - x, 0, x - t.box[1]), Math.max(t.box[2] - y, 0, y - t.box[3]));
   async function open(t) {
     t.state = 1; const dirn = `${t.name}/`, [J, bin] = await Promise.all([get(base + dirn + 'scene.json', 'json'), get(base + dirn + 'scene.bin', 'arrayBuffer')]), set = new THREE.Group(), own = [];
-    await Promise.all(Object.entries(J.materials).filter(([k]) => J.meshes[k]).map(async ([k, m]) => { let mt; if (m.vertex) { if (!vertexMats.has(k)) vertexMats.set(k, material(m, '')); mt = await vertexMats.get(k); } else { mt = await material(m, dirn); own.push(mt); } await new Promise((ok) => uploads.push(() => { const o = new THREE.Mesh(unpack(J, bin, k), mt); o.castShadow = o.receiveShadow = true; o.name = k; set.add(o); ok(); })); }));
+    await Promise.all(Object.entries(J.materials).filter(([k]) => J.meshes[k]).map(async ([k, m]) => { let mt; if (m.vertex) { if (!vertexMats.has(k)) vertexMats.set(k, material(m, '')); mt = await vertexMats.get(k); } else { mt = await material(m, dirn); own.push(mt); } await new Promise((ok) => uploads.push(() => {
+      const g = unpack(J, bin, k), add = (g) => { const o = new THREE.Mesh(g, mt); o.castShadow = o.receiveShadow = true; o.name = k; set.add(o); return o; }, B = J.meshes[k].parts;
+      if (!B) add(g); else for (const [at, n, x, y, z, r, few] of B) { const h = new THREE.BufferGeometry(); for (const [a, v] of Object.entries(g.attributes)) h.setAttribute(a, v); h.setIndex(g.index); h.setDrawRange(at, n); h.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), r); const o = add(h); if (few) thin.push({ o, n, few }); }  // blocks share one set of buffers
+      ok(); })); }));
     for (const e of J.instances) if (!wide.has(e.p)) (await group(e.p)).lists.set(t.name, list(bin, ...e.m));
     const T = I.tiles[t.name].turf; if (T?.length) { const b = await get(base + dirn + 'turf.bin', 'arrayBuffer'); for (const e of T) (await group(e.p)).lists.set(t.name + '~', list(b, e.off, e.n)); }
     const w = J.walk; t.walk = w; t.grid = new Uint16Array(bin.slice(w.off, w.off + w.nx * w.ny * 2)); t.set = set; t.own = own; scene.add(set); t.land.visible = false; if (t.far) t.far.visible = false; t.state = 2; dirty = true; if (shaded) shaded.stale = true;
   }
   function close(t) {
-    scene.remove(t.set); t.set.traverse((o) => o.geometry?.dispose()); for (const m of t.own) { for (const x of [m.map, m.normalMap, m.userData.light]) if (x) { x.dispose(); images.delete(x.userData.key); } m.dispose(); } for (const g of live) { g.lists.delete(t.name); g.lists.delete(t.name + '~'); } t.set = t.grid = null; t.land.visible = true; if (t.far) t.far.visible = true; t.state = 0; dirty = true; if (shaded) shaded.stale = true;
+    for (let i = thin.length; i--;) if (thin[i].o.parent === t.set) thin.splice(i, 1); scene.remove(t.set); t.set.traverse((o) => o.geometry?.dispose()); for (const m of t.own) { for (const x of [m.map, m.normalMap, m.userData.light]) if (x) { x.dispose(); images.delete(x.userData.key); } m.dispose(); } for (const g of live) { g.lists.delete(t.name); g.lists.delete(t.name + '~'); } t.set = t.grid = null; t.land.visible = true; if (t.far) t.far.visible = true; t.state = 0; dirty = true; if (shaded) shaded.stale = true;
   }
   /** Keep the tiles around (x, z) loaded. Resolves when those now asked for are in. A journey (go = true) keeps its goal loaded until the walker is there. */
   let goal = null; const around = (x, z, go) => { if (go) goal = [x, z]; else if (goal && Math.hypot(x - goal[0], z - goal[1]) < 8) goal = null; const y = -z, wait = []; for (const t of tiles.values()) { const d = away(t, x, y); if (t.state === 0 && d < IN) t.job = open(t); if (t.state === 1 && d < IN) wait.push(t.job); if (t.state === 2 && d > OUT && !(goal && away(t, goal[0], -goal[1]) < OUT)) close(t); } return Promise.all(wait); };
-  const water = pool(depth, I.depth, dir, small, [424, 364], [1024, 576]); scene.add(water);
+  const wet = []; for (let j = 0; j < G.ny; j += 4) for (let i = 0; i < G.nx; i += 4) if (Hz(i, j) < -.1) wet.push(new THREE.Vector3(G.x0 + i * G.g, 0, -(G.y0 + j * G.g)));
+  const water = pool(depth, I.depth, dir, small, [424, 364], [1024, 576], plain); scene.add(water);
   const floor = (x, z) => { const y = -z; for (const t of tiles.values()) { const [a, b, c, d] = t.box; if (x < a || x >= b || y < c || y >= d) continue; if (t.state !== 2) return -9; const w = t.walk, i = Math.floor((x - w.x0) / w.g), j = Math.floor((y - w.y0) / w.g); return i < 0 || j < 0 || i >= w.nx || j >= w.ny ? -9 : t.grid[j * w.nx + i] / 1000 - 10; } return -9; };
   let n = 0; const total = [...tiles.values()].filter((t) => away(t, start[0], -start[1]) < IN).length, watch = setInterval(() => { n = [...tiles.values()].filter((t) => t.state === 2).length; progress(.4 + .6 * n / total); }, 200); await around(start[0], start[1]); clearInterval(watch); clearInterval(pump);
-  return { scene, floor, around, J: { ...I, at: [0, 0], links: [], start }, tiles, cull(cam) { const c = cam.position; water.still = I.courts.some((k) => { const s = Math.sin(k.rot), o = Math.cos(k.rot), dx = c.x - k.at[0], dy = k.at[1] - c.z, u = dx * o + dy * s, v = dy * o - dx * s; return Math.abs(u) < k.box[0] && v > -k.box[1] && v < k.box[2]; }); flush(1); shade(cam); fill(cam, false); } };
+  return { scene, floor, around, J: { ...I, at: [0, 0], links: [], start }, tiles, cull(cam) { const c = cam.position; water.still = c.z > 147 || !wet.some((p) => pl[0].distanceToPoint(p) > -8 && pl[1].distanceToPoint(p) > -8) || I.courts.some((k) => { const s = Math.sin(k.rot), o = Math.cos(k.rot), dx = c.x - k.at[0], dy = k.at[1] - c.z, u = dx * o + dy * s, v = dy * o - dx * s; return Math.abs(u) < k.box[0] && v > -k.box[1] && v < k.box[2]; }); for (const { o, n, few } of thin) { const b = o.geometry.boundingSphere; o.geometry.drawRange.count = b.center.distanceTo(c) - b.radius > 14 ? few : n; } flush(1); shade(cam); fill(cam, false); } };
 }

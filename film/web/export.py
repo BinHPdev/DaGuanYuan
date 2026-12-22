@@ -103,6 +103,7 @@ def islands(tri, nv):
         m = np.minimum(l[e[:, 0]], l[e[:, 1]]); n = l.copy(); np.minimum.at(n, e[:, 0], m); np.minimum.at(n, e[:, 1], m); n = n[n]
         if (n == l).all(): return l
         l = n
+SUMMER = (('searsia_lucida_leaves', (.50, .70, .40)), ('searsia_lucida_twigs', (.50, .70, .40)), ('shrub_02', (.56, .82, .52)))  # both shrubs were scanned dry and straw-coloured
 LEAF = re.compile('lea(f|ves)|grass|fern|weed|shrub|twig|petal|haitang|ivy|needle', re.I)
 def cards(co, uv, tint, tv, tl, keep, seed, by_size=False):
     """Replace every small island (a leaf, twig or blade) by one textured quad in its own plane, with the UVs fitted to it."""
@@ -196,9 +197,9 @@ def face_out(me):
         if (q == l).all(): break
         l = q
     isl = l[f0]; cnt = np.zeros(len(me.edges), int); le = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('edge_index', le); np.add.at(cnt, le, 1); opened = np.zeros(len(l), bool); opened[l[e[cnt != 2][:, 0]]] = True; flip = np.zeros(n, bool); score = np.zeros(n); todo = np.flatnonzero(opened[isl])  # closed solids already face out
-    up = {i for i, m in enumerate(me.materials) if m.name == 'pebble'}; mi = np.empty(n, 'i4'); me.polygons.foreach_get('material_index', mi)
+    up = {i for i, m in enumerate(me.materials) if m.name in ('pebble', 'paving')}; mi = np.empty(n, 'i4'); me.polygons.foreach_get('material_index', mi)
     for i in todo:
-        if mi[i] in up: score[i] = no[i].z; continue  # cobbles crowd each other: rays mislead
+        if mi[i] in up and abs(no[i].z) > .5: score[i] = no[i].z; continue  # cobbles crowd each other, and a road under eaves sees more room below than above: rays mislead
         for sg in (1, -1):
             d = no[i] * sg; h = T.ray_cast(ce[i] + d * .004, d, 6.0); score[i] += sg * (h[3] if h[0] else 6.0) + .15 * d.z * sg
     vote = np.bincount(isl, score * ar, len(l)); flip[todo] = np.where(sm[todo], vote[isl[todo]] < 0, score[todo] < 0)
@@ -302,7 +303,7 @@ def tex(m):
             if k: im[k.replace('opacity', 'alpha')] = n.image
     if 'diff' not in im: return None
     def get(i): i = i.copy(); i.scale(1024, 1024); a = pix(i).copy(); bpy.data.images.remove(i); return a
-    d = get(im['diff']); al = get(im['alpha'])[..., :1] if 'alpha' in im else np.ones_like(d[..., :1]); on = al[..., 0] > .5; d[~on, :3] = d[on, :3].mean(0) if on.any() else .3; r = dict(map=save(np.concatenate([d[..., :3], al], 2), SHARE + m.name, 86), rough=.6, gain=1.7 if 'searsia' in m.name else 3.3 if 'leaves' in m.name else 1.25 if m.name == 'shrub_02' else 1.9 if LEAF.search(m.name) else 1.0)
+    d = get(im['diff']); al = get(im['alpha'])[..., :1] if 'alpha' in im else np.ones_like(d[..., :1]); on = al[..., 0] > .5; d[~on, :3] = d[on, :3].mean(0) if on.any() else .3; d = np.concatenate([d[..., :3] * next((c for k, c in SUMMER if k in m.name), (1, 1, 1)), d[..., 3:]], 2); r = dict(map=save(np.concatenate([d[..., :3], al], 2), SHARE + m.name, 86), rough=.6, gain=1.7 if 'searsia' in m.name else 3.3 if 'leaves' in m.name else 1.25 if m.name == 'shrub_02' else 1.9 if LEAF.search(m.name) else 1.0)
     if 'alpha' in im: r['cut'] = 1
     if 'nor' in im: r['normal'] = save(get(im['nor'])[..., :3], SHARE + m.name + '_n', 84)
     return r
