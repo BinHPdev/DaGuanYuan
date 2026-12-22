@@ -4,7 +4,7 @@ import json, math, os, re, time, bpy
 import numpy as np
 from ..lib.core import Builder, V, FILM, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin
+from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, paifang
 L = json.load(open(os.path.join(os.path.dirname(FILM), 'research', 'layout.json'))); PL = {p['id']: p for p in L['places']}
 sm = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1)); G0 = 1.0
 STREAMS = [(np.array(s['pts'], float) * [1, -1], s['width'] / 2) for s in L['water']['streams']]; POND = L['water']['pond']; HILLS = [(h['x'], -h['z'], h['r'], h['h']) for h in L['hills']]; PATHS = [np.array(p, float) * [1, -1] for p in L['paths']]
@@ -69,7 +69,7 @@ def compounds(rng):
             if abs(u % 9 - 4.5) < 4.1 and abs(v % 8 - 4) < 3.7: plants.put(c, S[int((u + 18) // 9 + 2 * ((v + 24) // 8)) % 3][0], (u, v, .14), rng.uniform(0, 6.28), rng.uniform(1.2, 1.6))
     c = K('hengwu'); kit.hall(c, X(5, 2.75), .8, 2.4, 7.4, .60, 3.2, rng, 'green', 'green', 'step', 'rolled', 2.5, over=1.2, plaq='蘅芷清芬', glass='green'); yard(c, 12, -17, 12, rng, 2.9); [kit.gallery(c, (s * 9.4, -15), (s * 9.4, 1.2), .40, rng, 1.8, 2.7, 'green', (s > 0, s < 0)) for s in (-1, 1)]; R = plants.pale_rocks(plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'))
     for _ in range(70): i = int(rng.integers(len(R))); r = rng.uniform() ** .7; a = rng.uniform(0, 6.28); z = rng.uniform(0, 5.0 * (1 - r) + .6); plants.rock_at(c, R[i], (4.8 * r * math.cos(a), -7.4 + 2.2 * r * math.sin(a), z), (math.pi / 2 + rng.normal(0, .3), rng.normal(0, .3), rng.uniform(0, 6.28)), rng.uniform(1.6, 2.6) / max(R[i].dimensions))
-    xingqin.paifang(K('paifang'), 0, rng); b = Builder('牌坊廣場'); b.box((0, 0, -.06), (25, 20, .22), mats.paving()); b.box((0, -10.1, -.02), (25.6, .4, .24), mats.stone('white')); b.build(C['paifang']); c = K('zhengdian'); xingqin.terrace(c, rng, 1.55, 11.5, -10.5, 11, 0); kit.tower(c, (0, 3.6, 0), [(17.5, 10.6, 4.3, 'full'), (14.5, 7.6, 1.45, 'attic')], rng, 1.65, 7, 3, 'warm', ('顧恩思義', 1), 3.3, pattern='step'); kit.tower(c, (0, 23, 0), [(19, 11.5, 4.6, 'full'), (16.4, 8.9, 4.2, 'full'), (13.8, 6.3, 3.9, 'full')], rng, 4.6, 5, 3, 'warm', ('大觀樓', 2), 3.4, pattern='step')
+    paifang.archway(K('paifang'), 0, rng); b = Builder('牌坊廣場'); b.box((0, 0, -.06), (25, 20, .22), mats.paving()); b.box((0, -10.1, -.02), (25.6, .4, .24), mats.stone('white')); b.build(C['paifang']); c = K('zhengdian'); xingqin.terrace(c, rng, 1.55, 11.5, -10.5, 11, 0); kit.tower(c, (0, 3.6, 0), [(17.5, 10.6, 4.3, 'full'), (14.5, 7.6, 1.45, 'attic')], rng, 1.65, 7, 3, 'warm', ('顧恩思義', 1), 3.3, pattern='step'); kit.tower(c, (0, 23, 0), [(19, 11.5, 4.6, 'full'), (16.4, 8.9, 4.2, 'full'), (13.8, 6.3, 3.9, 'full')], rng, 4.6, 5, 3, 'warm', ('大觀樓', 2), 3.4, pattern='step')
     b = Builder('樓基'); b.box((0, 23, 2.2), (22, 14.5, 4.75), mats.ashlar()); b.box((0, -4, -.1), (46, 24, .32), mats.paving()); arch.balustrade(b, [(-10.8, 30, 4.58), (-10.8, 16, 4.58), (10.8, 16, 4.58), (10.8, 30, 4.58)], rng=rng)
     for s, nm in ((1, '綴錦閣'), (-1, '含芳閣')): x = s * 21.5; b.box((x, 12, .3), (12.5, 10.5, .95), mats.ashlar()); kit.tower(c, (x, 12, 0), [(10.2, 8.2, 4.1, 'full'), (7.8, 5.8, 3.7, 'full')], rng, .8, 3, 3, 'warm', (nm, 1), 2.6, pattern='step'); kit.gallery(c, (s * 9.6, 22.5), (s * 21.5, 22.5), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4); kit.gallery(c, (s * 21.5, 22.5), (s * 21.5, 16.4), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4); kit.gallery(c, (s * 13.4, -14), (s * 13.4, 6), .30, rng, 2.0, 2.9, 'red', (s > 0, s < 0))
     b.build(c); c = K('qiushuang'); kit.hall(c, X(3, 3.2), 0, 1.6, 7, .6, 3.4, rng, 'red', 'dark', 'step', 'hipgable', 2.6, plaq='秋爽齋'); yard(c, 11, -13, 10, rng); kit.gallery(c, (-8.8, -11.5), (-8.8, 3), .4, rng, 1.8, 2.7, 'red', (False, True))
@@ -84,6 +84,18 @@ def compounds(rng):
     deck_bridge(K('fengyao'), [(-9.5, 0), (9.5, 0)], 1.35, rng, 'dark', 2.0); deck_bridge(K('zhedai'), [(-2.6, 9.5), (-2, 7), (1.6, 3.4), (.2, -3), (3.4, -7), (4.2, -9)], 1.35, rng, 'red', 1.8)
     c = K('qinfangzha'); b = Builder('閘'); arch.archbody(b, 2.4, -8, 8, 2.1, [(-4, 1.8, 1.6), (0, 1.8, 1.6), (4, 1.8, 1.6)], mats.ashlar()); b.box((0, 0, 2.12), (4.7, 16, .08), mats.paving()); [arch.balustrade(b, [(s * 2.25, -8, 2.14), (s * 2.25, 8, 2.14)], rng=rng) for s in (-1, 1)]; b.build(c)
     return C
+
+def crossings(c, rng):
+    """平石橋: a low stone bridge wherever a path meets a stream and no named bridge stands there."""
+    n = 0
+    for P in PATHS:
+        s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.arange(0, s[-1], .25); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); wet = np.flatnonzero(water(Q[:, 0], Q[:, 1]) < 1.1)
+        for j in np.split(wet, np.where(np.diff(wet) > 1)[0] + 1):
+            if len(j) < 12 or j[0] == 0 or j[-1] == len(Q) - 1: continue
+            a, b_ = Q[j[0]], Q[j[-1]]; m = (a + b_) / 2; L_ = float(np.linalg.norm(b_ - a)) + 1.4
+            if L_ > 26 or any(math.hypot(m[0] - PL[k]['x'], m[1] + PL[k]['z']) < 15 for k in WET) or math.hypot(m[0] + 102, m[1] - 74) < 16: continue
+            k = max(1, round(L_ / 5)); w = L_ / k; b = Builder('平石橋'); arch.archbody(b, 1.5, -L_ / 2, L_ / 2, G0 + .28, [(w * (i - (k - 1) / 2), w * .36, .95) for i in range(k)], mats.ashlar()); b.box((0, 0, G0 + .30), (3.1, L_ + .3, .08), mats.paving()); [arch.balustrade(b, [(q * 1.38, -L_ / 2, G0 + .32), (q * 1.38, L_ / 2, G0 + .32)], rng=rng) for q in (-1, 1)]; b.build(c, (*m, 0), math.atan2(b_[1] - a[1], b_[0] - a[0]) - math.pi / 2); n += 1
+    print('crossings', n)
 
 WET = ('qinfangting', 'ouxiang', 'dicui', 'aojing', 'fengyao', 'zhedai', 'qinfangzha')
 def greener(objs):
@@ -156,7 +168,7 @@ def build(coll, rng, near=14.0):
                 z_ = Z[e][:, 2]; k = max(2, int(abs(z_[-1] - z_[0]) / .15)); T_ = np.interp(np.linspace(0, len(e) - 1, k), np.arange(len(e)), z_)
                 for i, f in enumerate(np.linspace(0, len(e) - 1, k)):  # 石磴
                     m_ = np.array([np.interp(f, np.arange(len(e)), Q[e][:, a]) for a in (0, 1)]); sd = S[e[int(f)]]; run = .8 * (len(e) - 1) / k; r.beam((*(m_ - sd * 1.05), T_[i] - .08), (*(m_ + sd * 1.05), T_[i] - .08), run * 1.12, .20, mats.stone('grey'), bevel=.015, tint=rng.uniform())
-    r.build(c); W = Builder('園牆'); kit.garden_wall(W, (-4.5, 0), (4.5, 0), 0, rng, 3.4); W = W.build(new('_牆')); mountains(c); bpy.context.scene.render.use_simplify = True; bpy.context.scene.cycles.texture_limit_render = '1024'
+    r.build(c); crossings(c, rng); W = Builder('園牆'); kit.garden_wall(W, (-4.5, 0), (4.5, 0), 0, rng, 3.4); W = W.build(new('_牆')); mountains(c); bpy.context.scene.render.use_simplify = True; bpy.context.scene.cycles.texture_limit_render = '1024'
     for a, b_, ax in (((-180, -150), (-10, -150), 0), ((10, -150), (180, -150), 0), ((-180, 150), (180, 150), 0), ((-180, -150), (-180, 150), 1), ((180, -150), (180, 150), 1)):
         a, b_ = V(*a), V(*b_); k = int(np.linalg.norm(b_ - a) / 9)
         for i in range(k):

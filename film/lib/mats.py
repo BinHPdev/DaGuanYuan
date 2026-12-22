@@ -91,13 +91,13 @@ def lacquer(kind='red'):
 @mat
 def stone(kind='white'):
     g = G('stone_' + kind); tint = g.attr('tint')
-    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24)}[kind]
+    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24), 'jade': (.62, .60, .55)}[kind]; dirt = .85 if kind == 'jade' else 1.0  # 漢白玉: whiter, less weathered
     d = g.hsv(g.tex('concrete_floor_worn_001', 'diff', .55, True), s=.4, v=1.35); c = g.mix(.6, base, d, 'OVERLAY')
     c = g.mix(1, c, g.mix(tint, (.80, .79, .76), (1.12, 1.10, 1.05)), 'MULTIPLY')
     streak = g.ramp(g.noise(1, 7, .65, g.scale(g.co, (5.5, 5.5, .35))), .48, .72)
-    c = g.mix(g.math('MULTIPLY', streak, .55), c, (.10, .098, .082))
-    c = g.mix(g.ramp(g.noise(9, 8, .7), .60, .74, 0, .6), c, (.16, .155, .115))
-    moss = g.math('MULTIPLY', g.ramp(g.up(), .3, .9), g.ramp(g.noise(2.3, 7, .7), .58, .70)); c = g.mix(g.math('MULTIPLY', moss, .65), c, (.055, .065, .022))
+    c = g.mix(g.math('MULTIPLY', streak, .55 * dirt), c, (.10, .098, .082))
+    c = g.mix(g.ramp(g.noise(9, 8, .7), .60, .74, 0, .6 * dirt), c, (.16, .155, .115))
+    moss = g.math('MULTIPLY', g.ramp(g.up(), .3, .9), g.ramp(g.noise(2.3, 7, .7), .58, .70)); c = g.mix(g.math('MULTIPLY', moss, .65 * dirt), c, (.055, .065, .022))
     c = g.mix(g.ramp(g.ao(.2), .25, .9, .8, 0), c, (.035, .034, .026)); c, r = damp(g, c, (.72, .72, .72))
     h = g.math('ADD', g.math('MULTIPLY', g.noise(24, 8, .7), .6), g.tex('concrete_floor_worn_001', 'disp', .55))
     g.bsdf(c, r, g.bump(h, .012, .6)); return g.m
