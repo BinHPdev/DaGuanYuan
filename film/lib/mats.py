@@ -91,7 +91,7 @@ def lacquer(kind='red'):
 @mat
 def stone(kind='white'):
     g = G('stone_' + kind); tint = g.attr('tint')
-    base = {'white': (.50, .475, .425), 'grey': (.27, .262, .24)}[kind]
+    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24)}[kind]
     d = g.hsv(g.tex('concrete_floor_worn_001', 'diff', .55, True), s=.4, v=1.35); c = g.mix(.6, base, d, 'OVERLAY')
     c = g.mix(1, c, g.mix(tint, (.80, .79, .76), (1.12, 1.10, 1.05)), 'MULTIPLY')
     streak = g.ramp(g.noise(1, 7, .65, g.scale(g.co, (5.5, 5.5, .35))), .48, .72)
@@ -108,7 +108,7 @@ def ashlar():
     g = G('ashlar'); x, y, z = g.xyz(g.co)[:3]; cb = g.n('ShaderNodeCombineXYZ'); wob = g.math('MULTIPLY', g.noise(.8, 3), .03)
     g.set(cb.inputs[0], g.math('ADD', x, y)); g.set(cb.inputs[1], g.math('ADD', z, wob)); b = g.n('ShaderNodeTexBrick', offset=.5)
     g.set(b.inputs['Vector'], cb.outputs[0]); i = b.inputs; i['Scale'].default_value = 1; i['Brick Width'].default_value = .92; i['Row Height'].default_value = .36
-    i['Mortar Size'].default_value = .009; i['Mortar Smooth'].default_value = .4; i['Color1'].default_value = (.36, .34, .30, 1); i['Color2'].default_value = (.50, .475, .425, 1); i['Mortar'].default_value = (.08, .076, .06, 1)
+    i['Mortar Size'].default_value = .009; i['Mortar Smooth'].default_value = .4; i['Color1'].default_value = (.20, .19, .165, 1); i['Color2'].default_value = (.37, .35, .31, 1); i['Mortar'].default_value = (.08, .076, .06, 1)
     d = g.hsv(g.tex('concrete_floor_worn_001', 'diff', .4, True), s=.4, v=1.35); c = g.mix(.6, b.outputs[0], d, 'OVERLAY')
     streak = g.ramp(g.noise(1, 7, .65, g.scale(g.co, (4.5, 4.5, .3))), .46, .70); c = g.mix(g.math('MULTIPLY', streak, .6), c, (.085, .083, .068))
     c = g.mix(g.math('MULTIPLY', g.ramp(g.noise(1.9, 7, .7), .55, .68), .5), c, (.06, .068, .028)); c, r = damp(g, c, (.75, .75, .75), .1, 1.3)
@@ -153,7 +153,7 @@ def lotus_leaf():
     def vein(g, c):
         u, v = g.xyz(g.n('ShaderNodeUVMap').outputs[0])[:2]; k = g.math('ABSOLUTE', g.math('SUBTRACT', g.math('FRACT', g.math('MULTIPLY', u, 20)), .5))
         c = g.mix(g.math('MULTIPLY', g.ramp(k, 0, .06, 1, 0), .5), c, (.17, .22, .07)); return g.mix(g.math('MULTIPLY', g.ramp(v, .86, 1.0), g.ramp(g.noise(6, 5), .5, .65)), c, (.16, .10, .03))
-    return _leaf('lotus_leaf', (.022, .070, .020), (.060, .125, .035), (.12, .16, .085), .35, .38, vein)
+    return _leaf('lotus_leaf', (.020, .060, .016), (.055, .110, .026), (.10, .14, .07), .38, .55, vein)
 @mat
 def lotus_petal():
     g = G('lotus_petal'); v = g.xyz(g.n('ShaderNodeUVMap').outputs[0])[1]; c = g.mix(g.ramp(v, .1, 1.0), (.80, .72, .62), (.72, .20, .30))
@@ -164,5 +164,32 @@ def plain(name, r, gr, b, rough): g = G(name); g.bsdf((r, gr, b), rough); return
 @mat
 def water():
     g = G('water'); co = g.pos(); a = g.noise(1, 3, .5, g.scale(co, (.55, 1.5, 1)), 1.0); b = g.noise(1, 3, .55, g.scale(co, (3.0, 7.0, 1)), .6); calm = g.ramp(g.noise(1, 2, .5, g.scale(co, (.09, .16, 1))), .38, .62, .25, 1.0)
-    h = g.math('MULTIPLY', g.math('ADD', g.math('MULTIPLY', a, .8), g.math('MULTIPLY', b, .10)), calm)
+    h = g.math('MULTIPLY', g.math('ADD', g.math('MULTIPLY', a, .55), g.math('MULTIPLY', b, .035)), calm)
     c = g.mix(g.noise(.12, 3, co=co), (.004, .020, .016), (.010, .034, .024)); p = g.bsdf(c, .035, g.bump(h, .045, 1)); p.inputs['IOR'].default_value = 1.333; return g.m
+@mat
+def bamboo_leaf(): return _leaf('bamboo_leaf', (.030, .080, .012), (.085, .150, .026), (.09, .14, .05), .42, .40)
+@mat
+def dry_leaf(): return _leaf('dry_leaf', (.17, .115, .05), (.34, .26, .13), (.30, .24, .14), .1, .8)
+@mat
+def culm():
+    g = G('culm'); oi = g.n('ShaderNodeObjectInfo').outputs['Random']; z = g.xyz(g.co)[2]; c = g.mix(oi, (.035, .085, .016), (.085, .125, .026)); f = g.math('FRACT', g.math('MULTIPLY', z, 34 / 9.0)); c = g.mix(g.ramp(f, .84, .97, 0, .55), c, (.22, .26, .16)); c = g.mix(g.ramp(f, .975, .99), c, (.05, .045, .02)); c = g.mix(g.ramp(g.noise(5, 6), .5, .75, 0, .5), c, (.16, .16, .08)); g.bsdf(c, .34, g.bump(g.noise(20, 4), .002, .4)); return g.m
+@mat
+def moss():
+    g = G('moss'); n = g.noise(14, 8, .7); a = g.hsv(g.tex('forrest_ground_01', 'diff', .5, True), s=.7, v=.55); c = g.mix(n, (.018, .044, .006), (.075, .125, .016)); c = g.mix(g.ramp(g.noise(.7, 7, .65), .62, .74), c, a); h = g.math('ADD', g.noise(55, 6, .75), g.math('MULTIPLY', g.noise(5, 5), 1.2)); g.bsdf(c, .92, g.bump(h, .035, 1)); return g.m
+@mat
+def plaster(low=0.0):
+    """粉墙: lime wash with rain streaks from the coping and rising damp from the ground."""
+    g = G('plaster'); c = g.mix(.5, (.66, .645, .60), g.tex('painted_plaster_wall', 'diff', .45, True)); z = g.xyz(g.pos())[2]; streak = g.ramp(g.noise(1, 8, .68, g.scale(g.co, (4.2, 4.2, .28))), .50, .74); c = g.mix(g.math('MULTIPLY', streak, .55), c, (.20, .20, .175))
+    d = g.ramp(g.math('ADD', g.math('SUBTRACT', z, low), g.math('MULTIPLY', g.noise(1.1, 8, .68), -1.7)), -.75, .05, 1, 0); c = g.mix(g.math('MULTIPLY', d, .75), c, (.13, .14, .095)); c = g.mix(g.math('MULTIPLY', g.ramp(g.noise(2.6, 8, .72), .62, .70), .55), c, (.33, .29, .22)); g.bsdf(c, .88, g.bump(g.math('ADD', g.tex('painted_plaster_wall', 'disp', .45), g.math('MULTIPLY', g.noise(9, 7), .5)), .02, .8)); return g.m
+@mat
+def brick():
+    g = G('brick'); x, y, z = g.xyz(g.co)[:3]; cb = g.n('ShaderNodeCombineXYZ'); g.set(cb.inputs[0], g.math('ADD', x, y)); g.set(cb.inputs[1], z); b = g.n('ShaderNodeTexBrick', offset=.5); g.set(b.inputs['Vector'], cb.outputs[0]); i = b.inputs; i['Scale'].default_value = 1; i['Brick Width'].default_value = .29; i['Row Height'].default_value = .065; i['Mortar Size'].default_value = .0035; i['Color1'].default_value = (.075, .080, .082, 1); i['Color2'].default_value = (.14, .145, .143, 1); i['Mortar'].default_value = (.20, .195, .175, 1)
+    c = g.mix(.5, b.outputs[0], g.hsv(g.tex('brick_wall_08', 'diff', .6, True), s=.3), 'OVERLAY'); c = g.mix(g.ramp(g.noise(1.4, 8, .7), .5, .7, 0, .6), c, (.05, .055, .035)); g.bsdf(c, .85, g.bump(g.math('ADD', g.math('MULTIPLY', b.outputs[1], -1), g.math('MULTIPLY', g.noise(30, 6), .5)), .008, .9)); return g.m
+@mat
+def gauze(kind='green'):
+    """窗纱: thin translucent cloth lit faintly from inside."""
+    g = G('gauze_' + kind); c = {'green': (.045, .11, .065), 'warm': (.55, .42, .24)}[kind]; p = g.n('ShaderNodeBsdfPrincipled'); g.set(p.inputs['Base Color'], c); p.inputs['Roughness'].default_value = .8; tr = g.n('ShaderNodeBsdfTranslucent'); g.set(tr.inputs[0], c); m = g.n('ShaderNodeMixShader'); m.inputs[0].default_value = .5; e = g.n('ShaderNodeEmission'); g.set(e.inputs[0], (.62, .50, .28)); e.inputs[1].default_value = .02; a = g.n('ShaderNodeAddShader'); L = g.t.links; L.new(p.outputs[0], m.inputs[1]); L.new(tr.outputs[0], m.inputs[2]); L.new(m.outputs[0], a.inputs[0]); L.new(e.outputs[0], a.inputs[1]); L.new(a.outputs[0], g.out.inputs[0]); return g.m
+@mat
+def reed(): g = G('reed'); c = g.mix(g.attr('tint'), (.16, .115, .050), (.30, .225, .11)); g.bsdf(c, .6); return g.m
+@mat
+def pebble(): g = G('pebble'); t = g.attr('tint'); c = g.mix(g.ramp(t, 0, .5), (.055, .055, .052), (.20, .185, .155)); c = g.mix(g.ramp(t, .5, 1), c, (.30, .27, .225)); c = g.mix(g.ramp(g.noise(22, 5), .4, .7, 0, .4), c, (.10, .10, .08)); c = g.mix(g.ramp(g.noise(1.3, 6), .52, .66, 0, .6), c, (.045, .060, .020)); g.bsdf(c, .45, g.bump(g.noise(90, 4), .002, .5)); return g.m

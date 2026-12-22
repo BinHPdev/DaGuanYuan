@@ -7,10 +7,16 @@ from film.lib.core import collection
 def qinfang(a):
     """沁芳亭晨光：贴水低机位"""
     from film.world import qinfang as b, qinfang_site as site
-    eye = (25.5, -11.2, 1.45); w = collection('world'); b.build(w, np.random.default_rng(3)); site.build(w, np.random.default_rng(11), eye)
-    stage.sky('kloppenheim_03_puresky', .55, 200, (-62, 24, 3.4, (1, .86, .68), 1.2)); stage.camera(eye, (.6, .8, 3.6), 36, 24, 5.6); stage.grade((25, 160), (.46, .52, .56), .42)
-    return dict(exposure=.35)
-SHOTS = {'qinfang': qinfang}
+    eye = (29.5, -9.4, 1.5); w = collection('world'); b.build(w, np.random.default_rng(3)); site.build(w, np.random.default_rng(11), eye)
+    stage.sky('kloppenheim_03_puresky', .42, 200, (50, 23, 5.5, (1, .82, .60), 1.0)); stage.camera(eye, (1.2, 1.2, 3.5), 38, 28, 5.6); stage.grade((32, 200), (.50, .54, .56), .42)
+    return dict(exposure=.8)
+def xiaoxiang(a):
+    """潇湘馆：竹夹石子路，望正房"""
+    from film.world import xiaoxiang as x
+    eye = (float(x.path_x(-11.2)) + .10, -11.2, 1.42); w = collection('world'); x.build(w, np.random.default_rng(5), eye)
+    stage.sky('kloppenheim_03_puresky', .55, 60, (-152, 42, 5.0, (1, .88, .68), .7)); stage.camera(eye, (.0, 1.0, 2.2), 32, 11, 4.0); stage.grade((9, 60), (.40, .50, .40), .16)
+    return dict(exposure=1.25)
+SHOTS = {'qinfang': qinfang, 'xiaoxiang': xiaoxiang}
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(); p.add_argument('shot'); p.add_argument('--w', type=int, default=960); p.add_argument('--h', type=int, default=540); p.add_argument('--s', type=int, default=32); p.add_argument('--name'); p.add_argument('--border'); a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])

@@ -76,3 +76,20 @@ def lotus_bed(coll, pts, rng, dens_raised=.55):
         else: put(coll, fl[rng.integers(6)], (x, y, .012), rng.uniform(0, 6.28), rng.uniform(.8, 1.2), rng.normal(0, .015, 2))
         if rng.uniform() < .055:
             f = bl[rng.integers(4)]; r, s, t = rng.uniform(0, 6.28), rng.uniform(.9, 1.25), rng.normal(0, .06, 2); put(coll, f, (x + .1, y, 0), r, s, t); put(coll, bpy.data.objects[f['stem']], (x + .1, y, 0), r, s, t)
+
+def bamboo(name, seed, H=9.0, r=.026):
+    """One culm with nodes, drooping twigs and separate leaves."""
+    rng = np.random.default_rng(seed); b = Builder(name); cm, lf = mats.culm(), mats.bamboo_leaf(); n = 34; lean = rng.uniform(0, 6.283); k = np.linspace(0, 1, n * 4 + 1); arc = H * (.05 + .16 * rng.uniform(.6, 1.2)) * k ** 3.0; d = V(math.cos(lean), math.sin(lean), 0)
+    P = d * arc[:, None] + V(0, 0, 1) * (H * (k - .055 * k ** 6))[:, None]; j = np.arange(n * 4 + 1) % 4; R = r * (1 - .86 * k ** 1.35) * np.where(j == 0, 1.16, np.where(j == 1, .985, 1.0)); b.tube(P, R, cm, 10, np.tile([.95, .55, .45, .5], n + 1)[:n * 4 + 1].repeat(10) if False else .5)
+    LP, LD, LL, LW = [], [], [], []
+    for i in range(9, n):
+        p = P[i * 4]; t = i / n
+        for s in range(2 if t < .85 else 3):
+            a = i * 2.4 + s * 2.2 + rng.normal(0, .4); o = V(math.cos(a), math.sin(a), 0); L = (.35 + 1.15 * math.sin(math.pi * min(1, (t - .15) * 1.12))) * rng.uniform(.6, 1.1); u = np.linspace(0, 1, 8)[:, None]; q = p + o * L * u + V(0, 0, 1) * (L * (.75 * u - 1.05 * u ** 2.1)); b.tube(q, .0055 * (1 - .8 * u[:, 0]) * (1.3 - t * .6), cm, 5, .4, False)
+            for m in range(2, 8):
+                for w in range(rng.integers(3, 6)): aa = rng.uniform(0, 6.283); LP.append(q[m] + rng.normal(0, .03, 3)); LD.append(o * .55 + V(math.cos(aa), math.sin(aa), 0) * .75 - V(0, 0, rng.uniform(.25, 1.1))); LL.append(rng.uniform(.09, .17)); LW.append(rng.uniform(.013, .021))
+    P, D, L, W = map(np.array, (LP, LD, LL, LW)); v, f = _leaves(P, D, rng.normal(0, .5, (len(P), 3)) + V(0, 0, 1), L, W, rng, .18, .5); b.add(v, f, lf, np.repeat(np.clip(rng.normal(.5, .22, len(P)), 0, 1), 8), True); return b.build(bpy.data.collections.new('_' + name))
+
+def litter(name, seed, n=60, R=.5):
+    """Fallen bamboo leaves lying flat, as a patch to instance."""
+    rng = np.random.default_rng(seed); b = Builder(name); P = np.stack([rng.uniform(-R, R, n), rng.uniform(-R, R, n), rng.uniform(.004, .02, n)], 1); a = rng.uniform(0, 6.283, n); v, f = _leaves(P, np.stack([np.cos(a), np.sin(a), rng.uniform(-.03, .1, n)], 1), np.tile(V(0, 0, 1), (n, 1)), rng.uniform(.08, .15, n), rng.uniform(.011, .018, n), rng, .1, .3); b.add(v, f, mats.dry_leaf(), np.repeat(rng.uniform(0, 1, n), 8), True); return b.build(bpy.data.collections.new('_' + name))
