@@ -59,7 +59,7 @@ def wall(b, p, q, h, rng):
     for sg in (1, -1): n = V(-d[1], d[0], 0) * sg; S = roof.Slope(p + d * L / 2 - n * .42 + V(0, 0, h), d * sg, n, L / 2, .42, .30, None); roof.tiles(b, S, .20, .058, rng)
     roof.ridge(b, np.stack([p + d * L * t + V(0, 0, h + .29) for t in np.linspace(0, 1, 12)]), .15, .2, 0, 0, rng)
 
-def pebbles(b, y0, y1, half, rng):
+def pebbles(b, y0, y1, half, rng, path_x=path_x, ground=ground):
     """卵石 set close by dart throwing, each a flattened ellipsoid."""
     u, v = np.meshgrid(np.linspace(0, 2 * math.pi, 9)[:-1], np.array([.12, .5, .95, 1.4]), indexing='xy'); S = np.stack([np.cos(u) * np.sin(v), np.sin(u) * np.sin(v), np.cos(v)], -1).reshape(-1, 3); S = np.vstack([S, [0, 0, 1]]); F = [[r * 8 + j, (r + 1) * 8 + j, (r + 1) * 8 + (j + 1) % 8, r * 8 + (j + 1) % 8] for r in range(3) for j in range(8)] + [[j, (j + 1) % 8, 32, 32] for j in range(8)]; F = np.array(F)
     P = []; g = .062; ys = np.arange(y0, y1, g * .87)

@@ -28,7 +28,25 @@ def ouxiang(a):
     eye = (7.4, -20.6, 2.15); w = collection('world'); m.build(w, np.random.default_rng(9), eye)
     stage.sky('kloppenheim_03_puresky', .42, 250, (222, 18, 6.0, (1, .76, .50), 1.0)); stage.camera(eye, (-.6, 0, 2.7), 30, 18, 5.6); stage.grade((24, 160), (.58, .55, .50), .30)
     return dict(exposure=1.15)
-SHOTS = {'qinfang': qinfang, 'xiaoxiang': xiaoxiang, 'yihong': yihong, 'ouxiang': ouxiang}
+def cuizhang(a):
+    """翠嶂：白石山屏，羊肠小径入石洞"""
+    from film.world import cuizhang as m
+    eye = (-1.3, -15.5, 1.6); w = collection('world'); m.build(w, np.random.default_rng(12), eye)
+    stage.sky('kloppenheim_03_puresky', .6, 80, (-52, 38, 5.0, (1, .89, .72), .8)); stage.camera(eye, (1.1, 0, 3.15), 26, 13, 5.0); stage.grade((15, 60), (.50, .56, .50), .20)
+    return dict(exposure=.8)
+def zhengmen(a):
+    """大观园正门：五间本色木构，中门洞开见翠嶂"""
+    from film.world import zhengmen as m
+    eye = (-6.0, -15.2, 1.35); w = collection('world'); m.build(w, np.random.default_rng(14), eye)
+    stage.sky('kloppenheim_03_puresky', .5, 150, (-112, 24, 5.2, (1, .85, .66), .8)); stage.camera(eye, (.9, 0, 3.55), 25, 16, 5.6); stage.grade((26, 110), (.54, .57, .57), .30)
+    return dict(exposure=.75)
+def daoxiang(a):
+    """稻香村：菜畦漫然无际，杏花如喷火蒸霞"""
+    from film.world import daoxiang as m
+    eye = (-.9, -26.5, 3.1); w = collection('world'); m.build(w, np.random.default_rng(16), eye)
+    stage.sky('kloppenheim_03_puresky', .5, 210, (208, 24, 5.4, (1, .84, .62), .9)); stage.camera(eye, (.5, 4, 3.0), 29, 24, 5.6); stage.grade((34, 130), (.62, .58, .55), .32)
+    return dict(exposure=.75)
+SHOTS = {f.__name__: f for f in (qinfang, xiaoxiang, yihong, ouxiang, cuizhang, zhengmen, daoxiang)}
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(); p.add_argument('shot'); p.add_argument('--w', type=int, default=960); p.add_argument('--h', type=int, default=540); p.add_argument('--s', type=int, default=32); p.add_argument('--name'); p.add_argument('--border'); a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])

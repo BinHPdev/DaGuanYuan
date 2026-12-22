@@ -78,7 +78,7 @@ def tile(kind='grey'):
 
 @mat
 def lacquer(kind='red'):
-    col = {'red': ((.175, .011, .007), (.085, .008, .006)), 'green': ((.030, .085, .058), (.014, .043, .033)), 'dark': ((.050, .022, .014), (.022, .011, .008)), 'gold': ((.55, .33, .09), (.28, .15, .04))}[kind]
+    col = {'red': ((.175, .011, .007), (.085, .008, .006)), 'green': ((.030, .085, .058), (.014, .043, .033)), 'dark': ((.050, .022, .014), (.022, .011, .008)), 'gold': ((.55, .33, .09), (.28, .15, .04)), 'wood': ((.215, .120, .056), (.110, .060, .030)), 'raw': ((.150, .115, .078), (.075, .058, .042))}[kind]
     g = G('lacquer_' + kind); n = g.noise(2.2, 8, .65)
     base = g.mix(g.ramp(n, .3, .7), *col); worn = g.ramp(g.tex('wood_peeling_paint_weathered', 'rough', .9), .52, .80)
     base = g.mix(g.math('MULTIPLY', worn, .22), base, g.hsv(base, s=.8, v=1.4))
@@ -215,3 +215,36 @@ def plume_white(): return plain('crane_white', .72, .71, .67, .75)
 def moss_dark():
     """苍苔 over trodden earth: patchy, never a lawn."""
     g = G('moss_dark'); a = g.hsv(g.tex('forrest_ground_01', 'diff', .45, True), s=.75, v=.75); c = g.mix(g.noise(11, 8, .7), (.014, .026, .008), (.050, .070, .018)); c = g.mix(g.ramp(g.noise(.8, 8, .7), .44, .60), c, a); h = g.math('ADD', g.noise(50, 6, .75), g.math('MULTIPLY', g.noise(5, 5), 1.5)); g.bsdf(c, .93, g.bump(h, .035, 1)); return g.m
+@mat
+def xinghua(): return _leaf('xinghua', (.86, .54, .52), (.66, .10, .11), (.84, .55, .54), .40, .6)
+@mat
+def rubble():
+    """虎皮石: irregular ochre, brown and grey stones in raised lime joints."""
+    g = G('rubble'); w = g.n('ShaderNodeVectorMath', operation='ADD'); nz = g.n('ShaderNodeTexNoise'); g.set(nz.inputs['Vector'], g.scale(g.co, 2.5)); g.set(w.inputs[0], g.scale(g.co, 4.2)); g.set(w.inputs[1], g.scale(nz.outputs[1], .5)); a = g.n('ShaderNodeTexVoronoi'); e = g.n('ShaderNodeTexVoronoi', feature='DISTANCE_TO_EDGE')
+    for v in (a, e): g.set(v.inputs['Vector'], w.outputs[0]); v.inputs['Scale'].default_value = 1
+    r = g.xyz(a.outputs['Color']); c = g.mix(g.ramp(r[0], .2, .8), (.22, .155, .088), (.165, .155, .135)); c = g.mix(g.ramp(r[1], .55, .75), c, (.17, .095, .055)); c = g.mix(g.ramp(r[2], .7, .9), c, (.27, .235, .17)); c = g.mix(.7, c, g.hsv(g.tex('rock_face_03', 'diff', .9, True), s=.5, v=1.7), 'OVERLAY'); j = g.ramp(e.outputs[0], .02, .06, 1, 0); c = g.mix(j, c, (.19, .18, .15)); c = g.mix(g.ramp(g.noise(1.6, 8, .7), .56, .72, 0, .6), c, (.055, .062, .028))
+    h = g.math('ADD', g.math('MULTIPLY', g.ramp(e.outputs[0], .03, .22), 1.3), g.math('MULTIPLY', g.tex('rock_face_03', 'disp', .9), .5)); g.bsdf(c, .82, g.bump(h, .035, 1)); return g.m
+@mat
+def mud():
+    """黄泥墙: rammed clay with chopped straw, cracks and rain wash."""
+    g = G('mud'); c = g.mix(g.noise(1.3, 8, .65), (.30, .200, .098), (.43, .310, .168)); f = g.noise(1, 3, .5, g.scale(g.co, (60, 60, 14))); c = g.mix(g.ramp(f, .64, .70, 0, .55), c, (.55, .43, .24)); c = g.mix(g.math('MULTIPLY', g.ramp(g.noise(1, 7, .65, g.scale(g.co, (4, 4, .3))), .5, .74), .6), c, (.17, .115, .062))
+    v = g.n('ShaderNodeTexVoronoi', feature='DISTANCE_TO_EDGE'); g.set(v.inputs['Vector'], g.co); v.inputs['Scale'].default_value = 3.2; k = g.math('MULTIPLY', g.ramp(v.outputs[0], .0, .016, 1, 0), g.ramp(g.noise(1.1, 4), .5, .62)); c = g.mix(g.math('MULTIPLY', k, .75), c, (.08, .055, .032)); z = g.xyz(g.pos())[2]; h = g.math('SUBTRACT', g.math('ADD', g.math('MULTIPLY', g.noise(5, 9, .7), 1.6), g.math('MULTIPLY', g.noise(45, 5), .4)), k); g.bsdf(c, .95, g.bump(h, .035, 1)); return g.m
+@mat
+def thatch(): g = G('thatch'); c = g.mix(g.attr('tint'), (.13, .098, .058), (.40, .30, .155)); c = g.mix(g.ramp(g.noise(.9, 7, .7), .46, .70, 0, .75), c, (.115, .105, .082)); c = g.mix(g.ramp(g.noise(2.1, 6, .7), .60, .72, 0, .6), c, (.05, .065, .02)); g.bsdf(c, .85); return g.m
+@mat
+def soil(): g = G('soil'); a = g.hsv(g.tex('forrest_ground_01', 'diff', .5, True), s=.8, v=.55); c = g.mix(g.noise(3, 8, .7), (.062, .040, .024), (.150, .102, .062)); c = g.mix(.3, c, a); h = g.math('ADD', g.noise(14, 9, .75), g.math('MULTIPLY', g.noise(45, 6), .4)); g.bsdf(c, .95, g.bump(h, .06, 1)); return g.m
+@mat
+def cabbage(): return _leaf('cabbage', (.055, .125, .030), (.150, .235, .070), (.20, .27, .12), .35, .42)
+@mat
+def rape_flower(): return _leaf('rape_flower', (.72, .50, .015), (.85, .66, .04), (.7, .55, .05), .4, .55)
+@mat
+def ivy(): return _leaf('ivy', (.020, .055, .012), (.070, .125, .026), (.10, .14, .06), .30, .40)
+@mat
+def paper(): g = G('paper'); c = g.mix(g.noise(3, 6), (.60, .53, .40), (.72, .66, .53)); g.bsdf(c, .9); return g.m
+@mat
+def cloth(): g = G('cloth'); c = g.mix(g.noise(2, 6), (.030, .060, .105), (.050, .095, .155)); g.bsdf(c, .85, g.bump(g.noise(60, 3), .002, .5)); return g.m
+
+def pale(m, moss=.8, white=.6):
+    """白石苔斑 variant of a scanned rock material: bleached, with moss where it faces up."""
+    m = m.copy(); g = object.__new__(G); g.m, g.t = m, m.node_tree; p = next(n for n in g.t.nodes if n.type == 'BSDF_PRINCIPLED'); s = p.inputs['Base Color']; c = s.links[0].from_socket if s.links else tuple(s.default_value)[:3]
+    co = g.pos(); d = g.hsv(c, s=.35, v=1.6); d = g.mix(white * .5, d, (.36, .355, .32)); d = g.mix(g.math('MULTIPLY', g.ramp(g.noise(1, 7, .65, g.scale(co, (2.6, 2.6, .28))), .48, .68), .6), d, (.10, .10, .082)); d = g.mix(g.ramp(g.noise(.9, 8, .7, co), .5, .72, 0, .6), d, (.17, .165, .14)); d = g.mix(g.ramp(g.ao(.8), .2, .85, .75, 0), d, (.055, .055, .042)); k = g.math('MULTIPLY', g.ramp(g.up(), .0, .6), g.ramp(g.noise(.8, 8, .7, co), .38, .54)); d = g.mix(g.math('MULTIPLY', k, moss), d, g.mix(g.noise(12, 5, co=co), (.028, .048, .010), (.085, .115, .028))); g.t.links.new(d, s); return m

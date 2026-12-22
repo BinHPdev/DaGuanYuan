@@ -72,7 +72,7 @@ def frieze(b, p, q, top, kind='green', drop=.30, paint=True):
     arch.lattice(b, at(.12, 0)[:2], at(L - .12, 0)[:2], top - .33 - drop, top - .33, kind, .15); z = top - .33 - drop
     for e, s in ((.12, 1), (L - .12, -1)):
         for k in range(3): b.beam(at(e, z - .03 - k * .10), at(e + s * (.42 - k * .13), z - .03 - k * .10), .04, .04, g)
-        b.beam(at(e, z - .34), at(e + s * .44, z - .02), .04, .045, mats.lacquer('gold'))
+        b.beam(at(e, z - .34), at(e + s * .44, z - .02), .04, .045, mats.lacquer('gold' if paint else kind))
 
 def cage(coll, loc, seed=0, s=1.0):
     """鸟笼 hung from a beam at loc (the hook)."""
@@ -145,3 +145,40 @@ def bamboo_bridge(coll, pts, z, rng, w=1.35, depth=1.6):
         for o in (-w / 2, w / 2):
             for h, r in ((.48, .026), (.88, .034)): pole(at(-.05, o, z + h), at(L + .05, o, z + h), r)
     return b.build(coll)
+
+def text(coll, s, loc, size, mat, rot=(math.pi / 2, 0, 0), font='Libian', vertical=False, gap=1.12, extrude=.006):
+    import bpy, glob
+    f = glob.glob('/System/Library/AssetsV2/com_apple_MobileAsset_Font8/*/AssetData/%s.ttc' % font); from mathutils import Euler, Vector; R = Euler(rot).to_matrix(); n = len(s)
+    for i, ch in enumerate(s):
+        c = bpy.data.curves.new('字_' + ch, 'FONT'); c.body = ch; c.size = size; c.extrude = extrude; c.align_x = 'CENTER'; c.align_y = 'CENTER'; c.materials.append(mat)
+        if f: c.font = bpy.data.fonts.load(f[0], check_existing=True)
+        k = ((n - 1) / 2 - i) * size * gap; o = bpy.data.objects.new(c.name, c); o.rotation_euler = rot; o.location = Vector(loc) + R @ Vector((0, k, 0) if vertical else (k, 0, 0)); o.visible_shadow = False; coll.objects.link(o)
+
+def garden_wall(b, p, q, z, rng, h=3.3, dado=1.25):
+    """雪白粉牆，下面虎皮石 with a small tiled coping. p, q: (x, y); z: ground level of this stretch."""
+    p, q = V(*p, z), V(*q, z); L = np.linalg.norm(q - p); d = (q - p) / L; up = lambda t: V(0, 0, t); b.beam(p + up(dado / 2 - .3), q + up(dado / 2 - .3), .62, dado + .6, mats.rubble(), bevel=.03); b.beam(p + up(dado + .03), q + up(dado + .03), .56, .09, mats.stone('grey'), bevel=.015); b.beam(p + up((h + dado) / 2), q + up((h + dado) / 2), .42, h - dado, mats.plaster(z + dado))
+    b.beam(p + up(h - .06), q + up(h - .06), .54, .10, mats.tile(), bevel=.01); b.beam(p + up(h + .02), q + up(h + .02), .64, .07, mats.tile(), bevel=.01)
+    for sg in (1, -1): n = V(-d[1], d[0], 0) * sg; roof.tiles(b, roof.Slope(p + d * L / 2 - n * .50 + up(h + .06), d * sg, n, L / 2, .50, .34, None), .20, .058, rng)
+    roof.ridge(b, np.stack([p + d * L * t + up(h + .38) for t in np.linspace(0, 1, 12)]), .16, .22, 0, 0, rng)
+
+def scrollwork(b, x0, x1, y, z, h, m):
+    """西番草: a running acanthus scroll in relief on a face looking to -y."""
+    n = max(2, round((x1 - x0) / (h * 1.5))); w = (x1 - x0) / n
+    t = np.linspace(0, 1, n * 12 + 1); b.tube(np.stack([x0 + (x1 - x0) * t, np.full(len(t), y), z + h * .30 * np.sin(t * n * np.pi)], 1), .017, m, 6, .6)
+    for i in range(n):
+        s = 1 if i % 2 == 0 else -1; c = V(x0 + w * (i + .5), y, z + s * h * .02); a = np.linspace(0, 4.6, 16); r = h * .27 * np.exp(-a * .30); b.tube(np.stack([c[0] + r * np.sin(a), np.full(16, y), c[2] - s * r * np.cos(a) * -1], 1), np.linspace(.017, .026, 16), m, 6, .6)
+        for k in range(5): q = -1.0 + k * .5; e = c + V(math.sin(q) * h * .30, 0, s * math.cos(q) * h * .30); b.tube([c + (e - c) * .75, c + (e - c) * 1.1, c + (e - c) * 1.4], [.012, .026, .004], m, 6, .6)
+
+def thatched(b, L, D, rise, z, rng, thick=.24, dens=850, centre=(0, 0)):
+    """Straw roof: a thick bed plus individually laid straws, long side along x."""
+    m = mats.thatch(); run = D / 2; cx, cy = centre
+    def S(x, t, sg): zz = rise * (1 - (1 - t) ** 1.18) + .05 * np.sin(x * 1.3) * (1 - t); return np.stack([cx + x, cy + sg * -run * (1 - t), z + zz], -1)
+    for sg in (1, -1):
+        X, T = np.meshgrid(np.linspace(-L / 2 + .05, L / 2 - .05, 24), np.linspace(.03, 1, 14), indexing='ij'); P = S(X, T, sg); b.grid(P + V(0, 0, thick * .72), m, .15); b.grid(P, m, .05); e = np.stack([P[:, 0], P[:, 0] + V(0, 0, thick * .72)], 0); b.grid(e, m, .1)
+        for k in (0, -1): b.grid(np.stack([P[k], P[k] + V(0, 0, thick * .72)], 0), m, .1)
+        n = int(L * math.hypot(run, rise) * dens); x = rng.uniform(-L / 2, L / 2, n); t = np.round(rng.uniform(0, 1, n) * 13) / 13 + rng.normal(0, .012, n); t = np.clip(t, .0, 1.0); p = S(x, t, sg); d = S(x, t - .02, sg) - p; d = unit(d) + rng.normal(0, .07, (n, 3)) + V(0, 0, .03); q = p + V(0, 0, thick) * rng.uniform(.55, 1.0, n)[:, None] - unit(d) * .16; from .plants import _leaves; v, f = _leaves(q, d, np.tile(V(0, 0, 1), (n, 1)), rng.uniform(.30, .52, n), rng.uniform(.007, .013, n), rng, .1, .5); b.add(v, f, m, np.repeat(np.clip(rng.normal(.5, .25, n), 0, 1), 8))
+        n = int(L * 420); x = rng.uniform(-L / 2, L / 2, n); p = S(x, np.zeros(n) + .02, sg) + V(0, 0, thick) * rng.uniform(0, .9, n)[:, None]; d = np.stack([rng.normal(0, .08, n), np.full(n, -sg * .75), rng.uniform(-.75, -.35, n)], 1); v, f = _leaves(p, d, np.tile(V(0, 0, 1), (n, 1)), rng.uniform(.10, .26, n), rng.uniform(.006, .012, n), rng, .1, .5); b.add(v, f, m, np.repeat(np.clip(rng.normal(.42, .2, n), 0, 1), 8))
+    n = int(L * 500); x = rng.uniform(-L / 2, L / 2, n); sg = rng.choice([-1, 1], n); p = np.stack([cx + x, cy - sg * .30, np.full(n, z + rise + thick * .85) + rng.uniform(-.02, .08, n)], 1); from .plants import _leaves; v, f = _leaves(p, np.stack([rng.normal(0, .15, n), sg * 1.0, rng.uniform(-.1, .25, n)], 1), np.tile(V(0, 0, 1), (n, 1)), rng.uniform(.45, .7, n), rng.uniform(.007, .013, n), rng, .1, .5); b.add(v, f, m, np.repeat(np.clip(rng.normal(.55, .22, n), 0, 1), 8))
+    if L > 3:
+        for sg in (-1, 1): b.beam((cx - L / 2 + .1, cy + sg * .26, z + rise + thick + .02), (cx + L / 2 - .1, cy + sg * .26, z + rise + thick + .02), .05, .05, mats.cane(), bevel=.02)
+        for i in range(int(L / .9)): x = cx - L / 2 + .5 + i * .9; [b.tube([(x + s * .10, cy - s * .38, z + rise + thick - .10), (x, cy, z + rise + thick + .13), (x - s * .10, cy + s * .38, z + rise + thick - .10)], .022, mats.cane(), 7, .3) for s in (-1, 1)]

@@ -101,20 +101,20 @@ def _grow(b, m, rng, p, d, L, r, bend, seg=8, n=12, jit=.06, taper=.62, flare=Fa
     if flare: R[0] *= 1.7; R[1] *= 1.2
     b.tube(P, R, m, seg, .5, True, .05 if seg > 7 else 0, rng); return P, R
 
-def haitang(name, seed, H=6.6, twigs=9):
+def haitang(name, seed, H=6.6, twigs=9, flower=None, per=78, leafy=.22, rise=1.0):
     """西府海棠：「其勢若傘，絲垂翠縷，葩吐丹砂」— spreading crown, drooping twigs, clusters from red bud to pale open flower."""
     rng = np.random.default_rng(seed); b = Builder(name); bk = mats.bark(); T, R = _grow(b, bk, rng, V(0, 0, -.3), V(.08, .03, 1), H * .27, H * .030, V(.3, .1, 0), 14, flare=True); tw = []
     for i in range(7):
-        a = i * 2 * math.pi / 7 + rng.uniform(-.3, .3); o = V(math.cos(a), math.sin(a), 0); q, r = _grow(b, bk, rng, T[int(rng.integers(8, 13))], unit(o + V(0, 0, rng.uniform(.75, 1.25))), H * rng.uniform(.44, .54), H * .015, o * .9 - V(0, 0, .75), 9)
+        a = i * 2 * math.pi / 7 + rng.uniform(-.3, .3); o = V(math.cos(a), math.sin(a), 0); q, r = _grow(b, bk, rng, T[int(rng.integers(8, 13))], unit(o + V(0, 0, rng.uniform(.75, 1.25) * rise)), H * rng.uniform(.44, .54), H * .015, o * .9 - V(0, 0, .75), 9)
         for _ in range(11):
             j = int(rng.integers(2, 13)); a2 = a + rng.normal(0, .95); o2 = V(math.cos(a2), math.sin(a2), 0); q2, r2 = _grow(b, bk, rng, q[j], unit(o2 + V(0, 0, rng.uniform(.3, 1.5))), H * rng.uniform(.17, .30), r[j] * .55, o2 * .6 - V(0, 0, .9), 6)
             for _ in range(twigs): j2 = int(rng.integers(3, 13)); a3 = a2 + rng.normal(0, 1.1); o3 = V(math.cos(a3), math.sin(a3), 0); q3, _ = _grow(b, bk, rng, q2[j2], unit(o3 + V(0, 0, rng.uniform(-.1, .9))), H * rng.uniform(.07, .15), .006, o3 * .2 - V(0, 0, 2.6), 4, 8); tw.append(q3)
-    tw = np.array(tw); N = len(tw); k = 78; i = np.repeat(np.arange(N), k); f = rng.uniform(1.5, 7.95, N * k); i0 = f.astype(int); w = (f - i0)[:, None]; C = tw[i, i0] * (1 - w) + tw[i, i0 + 1] * w; C = C + rng.normal(0, .035, C.shape) - V(0, 0, 1) * rng.uniform(.01, .07, len(C))[:, None]; keep = rng.uniform(size=len(C)) < np.repeat(rng.uniform(.45, 1, N), k); C = C[keep]; n = len(C)
+    tw = np.array(tw); N = len(tw); k = per; i = np.repeat(np.arange(N), k); f = rng.uniform(1.5, 7.95, N * k); i0 = f.astype(int); w = (f - i0)[:, None]; C = tw[i, i0] * (1 - w) + tw[i, i0 + 1] * w; C = C + rng.normal(0, .035, C.shape) - V(0, 0, 1) * rng.uniform(.01, .07, len(C))[:, None]; keep = rng.uniform(size=len(C)) < np.repeat(rng.uniform(.45, 1, N), k); C = C[keep]; n = len(C)
     ax = unit(rng.normal(0, .8, (n, 3)) + V(0, 0, -.25)); u = unit(np.cross(ax, rng.normal(0, 1, (n, 3)))); v = np.cross(ax, u); age = np.clip(rng.beta(1.6, 1.8, n), 0, 1); op = .25 + 1.05 * age; S = rng.uniform(.021, .030, n) * (.55 + .45 * age); VV, tt = [], []
     for j in range(5):
         a = 2 * math.pi * j / 5; D = np.cos(a) * u + np.sin(a) * v; E = -np.sin(a) * u + np.cos(a) * v; d = D * np.sin(op)[:, None] + ax * np.cos(op)[:, None]; s = S[:, None]; VV.append(np.stack([C, C + d * s * .62 + E * s * .46 + ax * s * .10, C + d * s, C + d * s * .62 - E * s * .46 + ax * s * .10], 1)); tt.append(np.repeat(1 - age, 4))
-    P = np.concatenate(VV).reshape(-1, 3); b.add(P, np.arange(len(P)).reshape(-1, 4), mats.haitang(), np.concatenate(tt), True)
-    m = int(n * .22); q = C[rng.integers(0, n, m)] + rng.normal(0, .045, (m, 3)); v_, f_ = _leaves(q, rng.normal(0, 1, (m, 3)) - V(0, 0, .5), rng.normal(0, .5, (m, 3)) + V(0, 0, 1), rng.uniform(.045, .08, m), rng.uniform(.022, .036, m), rng, .15, .6); b.add(v_, f_, mats.tree_leaf(), np.repeat(rng.uniform(.4, 1, m), 8), True); return b.build(bpy.data.collections.new('_' + name))
+    P = np.concatenate(VV).reshape(-1, 3); b.add(P, np.arange(len(P)).reshape(-1, 4), flower or mats.haitang(), np.concatenate(tt), True)
+    m = int(n * leafy); q = C[rng.integers(0, n, m)] + rng.normal(0, .045, (m, 3)); v_, f_ = _leaves(q, rng.normal(0, 1, (m, 3)) - V(0, 0, .5), rng.normal(0, .5, (m, 3)) + V(0, 0, 1), rng.uniform(.045, .08, m), rng.uniform(.022, .036, m), rng, .15, .6); b.add(v_, f_, mats.tree_leaf(), np.repeat(rng.uniform(.4, 1, m), 8), True); return b.build(bpy.data.collections.new('_' + name))
 
 def banana(name, seed, H=2.3):
     """芭蕉: sheathed stem, arching paddle leaves torn along the side veins."""
@@ -149,3 +149,48 @@ def crane(coll, loc, rot=0.0, pose='preen', s=1.0):
     for sg in (-1, 1): b.tube([(-.02, sg * .05, .74), (.00, sg * .06, .55), (-.035, sg * .06, .40), (0, sg * .06, .02)], [.026, .013, .015, .009], k, 8); [b.tube([(0, sg * .06, .02), (.10 * math.cos(q), sg * .06 + .10 * math.sin(q), .005)], [.009, .004], k, 5) for q in (-.5, 0, .5, 3.1)]
     N = [(.28, 0, .90), (.42, 0, 1.02), (.45, 0, 1.18), (.38, 0, 1.32), (.38, 0, 1.44), (.45, 0, 1.51)] if pose == 'alert' else [(.28, 0, .90), (.43, .02, 1.00), (.47, .06, 1.15), (.38, .12, 1.27), (.24, .17, 1.24), (.13, .17, 1.12)]
     t = np.linspace(0, 5, 26); N = np.stack([np.interp(t, range(6), [p[i] for p in N]) for i in range(3)], 1); N[1:-1] = (N[:-2] + N[1:-1] * 2 + N[2:]) / 4; r = np.interp(t, [0, .6, 2, 4.4, 4.8, 5], [.075, .048, .030, .026, .036, .022]); b.tube(N[:9], r[:9], w, 12); b.tube(N[8:23], r[8:23], k, 12); b.tube(N[22:], r[22:], w, 12); d = unit(N[-1] - N[-4]); b.tube([N[-1], N[-1] + d * .07, N[-1] + d * .17], [.016, .010, .002], mats.plain('beak', .20, .19, .13, .5), 8); b.lathe(N[-2] + V(0, 0, .022), [(.022, 0), (.018, .010), (.004, .014)], rd, 10); o = b.build(coll, loc, rot); o.scale = (s, s, s); return o
+
+_pale = {}
+def pale_rocks(srcs, moss=.8, white=.6):
+    out = []
+    for o in srcs:
+        if (o.name, moss) not in _pale:
+            d = o.data.copy()
+            for i, m in enumerate(d.materials):
+                if m: d.materials[i] = _pale.setdefault((m.name, moss, white), None) or _pale.__setitem__((m.name, moss, white), mats.pale(m, moss, white)) or _pale[(m.name, moss, white)]
+            _pale[(o.name, moss)] = bpy.data.objects.new('白石_' + o.name, d)
+        out.append(_pale[(o.name, moss)])
+    return out
+
+def rock_at(coll, src, centre, rot, s):
+    """Place a rock by the centre of its bounding box, so tilted pieces stay where they are put."""
+    from mathutils import Euler, Vector
+    bb = np.array([v[:] for v in src.bound_box]); c = Vector((bb.min(0) + bb.max(0)) / 2); R = Euler(rot).to_matrix(); o = bpy.data.objects.new(src.name, src.data); o.rotation_euler = rot; o.scale = (s, s, s); o.location = Vector(centre) - R @ (c * s); coll.objects.link(o); return o
+
+def cabbage(name, seed, R=.20):
+    rng = np.random.default_rng(seed); b = Builder(name)
+    for li in range(15):
+        a = li * 2.4 + rng.normal(0, .15); k = li / 14; L = R * (1.15 - .55 * k); el0 = .25 + 1.0 * k; u, v = np.meshgrid(np.linspace(-1, 1, 7), np.linspace(0, 1, 7)); w = L * .62 * np.sin(np.pi * (v * .84 + .10)) ** .7; th = el0 + (.5 * k - .35) * v * 1.4; y = np.cos(th) * v * L; z = np.sin(th) * v * L + .22 * w * u ** 2 * 1.4 + .012 * np.sin(u * 7 + li) * v; x = u * w; b.grid(np.stack([x * -math.sin(a) + y * math.cos(a), x * math.cos(a) + y * math.sin(a), z + .015], -1), mats.cabbage(), np.clip(.25 + .6 * k + rng.normal(0, .08), 0, 1))
+    return b.build(bpy.data.collections.new('_' + name))
+
+def rape(name, seed, H=.95):
+    """菜花: leafy stems topped with yellow racemes."""
+    rng = np.random.default_rng(seed); b = Builder(name); LP, LD, FP = [], [], []
+    for _ in range(7):
+        a = rng.uniform(0, 6.283); o = V(math.cos(a), math.sin(a), 0); h = H * rng.uniform(.7, 1.1); u = np.linspace(0, 1, 7); p = V(*rng.normal(0, .05, 2), 0); q = p + V(0, 0, 1) * (h * u)[:, None] + o * (.16 * u ** 1.6)[:, None]; b.tube(q, .006 * (1 - .5 * u), mats.cabbage(), 5, .5, False)
+        for j in range(1, 5): aa = rng.uniform(0, 6.283); LP += [q[j]] * 2; LD += [V(math.cos(aa), math.sin(aa), .5), V(-math.cos(aa), -math.sin(aa), .3)]
+        m = 34; t = rng.uniform(0, 1, m); aa = rng.uniform(0, 6.283, m); r = .045 * (1.1 - t); FP.append(q[-1] + V(0, 0, 1) * (t * .16 - .08)[:, None] + np.stack([np.cos(aa) * r, np.sin(aa) * r, 0 * r], 1))
+    P, D = np.array(LP), np.array(LD); v, f = _leaves(P, D, np.tile(V(0, 0, 1), (len(P), 1)), rng.uniform(.12, .24, len(P)), rng.uniform(.04, .07, len(P)), rng, .15, .3); b.add(v, f, mats.cabbage(), np.repeat(rng.uniform(0, .7, len(P)), 8), True)
+    C = np.concatenate(FP); n = len(C); ax = unit(rng.normal(0, .6, (n, 3)) + V(0, 0, .6)); u = unit(np.cross(ax, rng.normal(0, 1, (n, 3)))); w = np.cross(ax, u); Q = np.stack([C + u * .013, C + w * .013, C - u * .013, C - w * .013], 1).reshape(-1, 3); Q2 = np.stack([C + (u + w) * .006, C + (w - u) * .006, C - (u + w) * .006, C + (u - w) * .006], 1); b.add(Q, np.arange(4 * n).reshape(-1, 4), mats.rape_flower(), np.repeat(rng.uniform(0, 1, n), 4)); return b.build(bpy.data.collections.new('_' + name))
+
+def tuft(name, seed, n=26, H=.32, R=.035, w=.006, mat=None):
+    """韭 / 稻秧: a tuft of narrow arching blades."""
+    rng = np.random.default_rng(seed); a = rng.uniform(0, 6.283, n); o = np.stack([np.cos(a), np.sin(a), 0 * a], 1); b = Builder(name); v, f = _leaves(o * R * rng.uniform(0, 1, n)[:, None], o * rng.uniform(.08, .5, n)[:, None] + V(0, 0, 1), o, H * rng.uniform(.7, 1.1, n), np.full(n, w * 1.6), rng, .15, .3); b.add(v, f, mat or mats.cabbage(), np.repeat(rng.uniform(0, .8, n), 8), True); return b.build(bpy.data.collections.new('_' + name))
+
+def goose(coll, loc, rot=0.0, s=1.0, swim=False):
+    b = Builder('鹅'); w, o = mats.plume_white(), mats.plain('goose_orange', .62, .22, .03, .5); u = np.linspace(0, 1, 13); z0 = .10 if swim else .30; b.tube(np.stack([-.30 + .52 * u, 0 * u, z0 + .06 - .03 * np.sin(u * 3.1) + .07 * (1 - u) ** 4], 1), .125 * np.sin(np.pi * np.clip(u * .88 + .08, 0, 1)) ** .7, w, 16)
+    for sg in (-1, 1):
+        for r in range(4):
+            for c in range(5): x = .10 - c * .07; b.tube([(x, sg * (.07 + r * .014), z0 + .14 - r * .035), (x - .05, sg * (.082 + r * .014), z0 + .135 - r * .035), (x - .12, sg * (.075 + r * .01), z0 + .13 - r * .035)], [.012, .021, .003], w, 6)
+        if not swim: b.tube([(0, sg * .05, z0), (.0, sg * .055, .02), (.07, sg * .06, .008)], [.014, .011, .012], o, 6)
+    t = np.linspace(0, 1, 10); N = np.stack([.18 + .10 * np.sin(t * 3.0), 0 * t, z0 + .08 + .40 * t], 1); b.tube(N, np.interp(t, [0, .3, .85, 1], [.07, .036, .030, .034]), w, 12); h = N[-1]; b.tube([h - V(.02, 0, 0), h + V(.03, 0, .01), h + V(.07, 0, 0)], [.032, .040, .024], w, 10); b.tube([h + V(.06, 0, 0), h + V(.10, 0, -.005), h + V(.145, 0, -.012)], [.024, .018, .008], o, 8); ob = b.build(coll, loc, rot); ob.scale = (s, s, s); return ob
