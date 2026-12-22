@@ -1,7 +1,25 @@
 """Can a walker get from the start of each exported place to each of its ways out? Usage: python3 film/web/reach.py [place ...]"""
 import json, os, sys, numpy as np
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../web/public/film'); bad = 0
-for n in sys.argv[1:] or sorted(os.listdir(D)):
+
+def garden():
+    """All tiles as one floor: which sights can be reached on foot from the main gate?"""
+    from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import connected_components
+    I = json.load(open(f'{D}/yuan/index.json')); g = None
+    for t in I['tiles']:
+        w = json.load(open(f'{D}/yuan/{t}/scene.json'))['walk']
+        if g is None: g = w['g']; A = np.full((int(362 / g), int(422 / g)), -10.)
+        with open(f'{D}/yuan/{t}/scene.bin', 'rb') as f: f.seek(w['off']); h = np.frombuffer(f.read(w['nx'] * w['ny'] * 2), '<u2').reshape(w['ny'], w['nx']) / 1000 - 10
+        x0, x1, y0, y1 = I['tiles'][t]['box']; X = np.arange(A.shape[1]) * g - 210 + g / 2; Y = np.arange(A.shape[0]) * g - 180 + g / 2; i, j = np.nonzero((X >= x0) & (X < x1))[0], np.nonzero((Y >= y0) & (Y < y1))[0]
+        u, v = ((X[i] - w['x0']) / g).astype(int), ((Y[j] - w['y0']) / g).astype(int); a, b = (u >= 0) & (u < w['nx']), (v >= 0) & (v < w['ny']); A[np.ix_(j[b], i[a])] = h[np.ix_(v[b], u[a])]
+    N = np.arange(A.size).reshape(A.shape); E = []
+    for p, q in ((np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1])): ok = (A[p] > -5) & (A[q] > -5) & (np.abs(A[p] - A[q]) < .42); E.append((N[p][ok], N[q][ok]))
+    r, c = map(np.concatenate, zip(*E)); _, lab = connected_components(coo_matrix((np.ones(len(r), bool), (r, c)), (A.size,) * 2), False); lab = lab.reshape(A.shape); floor = A > -5
+    def near(s): x, z = s['at'][:2]; j, i = int((-z + 180) / g), int((x + 210) / g); k = int(1.2 / g); w = np.s_[max(j - k, 0):j + k + 1, max(i - k, 0):i + k + 1]; return set(lab[w][floor[w]])
+    home = max(near(next(s for s in I['spots'] if s['id'] == 'zhengmen')), key=lambda l: (lab == l).sum()); out = {s['id']: home in near(s) for s in I['spots']}
+    print('garden: %d tiles, on foot from the gate %.0f of %.0f m2' % (len(I['tiles']), (lab == home).sum() * g * g, floor.sum() * g * g), out); return lab, home, A, g
+if sys.argv[1:] == ['yuan']: garden(); sys.exit()
+for n in sys.argv[1:] or sorted(n for n in os.listdir(D) if n != 'yuan'):
     J = json.load(open(f'{D}/{n}/scene.json')); w = J['walk']; nx, ny, g = w['nx'], w['ny'], w['g']
     with open(f'{D}/{n}/scene.bin', 'rb') as f: f.seek(w['off']); h = np.frombuffer(f.read(nx * ny * 2), '<u2').reshape(ny, nx) / 1000 - 10
     at = lambda x, z: (int((-z - w['y0']) / g), int((x - w['x0']) / g)); s = at(*J['start'][:2]); seen = np.zeros_like(h, bool); seen[s] = h[s] > -5

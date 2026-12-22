@@ -143,7 +143,7 @@ def thin(me, name, rule, seed=0):
     r.from_pydata(np.concatenate(V_), [], np.concatenate(F_).tolist()); r.uv_layers.new(name='uv').uv.foreach_set('vector', np.concatenate(U_).astype('f4').ravel()); [r.materials.append(m) for m in me.materials]; r.polygons.foreach_set('material_index', np.concatenate(M_).astype('i4')); r.polygons.foreach_set('use_smooth', np.ones(len(r.polygons), bool)); r.attributes.new('tint', 'FLOAT', 'POINT').data.foreach_set('value', np.concatenate(X_).astype('f4')); r.update(); return r
 
 BUDGET = (  # name pattern of the material, near rule, far rule, draw distance
-    ('island_tree', [('leaves', 'cards', 21000), ('branches', 'big', 7000), ('.', 'deci', 7000)], [('leaves', 'cards', 5200), ('branches', 'big', 1300), ('.', 'deci', 2200)], 1e4), ('jacaranda', None, None, 0),
+    ('island_tree', [('leaves', 'cards', 21000), ('branches', 'deci', 15000), ('.', 'deci', 7000)], [('leaves', 'cards', 5200), ('branches', 'deci', 3600), ('.', 'deci', 2200)], 1e4), ('jacaranda', None, None, 0),
     ('willow', [('leaf', 'willow', 44000), ('.', 'deci', 26000)], [('leaf', 'willow', 19000), ('.', 'deci', 9000)], 1e4), ('searsia', [('leaves', 'cards', 6000), ('twigs', 'cards', 400), ('.', 'big', 2600)], [('leaves', 'cards', 1100), ('twigs', 'drop', 0), ('.', 'big', 260)], 1e4),
     ('shrub_02', [('.', 'deci', 1e9)], [('.', 'deci', 900)], 70), ('shrub_0', [('.', 'deci', 1600)], None, 26), ('fern|weed', [('.', 'deci', 1e9)], None, 26), ('cabbage|rape|reed_leaf|plume', [('.', 'deci', 1300)], [('.', 'deci', 260)], 60), ('bamboo_leaf|culm', [('leaf', 'willow', 3400), ('.', 'stem', 1600)], [('leaf', 'willow', 1300), ('.', 'stem', 0)], 1e4), ('dry_leaf', [('.', 'willow', 1e9)], None, 24),
     ('haitang|xinghua|hongmei|tree_leaf', [('haitang|xinghua|hongmei', 'cards', 52000), ('leaf', 'willow', 1e9), ('.', 'deci', 30000)], [('haitang|xinghua|hongmei', 'cards', 21000), ('leaf', 'willow', 4000), ('.', 'deci', 9000)], 1e4), ('needle', [('needle', 'tris', 46000), ('.', 'deci', 16000)], [('needle', 'tris', 15000), ('.', 'deci', 5000)], 1e4), ('ivy', [('ivy', 'willow', 1e9), ('.', 'deci', 9000)], [('ivy', 'willow', 26000), ('.', 'drop', 0)], 1e4), ('banana', [('.', 'deci', 1e9)], [('.', 'deci', 9000)], 1e4), ('grass', [('.', 'deci', 1100)], [('.', 'deci', 260)], 36), ('lotus|pod', None, None, 1e4), ('rock|boulder', [('.', 'deci', 3200)], [('.', 'deci', 700)], 1e4))
@@ -165,7 +165,7 @@ protos, extra = {}, []
 for dn, L in inst.items():
     m0 = ' '.join(m.name for m in L[0].data.materials); row = next((r for r in BUDGET if re.search(r[0], m0)), None); assert row, m0
     if row[0] == 'jacaranda': extra = [(o.location.copy(), o.rotation_euler.z) for o in L]; [bpy.data.objects.remove(o) for o in L]; continue
-    src = L[0]; me0 = src.data; key = hashlib.md5(dn.encode()).hexdigest()[:10]; done = have(key + '.json'); tall_ = row[0] in ('island_tree', 'searsia')
+    src = L[0]; me0 = src.data; key = hashlib.md5(dn.encode()).hexdigest()[:10]; done = have(key + '.json') and not have(key + '.redo'); tall_ = row[0] in ('island_tree', 'searsia')
     if row[0].startswith('lotus'): near = me0.copy(); tmp = bpy.data.objects.new('t', near); W.objects.link(tmp); k = len(near.polygons); d = tmp.modifiers.new('d', 'DECIMATE'); d.ratio = min(1, (260 if 'petal' not in m0 else 420) / k); bpy.context.view_layer.update(); lod = [bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))]; bpy.data.objects.remove(tmp)
     else: R3 = [b for b in (*row[1:3], *([FAR[row[0]]] if TILE and row[0] in FAR else [])) if b]; lod = [thin(me0, dn + '_%d' % i, b, i) for i, b in enumerate(R3) if not done or i == (1 if tall_ else 0)]
     protos[dn] = dict(key=key, done=done, lod=lod, src=me0, mats=[m.name for m in me0.materials], far=row[3], M=[(o.location.copy(), o.rotation_euler.copy(), o.scale.copy()) for o in L])
@@ -336,7 +336,7 @@ for n, (dn, P) in enumerate(protos.items()):
     if P['done']: P['lod'] = keep_
     v = np.array([tuple(v.co) for v in P['lod'][0].vertices]); e['r'] = round(float(np.linalg.norm(v, axis=1).max()), 2)
     if TILE:
-        if not P['done']: json.dump(dict(range=R_, meshes=MESH, materials=MATS, lods=e['lods'], far=e['far'], r=e['r']), open(os.path.join(COMMON, P['key'] + '.json'), 'w'), separators=(',', ':')); open(os.path.join(COMMON, P['key'] + '.bin'), 'wb').write(blob)
+        if not P['done']: json.dump(dict(range=R_, meshes=MESH, materials=MATS, lods=e['lods'], far=e['far'], r=e['r']), open(os.path.join(COMMON, P['key'] + '.json'), 'w'), separators=(',', ':')); open(os.path.join(COMMON, P['key'] + '.bin'), 'wb').write(blob); [os.remove(q) for q in [os.path.join(COMMON, P['key'] + '.redo')] if not P['done'] and os.path.exists(q)]
         blob, MESH, MATS = home; P['all'] = P['M']; P['M'] = [q for q in P['M'] if X0 <= q[0].x < X1 and Y0 <= q[0].y < Y1]; e = dict(p=P['key'], m=[])
     for loc, rot, sc in P['M']: qn = rot.to_quaternion(); g = 1.0 if 'lotus' in P['mats'][0] else glight(loc.x, loc.y); g = .35 + .65 * g if 'culm' in P['mats'] else g; e['m'].append([round(a, 3) for a in (loc.x, loc.z, -loc.y, qn.x, qn.z, -qn.y, qn.w, *((sc.x,) if True else ()), g)])
     if TILE and e['m']: q = np.array(e['m'], '<f4'); e['m'] = [len(blob), len(q)]; blob.extend(q.tobytes())
