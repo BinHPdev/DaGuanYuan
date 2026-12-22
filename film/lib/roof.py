@@ -24,7 +24,12 @@ class Slope:
         d = 1e-3; ds = unit(self.P(s + d, t) - self.P(s - d, t)); dt = unit(self.P(s, t + d) - self.P(s, t - d)); n = unit(np.cross(ds, dt))
         return ds, dt, np.where(n[..., 2:] < 0, -n, n)
 
+FAR = False  # distant roofs: one corrugated sheet instead of single tiles, no rafters
+def sheet(b, S):
+    n = max(8, int(2 * S.half / .06)); s = np.linspace(-S.half, S.half, n); u = np.linspace(0, 1, 7); T = S.tmax(s); s2, t = np.repeat(s[None], 7, 0), u[:, None] * T[None]; _, _, nn = S.frame(s2, t); b.grid(S.P(s2, t) + nn * (.02 + .075 * np.maximum(np.cos(2 * np.pi * s2 / .24), 0))[..., None], TILE(), .48, True, True)
+
 def tiles(b, S, pitch=.24, r=.072, rng=None):
+    if FAR: return sheet(b, S)
     if SNOW: blanket(b, S, rng)
     m = TILE(); n = max(1, int(2 * S.half / pitch)); L = .29
     col = (np.arange(n) - (n - 1) / 2) * pitch; s0, t0, t1 = [], [], []
@@ -73,6 +78,7 @@ def skirt(b, hx, hy, run, rise, z, rng, lift=.5, out=.36, beasts=3):
 
 def under(b, S, rng, board=None, overhang=1.35):
     """Sheathing, eave boards and two layers of rafters."""
+    if FAR: n = 24; q = np.linspace(-S.half, S.half, n); T = S.tmax(q); b.grid(np.stack([S.P(q, T * f) - V(0, 0, .16) for f in (0, .5, 1)]), LAC('dark'), .4); return
     red, grn = LAC('red'), LAC('green'); s = np.linspace(-S.half, S.half, 61); u = np.linspace(0, 1, 13)[:, None]
     P = S.P(np.repeat(s[None], 13, 0), u * S.tmax(s)[None]); b.grid(P - V(0, 0, .012), TILE(), .2, flip=True); b.grid(P - V(0, 0, .075), board or red, .5)
     ss = np.linspace(-S.half, S.half, 81); e = S.P(ss, np.full(81, .0)); inn = S.i * .05
@@ -122,6 +128,7 @@ def gable(b, L, D, rise, z, rng, rolled=True, over=.35, bargeboard='red'):
         for e in (-1, 1):
             t = np.linspace(-.02, S.run, 24); p = S.P(np.full(24, e * L / 2), t); bb = p - V(0, 0, .30); b.grid(np.stack([p - V(0, 0, .02), bb], 0), LAC(bargeboard), .5); b.grid(np.stack([p + S.r * e * .05 - V(0, 0, .02), bb + S.r * e * .05], 0), LAC(bargeboard), .5); ridge(b, p - S.r * e * .08 + V(0, 0, .02), .15, .16, 0, 0, rng)
     top = z + rise
+    if rolled and FAR: b.beam((-L / 2, 0, top + .02), (L / 2, 0, top + .02), .5, .16, TILE()); return
     if rolled:  # continuous rolled crown instead of a ridge
         n = int(L / .24); w = run * .06
         for i in range(n):

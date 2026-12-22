@@ -100,7 +100,7 @@ def mountains(c):
 
 def city(c, rng):
     """第十六回: the garden is carved out of the two Jia mansions inside the capital, so streets and courtyards surround it."""
-    g = Builder('街'); m = mats.earth()
+    roof.FAR = True; g = Builder('街'); m = mats.earth()
     for x0, x1, y0, y1 in ((-600, 600, -520, -153), (-600, 600, 153, 640), (-600, -183, -153, 153), (183, 600, -153, 153)): g.box(((x0 + x1) / 2, (y0 + y1) / 2, G0 - .02), (x1 - x0, y1 - y0, .16), m)
     g.build(c); V_ = []
     def house(b, r, x, y, w, d, h, turn=False, rise=1.7):
@@ -128,7 +128,7 @@ def city(c, rng):
             if abs(x) < 204 and abs(y) < 176 or abs(x) < 126 and -325 < y < -140 or rng.uniform() < .05: spots.append((x, y)) if max(abs(x) - 204, abs(y) - 176) > 0 and not (abs(x) < 126 and -325 < y < -140) else None; continue
             inst(c, V_[rng.integers(4)], x, y, G0, rng.choice([0, 0, 0, math.pi / 2 * 0]) + rng.normal(0, .008))
             if rng.uniform() < .65: spots.append((x + rng.uniform(-4, 4), y + rng.uniform(-6, 3)))
-    return np.array(spots)
+    roof.FAR = False; return np.array(spots)
 
 EYES = ((60, -186), (34, -22))
 # 一鏡到底: camera (x, y, z), look-at (x, y, z). Over the gate and the rock screen, past 沁芳亭, down the stream, across the pond, up to 大觀樓.
