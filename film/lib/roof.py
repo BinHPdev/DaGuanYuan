@@ -4,6 +4,8 @@ import numpy as np
 from .core import V, unit
 from . import mats
 
+TILE, LAC, SNOW = mats.tile, mats.lacquer, 0.0   # hooks: a stone archway swaps both; SNOW is blanket depth in metres
+
 class Slope:
     """One roof face. s runs along the eave, t runs inward from the eave line.
     half: half eave length; run: horizontal depth; rise: height gain; hip: half-length kept at the ridge (None = straight gable sides)."""
@@ -23,7 +25,8 @@ class Slope:
         return ds, dt, np.where(n[..., 2:] < 0, -n, n)
 
 def tiles(b, S, pitch=.24, r=.072, rng=None):
-    m = mats.tile(); n = max(1, int(2 * S.half / pitch)); L = .29
+    if SNOW: blanket(b, S, rng)
+    m = TILE(); n = max(1, int(2 * S.half / pitch)); L = .29
     col = (np.arange(n) - (n - 1) / 2) * pitch; s0, t0, t1 = [], [], []
     for s in col:
         T = float(S.tmax(s)) - .02; k = 0
@@ -59,10 +62,19 @@ def tiles(b, S, pitch=.24, r=.072, rng=None):
         pr = [(-w, .035), (-w * .55, .005), (0, -.008), (w * .55, .005), (w, .035), (w * .82, -.035), (w * .42, -.075), (0, -.118), (-w * .42, -.075), (-w * .82, -.035)]
         P = np.array([p + ds * x + V(0, 0, z) + out * (.012 - .18 * min(z, 0)) for x, z in pr]); b.add(np.concatenate([P, P - out * .016]), [list(range(10)), list(range(10, 20))[::-1]] + [[j, (j + 1) % 10, 10 + (j + 1) % 10, 10 + j] for j in range(10)], m, rng.uniform(.3, .7))
 
+def blanket(b, S, rng):
+    """Settled snow over the tiles: soft ribs, rounded lip at the eave, thin patches near the ridge."""
+    n, m = int(2 * S.half / .06), 26; s = np.linspace(-S.half + .02, S.half - .02, n); u = np.linspace(0, 1, m) ** 1.25; T = S.tmax(s); s2, t = np.repeat(s[None], m, 0), np.maximum(u[:, None] * (T[None] + .02), .0) - .05 * (1 - u[:, None]) ** 6; _, _, nn = S.frame(s2, t); q = .5 + .5 * np.cos(2 * np.pi * s2 / .24); h = SNOW * (.75 + .25 * np.sin(s2 * 1.7 + t * 2.1) + .18 * np.sin(s2 * 4.3 - t * 3)) + .085 + .022 * q * (1 - .5 * u[:, None]); P = S.P(s2, t); top = P + nn * h[..., None]; k = 5; lip = [P[0] + nn[0] * .02 + (top[0] - P[0] - nn[0] * .02) * f + np.array([0, 0, 0]) - S.i * (.055 * math.sin(math.pi * (.15 + .75 * f))) for f in np.linspace(0, 1, k)[:-1]]; b.grid(np.concatenate([np.stack(lip), top]), mats.snow(), .5, True, True)
+
+def skirt(b, hx, hy, run, rise, z, rng, lift=.5, out=.36, beasts=3):
+    """下檐: a lean-to eave on four sides around an upper storey."""
+    for o, r, i, h in (((0, -hy, z), (1, 0, 0), (0, 1, 0), hx), ((hx, 0, z), (0, 1, 0), (-1, 0, 0), hy), ((0, hy, z), (-1, 0, 0), (0, -1, 0), hx), ((-hx, 0, z), (0, -1, 0), (1, 0, 0), hy)):
+        S = Slope(o, r, i, h, run, rise, h - run, lift, out, min(2.2, h * .4)); tiles(b, S, rng=rng); under(b, S, rng, overhang=.9); ridge(b, hipline(S, 1, .02) - V(0, 0, .10), .18, .30, beasts, .36, rng); e = S.P(np.linspace(-h + run, h - run, 12), np.full(12, run)); ridge(b, e + V(0, 0, .0), .22, .26, 0, 0, rng)
+
 def under(b, S, rng, board=None, overhang=1.35):
     """Sheathing, eave boards and two layers of rafters."""
-    red, grn = mats.lacquer('red'), mats.lacquer('green'); s = np.linspace(-S.half, S.half, 61); u = np.linspace(0, 1, 13)[:, None]
-    P = S.P(np.repeat(s[None], 13, 0), u * S.tmax(s)[None]); b.grid(P - V(0, 0, .012), mats.tile(), .2, flip=True); b.grid(P - V(0, 0, .075), board or red, .5)
+    red, grn = LAC('red'), LAC('green'); s = np.linspace(-S.half, S.half, 61); u = np.linspace(0, 1, 13)[:, None]
+    P = S.P(np.repeat(s[None], 13, 0), u * S.tmax(s)[None]); b.grid(P - V(0, 0, .012), TILE(), .2, flip=True); b.grid(P - V(0, 0, .075), board or red, .5)
     ss = np.linspace(-S.half, S.half, 81); e = S.P(ss, np.full(81, .0)); inn = S.i * .05
     for dz, h, off in ((-.02, .055, .0), (-.085, .035, .03)):
         p = e + V(0, 0, dz) + S.i * off; R = np.stack([p, p + V(0, 0, h), p + V(0, 0, h) + inn, p + inn], 0); b.grid(np.concatenate([R, R[:1]]), red, .5, False)
@@ -80,7 +92,7 @@ def under(b, S, rng, board=None, overhang=1.35):
 
 def ridge(b, path, w=.17, h=.26, beasts=0, curl=.35, rng=None, tint=.45):
     """Plastered ridge with layered mouldings, a barrel-tile cap, and an upswept nose at the low end (path[0])."""
-    m = mats.tile(); path = np.asarray(path, float); d = unit(np.gradient(path, axis=0)); side = unit(np.cross(d, V(0, 0, 1))); up = np.cross(side, d)
+    m = TILE(); path = np.asarray(path, float); d = unit(np.gradient(path, axis=0)); side = unit(np.cross(d, V(0, 0, 1))); up = np.cross(side, d)
     sec = [(-.5, 0), (-.62, .10), (-.62, .18), (-.42, .22), (-.42, .62), (-.58, .68), (-.58, .78), (-.36, .84), (-.25, .97), (0, 1.03), (.25, .97), (.36, .84), (.58, .78), (.58, .68), (.42, .62), (.42, .22), (.62, .18), (.62, .10), (.5, 0)]
     R = np.stack([path + side * (x * w) + up * (z * h) for x, z in sec], 1); b.grid(R, m, tint, True, True)
     b.add(R[0], [list(range(len(sec)))], m, tint); b.add(R[-1], [list(range(len(sec)))[::-1]], m, tint)
@@ -98,9 +110,9 @@ def pyramid(b, half, rise, z, rng, lift=.62, out=.42, lc=2.3, beasts=4, finial=T
     F = [((0, -half, z), (1, 0, 0), (0, 1, 0)), ((half, 0, z), (0, 1, 0), (-1, 0, 0)), ((0, half, z), (-1, 0, 0), (0, -1, 0)), ((-half, 0, z), (0, -1, 0), (1, 0, 0))]
     for o, r, i in F:
         S = Slope(o, r, i, half, half, rise, 0.0, lift, out, lc); tiles(b, S, rng=rng); under(b, S, rng); p = hipline(S, 1, .02)[:-1]; ridge(b, p - V(0, 0, .13), .21, .34, beasts, .42, rng)
-        c = S.P(np.full(2, S.half), np.array([.05, .0])); q = hipline(S, 1, .1); b.beam(q[0] - V(0, 0, .22), q[14] - V(0, 0, .26), .15, .20, mats.lacquer('green'))
+        c = S.P(np.full(2, S.half), np.array([.05, .0])); q = hipline(S, 1, .1); b.beam(q[0] - V(0, 0, .22), q[14] - V(0, 0, .26), .15, .20, LAC('green'))
     if finial:
-        t = z + rise; b.lathe((0, 0, t - .12), [(.42, 0), (.46, .10), (.34, .16), (.34, .26), (.42, .32), (.40, .40), (.20, .47)], mats.tile(), 32); b.lathe((0, 0, t + .35), [(.16, 0), (.25, .07), (.30, .18), (.25, .30), (.13, .37), (.11, .41), (.17, .46), (.18, .53), (.10, .61), (.05, .66), (.02, .78)], mats.lacquer('gold'), 32)
+        t = z + rise; b.lathe((0, 0, t - .12), [(.42, 0), (.46, .10), (.34, .16), (.34, .26), (.42, .32), (.40, .40), (.20, .47)], TILE(), 32); b.lathe((0, 0, t + .35), [(.16, 0), (.25, .07), (.30, .18), (.25, .30), (.13, .37), (.11, .41), (.17, .46), (.18, .53), (.10, .61), (.05, .66), (.02, .78)], LAC('gold'), 32)
 
 def gable(b, L, D, rise, z, rng, rolled=True, over=.35, bargeboard='red'):
     """悬山/硬山卷棚：L along x (total), D total depth along y."""
@@ -108,13 +120,13 @@ def gable(b, L, D, rise, z, rng, rolled=True, over=.35, bargeboard='red'):
     for sg in (1, -1):
         S = Slope((0, -sg * run, z), (sg, 0, 0), (0, sg, 0), L / 2, run * (.94 if rolled else 1), rise, None); tiles(b, S, rng=rng); under(b, S, rng)
         for e in (-1, 1):
-            t = np.linspace(-.02, S.run, 24); p = S.P(np.full(24, e * L / 2), t); bb = p - V(0, 0, .30); b.grid(np.stack([p - V(0, 0, .02), bb], 0), mats.lacquer(bargeboard), .5); b.grid(np.stack([p + S.r * e * .05 - V(0, 0, .02), bb + S.r * e * .05], 0), mats.lacquer(bargeboard), .5); ridge(b, p - S.r * e * .08 + V(0, 0, .02), .15, .16, 0, 0, rng)
+            t = np.linspace(-.02, S.run, 24); p = S.P(np.full(24, e * L / 2), t); bb = p - V(0, 0, .30); b.grid(np.stack([p - V(0, 0, .02), bb], 0), LAC(bargeboard), .5); b.grid(np.stack([p + S.r * e * .05 - V(0, 0, .02), bb + S.r * e * .05], 0), LAC(bargeboard), .5); ridge(b, p - S.r * e * .08 + V(0, 0, .02), .15, .16, 0, 0, rng)
     top = z + rise
     if rolled:  # continuous rolled crown instead of a ridge
         n = int(L / .24); w = run * .06
         for i in range(n):
-            x = (i - (n - 1) / 2) * .24; a = np.linspace(-1, 1, 9); b.tube(np.stack([np.full(9, x), a * w * 1.4, top + .05 + (1 - a ** 2) * .10 - .03], 1), .072, mats.tile(), 8, rng.uniform(.2, .8), False)
-        a = np.linspace(-1, 1, 9); b.grid(np.stack([np.stack([np.full(9, x), a * w * 1.4, top + .02 + (1 - a ** 2) * .09 - .03], 1) for x in (-L / 2, L / 2)], 0), mats.tile(), .3)
+            x = (i - (n - 1) / 2) * .24; a = np.linspace(-1, 1, 9); b.tube(np.stack([np.full(9, x), a * w * 1.4, top + .05 + (1 - a ** 2) * .10 - .03], 1), .072, TILE(), 8, rng.uniform(.2, .8), False)
+        a = np.linspace(-1, 1, 9); b.grid(np.stack([np.stack([np.full(9, x), a * w * 1.4, top + .02 + (1 - a ** 2) * .09 - .03], 1) for x in (-L / 2, L / 2)], 0), TILE(), .3)
     else: ridge(b, np.stack([np.linspace(-L / 2, L / 2, 30), np.zeros(30), np.full(30, top)], 1), .24, .45, 0, 0, rng)
 
 def hipgable(b, L, D, rise, z, rng, lift=.55, out=.38, beasts=4, rolled=False):
@@ -127,7 +139,7 @@ def hipgable(b, L, D, rise, z, rng, lift=.55, out=.38, beasts=4, rolled=False):
         for e in (-1, 1):
             t = np.linspace(ti, hy, 14); p = S.P(np.full(14, e * g), t); ridge(b, p + V(0, 0, .03), .15, .20, 0, .15, rng); t = np.linspace(.02, ti, 14); p = S.P(e * (hx - t), t); ridge(b, p - V(0, 0, .12), .20, .32, beasts, .38, rng)
         E = Slope((sg * hx, 0, z), (0, sg, 0), (-sg, 0, 0), hy, hy, rise, 0, lift, out, min(2.2, hx * .4)); E.tmax = lambda s: np.minimum(np.clip(hy - np.abs(s), 0, None), ti); tiles(b, E, rng=rng); under(b, E, rng)
-        t = np.linspace(ti, hy, 12); zz = z + zt(t); y = hy - t; x = sg * (g - .16); poly = [(x, -a, c) for a, c in zip(y, zz)] + [(x, a, c) for a, c in zip(y[::-1][1:], zz[::-1][1:])]; b.add(poly, [list(range(len(poly)))[::sg]], mats.lacquer('red')); ridge(b, np.stack([np.full(12, sg * (g - .1)), np.linspace(-hy + ti, hy - ti, 12), np.full(12, z + zt(ti) + .02)], 1), .14, .16, 0, 0, rng)
+        t = np.linspace(ti, hy, 12); zz = z + zt(t); y = hy - t; x = sg * (g - .16); poly = [(x, -a, c) for a, c in zip(y, zz)] + [(x, a, c) for a, c in zip(y[::-1][1:], zz[::-1][1:])]; b.add(poly, [list(range(len(poly)))[::sg]], LAC('red')); ridge(b, np.stack([np.full(12, sg * (g - .1)), np.linspace(-hy + ti, hy - ti, 12), np.full(12, z + zt(ti) + .02)], 1), .14, .16, 0, 0, rng)
     r = np.linspace(-hx + ti, hx - ti, 30); ridge(b, np.stack([r, 0 * r, np.full(30, z + rise)], 1), .24, .42, 0, 0, rng)
     for sg in (1, -1):  # ridge-end ornament
-        k = np.linspace(0, 1, 10); c = V(sg * (hx - ti - .12), 0, z + rise + .30); P = c + np.stack([-sg * .42 * np.sin(k * 2.6) + sg * .1, 0 * k, k * .62], 1); b.tube(P, .15 * (1 - .75 * k) + .02, mats.tile(), 10, .45)
+        k = np.linspace(0, 1, 10); c = V(sg * (hx - ti - .12), 0, z + rise + .30); P = c + np.stack([-sg * .42 * np.sin(k * 2.6) + sg * .1, 0 * k, k * .62], 1); b.tube(P, .15 * (1 - .75 * k) + .02, TILE(), 10, .45)

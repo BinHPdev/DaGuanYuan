@@ -188,7 +188,7 @@ def brick():
 @mat
 def gauze(kind='green'):
     """窗纱: thin translucent cloth lit faintly from inside."""
-    g = G('gauze_' + kind); c = {'green': (.045, .11, .065), 'warm': (.55, .42, .24)}[kind]; p = g.n('ShaderNodeBsdfPrincipled'); g.set(p.inputs['Base Color'], c); p.inputs['Roughness'].default_value = .8; tr = g.n('ShaderNodeBsdfTranslucent'); g.set(tr.inputs[0], c); m = g.n('ShaderNodeMixShader'); m.inputs[0].default_value = .5; e = g.n('ShaderNodeEmission'); g.set(e.inputs[0], (.62, .50, .28)); e.inputs[1].default_value = .02; a = g.n('ShaderNodeAddShader'); L = g.t.links; L.new(p.outputs[0], m.inputs[1]); L.new(tr.outputs[0], m.inputs[2]); L.new(m.outputs[0], a.inputs[0]); L.new(e.outputs[0], a.inputs[1]); L.new(a.outputs[0], g.out.inputs[0]); return g.m
+    g = G('gauze_' + kind); c = {'green': (.045, .11, .065), 'warm': (.55, .42, .24), 'lit': (.60, .42, .20)}[kind]; p = g.n('ShaderNodeBsdfPrincipled'); g.set(p.inputs['Base Color'], c); p.inputs['Roughness'].default_value = .8; tr = g.n('ShaderNodeBsdfTranslucent'); g.set(tr.inputs[0], c); m = g.n('ShaderNodeMixShader'); m.inputs[0].default_value = .5; e = g.n('ShaderNodeEmission'); g.set(e.inputs[0], (.62, .50, .28)); e.inputs[1].default_value = .22 if kind == 'lit' else .02; a = g.n('ShaderNodeAddShader'); L = g.t.links; L.new(p.outputs[0], m.inputs[1]); L.new(tr.outputs[0], m.inputs[2]); L.new(m.outputs[0], a.inputs[0]); L.new(e.outputs[0], a.inputs[1]); L.new(a.outputs[0], g.out.inputs[0]); return g.m
 @mat
 def reed(): g = G('reed'); c = g.mix(g.attr('tint'), (.16, .115, .050), (.30, .225, .11)); g.bsdf(c, .6); return g.m
 @mat
@@ -248,3 +248,24 @@ def pale(m, moss=.8, white=.6):
     """白石苔斑 variant of a scanned rock material: bleached, with moss where it faces up."""
     m = m.copy(); g = object.__new__(G); g.m, g.t = m, m.node_tree; p = next(n for n in g.t.nodes if n.type == 'BSDF_PRINCIPLED'); s = p.inputs['Base Color']; c = s.links[0].from_socket if s.links else tuple(s.default_value)[:3]
     co = g.pos(); d = g.hsv(c, s=.35, v=1.6); d = g.mix(white * .5, d, (.36, .355, .32)); d = g.mix(g.math('MULTIPLY', g.ramp(g.noise(1, 7, .65, g.scale(co, (2.6, 2.6, .28))), .48, .68), .6), d, (.10, .10, .082)); d = g.mix(g.ramp(g.noise(.9, 8, .7, co), .5, .72, 0, .6), d, (.17, .165, .14)); d = g.mix(g.ramp(g.ao(.8), .2, .85, .75, 0), d, (.055, .055, .042)); k = g.math('MULTIPLY', g.ramp(g.up(), .0, .6), g.ramp(g.noise(.8, 8, .7, co), .38, .54)); d = g.mix(g.math('MULTIPLY', k, moss), d, g.mix(g.noise(12, 5, co=co), (.028, .048, .010), (.085, .115, .028))); g.t.links.new(d, s); return m
+@mat
+def snow():
+    g = G('snow'); co = g.pos(); p = g.bsdf(g.mix(g.noise(.7, 5, co=co), (.74, .78, .84), (.86, .88, .90)), .6, g.bump(g.math('ADD', g.noise(7, 7, .6, co), g.math('MULTIPLY', g.noise(70, 4, .6, co), .12)), .03, .6)); p.inputs['Subsurface Weight'].default_value = .25; p.inputs['Subsurface Radius'].default_value = (.03, .04, .05); return g.m
+@mat
+def hongmei(): return _leaf('hongmei', (.62, .035, .060), (.36, .008, .022), (.55, .06, .09), .35, .5)
+@mat
+def needle(): return _leaf('needle', (.018, .050, .018), (.045, .085, .030), (.05, .08, .04), .15, .5)
+@mat
+def berry(): g = G('berry'); g.bsdf((.50, .022, .014), .25); return g.m
+@mat
+def bronze(): g = G('bronze'); c = g.mix(g.ramp(g.noise(4, 7, .7), .42, .65), (.13, .085, .035), (.05, .10, .075)); g.bsdf(c, .42, g.bump(g.noise(25, 5), .004, .5), Metallic=.7); return g.m
+@mat
+def glow(r=1.0, gr=.50, b=.16, s=6.0): g = G('glow'); e = g.n('ShaderNodeEmission'); g.set(e.inputs[0], (r, gr, b)); e.inputs[1].default_value = s; g.t.links.new(e.outputs[0], g.out.inputs[0]); return g.m
+
+def snow_all(skip=('snow', 'hongmei', 'water', 'glow', 'gauze', 'gold')):
+    """Lay snow on every up-facing surface of every material in the scene."""
+    for m in bpy.data.materials:
+        if not m.use_nodes or any(k in m.name for k in skip): continue
+        g = object.__new__(G); g.m, g.t = m, m.node_tree; o = next((n for n in g.t.nodes if n.type == 'OUTPUT_MATERIAL'), None)
+        if not o or not o.inputs[0].links: continue
+        g.out = o; src = o.inputs[0].links[0].from_socket; co = g.pos(); f = g.math('MULTIPLY', g.ramp(g.math('ADD', g.up(), g.math('MULTIPLY', g.noise(6, 5, co=co), .35)), .52, .80), g.ramp(g.noise(1.3, 5, co=co), .25, .45, .55, 1)); s = g.n('ShaderNodeBsdfPrincipled'); g.set(s.inputs['Base Color'], (.80, .83, .88)); s.inputs['Roughness'].default_value = .65; x = g.n('ShaderNodeMixShader'); g.set(x.inputs[0], f); g.t.links.new(src, x.inputs[1]); g.t.links.new(s.outputs[0], x.inputs[2]); g.t.links.new(x.outputs[0], o.inputs[0])

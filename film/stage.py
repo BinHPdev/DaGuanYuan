@@ -10,11 +10,13 @@ def reset():
     for d in p.devices: d.use = d.type == 'METAL'
     s.render.engine = 'CYCLES'; s.cycles.device = 'GPU'; return s
 
-def sky(hdri, strength=1.0, rot=0.0, sun=None):
+def sky(hdri, strength=1.0, rot=0.0, sun=None, tint=None):
     """sun = (azimuth deg, elevation deg, strength, colour, angle deg)"""
     s = bpy.context.scene; w = bpy.data.worlds.new('sky'); s.world = w; w.use_nodes = True; t = w.node_tree; t.nodes.clear(); o = t.nodes.new('ShaderNodeOutputWorld'); b = t.nodes.new('ShaderNodeBackground'); e = t.nodes.new('ShaderNodeTexEnvironment'); m = t.nodes.new('ShaderNodeMapping'); c = t.nodes.new('ShaderNodeTexCoord')
     e.image = bpy.data.images.load(os.path.join(ASSETS, 'hdri', hdri + '.hdr')); m.inputs['Rotation'].default_value[2] = math.radians(rot); b.inputs[1].default_value = strength
     for a, z in ((c.outputs['Generated'], m.inputs[0]), (m.outputs[0], e.inputs[0]), (e.outputs[0], b.inputs[0]), (b.outputs[0], o.inputs[0])): t.links.new(a, z)
+    if tint:
+        x = t.nodes.new('ShaderNodeMix'); x.data_type = 'RGBA'; x.blend_type = 'MULTIPLY'; x.inputs[0].default_value = 1; x.inputs[7].default_value = (*tint, 1); t.links.new(e.outputs[0], x.inputs[6]); t.links.new(x.outputs[2], b.inputs[0])
     if sun:
         az, el, st, col, ang = sun; l = bpy.data.lights.new('sun', 'SUN'); l.energy = st; l.color = col; l.angle = math.radians(ang); ob = bpy.data.objects.new('sun', l); a, h = math.radians(az), math.radians(el); d = Vector((math.cos(a) * math.cos(h), math.sin(a) * math.cos(h), math.sin(h))); ob.rotation_euler = d.to_track_quat('Z', 'Y').to_euler(); s.collection.objects.link(ob)
 

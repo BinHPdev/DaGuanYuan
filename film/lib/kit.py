@@ -182,3 +182,43 @@ def thatched(b, L, D, rise, z, rng, thick=.24, dens=850, centre=(0, 0)):
     if L > 3:
         for sg in (-1, 1): b.beam((cx - L / 2 + .1, cy + sg * .26, z + rise + thick + .02), (cx + L / 2 - .1, cy + sg * .26, z + rise + thick + .02), .05, .05, mats.cane(), bevel=.02)
         for i in range(int(L / .9)): x = cx - L / 2 + .5 + i * .9; [b.tube([(x + s * .10, cy - s * .38, z + rise + thick - .10), (x, cy, z + rise + thick + .13), (x - s * .10, cy + s * .38, z + rise + thick - .10)], .022, mats.cane(), 7, .3) for s in (-1, 1)]
+
+def tower(coll, loc, levels, rng, F=0.0, nb=5, ny=3, glass='lit', plaq=None, rise=2.9, over=1.3, pattern='flower', beasts=5):
+    """樓閣 / 重檐殿. levels: [(W, D, H, 'full' | 'attic')], each narrower than the last by the same amount on both axes."""
+    b = Builder('樓閣'); r = Builder('樓閣屋面'); z = F
+    for i, (W, D, H, kind) in enumerate(levels):
+        hx, hy = W / 2, D / 2; X, Y = np.linspace(-hx, hx, nb + 1), np.linspace(-hy, hy, ny + 1); top = z + H; last = i == len(levels) - 1; ring = [((X[k], -hy), (X[k + 1], -hy), (0, -1)) for k in range(nb)] + [((hx, Y[k]), (hx, Y[k + 1]), (1, 0)) for k in range(ny)] + [((X[k + 1], hy), (X[k], hy), (0, 1)) for k in range(nb)] + [((-hx, Y[k + 1]), (-hx, Y[k]), (-1, 0)) for k in range(ny)]
+        for k, (p, q, o) in enumerate(ring):
+            arch.column(b, *p, z, top, .17 if i == 0 else .14, 'red', 'white')
+            if kind == 'full':
+                frieze(b, p, q, top, drop=.34); ins = 1.45 if W > 9 else 1.1; s = lambda c: (c[0] * (hx - ins) / hx, c[1] * (hy - ins) / hy); a, c = s(p), s(q); door = i == 0 and o == (0, -1) and k == nb // 2; arch.column(b, *a, z, top, .12, 'red', 'grey'); d = unit(V(*c) - V(*a)); a2, c2 = V(*a) + d * .13, V(*c) - d * .13; zt = z + min(2.7, H - .75)
+                if door: leafed(b, a2, c2, z + .06, zt, 'red', 4, glass, .33, pattern)
+                else: b.beam((*a2, z + .40), (*c2, z + .40), .16, .80, mats.lacquer('red'), bevel=.012); leafed(b, a2, c2, z + .82, zt, 'red', 4 if np.linalg.norm(c2 - a2) > 1.9 else 2, glass, 0, pattern)
+                pane(b, a2, c2, zt + .06, top - .05, 'red', 'lantern')
+                if i > 0: bench(b, p, q, o, z, 'red', False); b.beam((*(V(*p) + V(*o) * .02), z + .95), (*(V(*q) + V(*o) * .02), z + .95), .09, .08, mats.lacquer('red'), bevel=.015); arch.lattice(b, V(*p) + d * .15, V(*q) - d * .15, z + .5, z + .92, 'red', .2)
+            else: arch.painted(b, (*p, top - .20), (*q, top - .20), .18, .38); b.beam((*p, (z + top - .4) / 2), (*q, (z + top - .4) / 2), .12, H - .4, mats.lacquer('red'))
+            L = np.linalg.norm(V(*q) - V(*p)); n = max(2, round(L / .82)); b.beam((*p, top + .04), (*q, top + .04), .28, .10, mats.lacquer('red')); [arch.dougong(b, (*(V(*p) + (V(*q) - V(*p)) * m / n), top + .09), o, 2, .95) for m in range(n)]
+        b.box((0, 0, z - .04), (W + (.5 if i else .8), D + (.5 if i else .8), .10), mats.paving() if i == 0 else mats.lacquer('dark')); b.box((0, 0, top + .38), (W, D, .05), mats.lacquer('dark'))
+        if last: roof.hipgable(r, W + over * 2, D + over * 2, rise, top + .30, rng, .6, .4, beasts)
+        else:
+            W2 = levels[i + 1][0]; run = (W - W2) / 2 + over + .02; rs = run * .46; roof.skirt(r, hx + over, hy + over, run, rs, top + .30, rng); z = top + .30 + rs + (.30 if levels[i + 1][3] == 'full' else .05)
+            if levels[i + 1][3] == 'full': b.box((0, 0, z - .22), (W2 + .55, levels[i + 1][1] + .55, .34), mats.lacquer('dark')); [arch.painted(b, (sx * (W2 / 2 + .3), -levels[i + 1][1] / 2 - .29, z - .16), (-sx * (W2 / 2 + .3), -levels[i + 1][1] / 2 - .29, z - .16), .05, .22) for sx in (-1,)]
+        if plaq and i == plaq[1]:
+            from ..world.qinfang import plaque
+            plaque(coll, plaq[0], (loc[0], loc[1] - hy - .26, loc[2] + top - .30), 0, .52 * len(plaq[0]) + .3, .62)
+    b.build(coll, loc); arch.flush_painted(b, coll, loc); r.build(coll, loc)
+
+_lamp = {}
+def lantern(coll, loc, s=1.0, kind='palace'):
+    """宮燈: six silk panes in a red frame, gilt fittings, tassel. loc is the hook."""
+    import bpy
+    if kind not in _lamp:
+        b = Builder('宮燈'); a = np.linspace(0, 2 * math.pi, 7); fr, gd = mats.lacquer('red'), mats.lacquer('gold'); P = lambda r, z: [(r * math.cos(t), r * math.sin(t), z) for t in a]
+        rows = [(.155, -.62), (.20, -.36)] if kind == 'palace' else [(.09, -.34), (.10, -.18)]; b.grid(np.array([P(*q) for q in rows]), mats.glow(1.0, .42, .13, 7.0), .5, False); lo, hi = rows
+        for k in range(6): b.beam(P(lo[0] + .008, lo[1])[k], P(hi[0] + .008, hi[1])[k], .022, .022, fr); b.beam(P(*lo)[k], P(*lo)[k + 1], .03, .03, fr); b.beam(P(*hi)[k], P(*hi)[k + 1], .03, .035, fr); e = P(hi[0] + .10, hi[1] + .09)[k]; b.tube([P(*hi)[k], P(hi[0] + .05, hi[1] + .02)[k], e], [.014, .011, .007], gd, 6); b.tube([e, (e[0], e[1], e[2] - .16)], [.004, .011], fr, 5)
+        b.lathe((0, 0, hi[1]), [(hi[0] * .9, 0), (hi[0] * .55, .07), (.03, .12), (.012, .16)], gd, 6); b.tube([(0, 0, hi[1] + .1), (0, 0, 0)], .005, gd, 5); b.lathe((0, 0, lo[1] - .32), [(.022, 0), (.026, .20), (.012, .26), (.03, .29), (.05, .32)], fr, 10); _lamp[kind] = b.build(bpy.data.collections.new('_lamp'))
+    o = bpy.data.objects.new('宮燈', _lamp[kind].data); o.location = loc; o.scale = (s, s, s); coll.objects.link(o)
+
+def lamp(coll, loc, energy=60, col=(1, .55, .24), r=.25):
+    import bpy
+    l = bpy.data.lights.new('lamp', 'POINT'); l.energy = energy; l.color = col; l.shadow_soft_size = r; o = bpy.data.objects.new('lamp', l); o.location = loc; coll.objects.link(o)

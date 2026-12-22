@@ -46,7 +46,25 @@ def daoxiang(a):
     eye = (-.9, -26.5, 3.1); w = collection('world'); m.build(w, np.random.default_rng(16), eye)
     stage.sky('kloppenheim_03_puresky', .5, 210, (208, 24, 5.4, (1, .84, .62), .9)); stage.camera(eye, (.5, 4, 3.0), 29, 24, 5.6); stage.grade((34, 130), (.62, .58, .55), .32)
     return dict(exposure=.75)
-SHOTS = {f.__name__: f for f in (qinfang, xiaoxiang, yihong, ouxiang, cuizhang, zhengmen, daoxiang)}
+def xingqin(a):
+    """省亲别墅：元宵夜，玉石牌坊与大观楼灯火"""
+    from film.world import xingqin as m
+    eye = (-10.6, -43, 1.9); w = collection('world'); m.build(w, np.random.default_rng(18), eye)
+    stage.sky('kloppenheim_03_puresky', .20, 40, (-120, 38, .10, (.55, .70, 1), 1.0), (.22, .38, .95)); stage.camera(eye, (-1.6, 0, 8.6), 27, 26, 5.6); stage.grade((40, 140), (.030, .050, .110), .45)
+    return dict(exposure=1.7)
+def hengwu(a):
+    """蘅芜苑：清晨冷翠，玲珑山石与仙藤"""
+    from film.world import hengwu as m
+    eye = (5.4, -16.2, 1.6); w = collection('world'); m.build(w, np.random.default_rng(20), eye)
+    stage.sky('kloppenheim_03_puresky', .60, 100, (-150, 40, 4.0, (1, .91, .78), .8), (.86, .97, 1.0)); stage.camera(eye, (.2, -2, 2.7), 25, 10, 5.0); stage.grade((10, 50), (.46, .56, .52), .18)
+    return dict(exposure=1.2)
+def longcui(a):
+    """栊翠庵：雪中红梅"""
+    from film.world import longcui as m
+    eye = (1.7, -19.5, 2.0); w = collection('world'); m.build(w, np.random.default_rng(22), eye)
+    stage.sky('kloppenheim_03_puresky', .62, 0, (-145, 26, 1.3, (1, .86, .72), 3.0), (.84, .93, 1.08)); stage.camera(eye, (-.5, 0, 3.9), 30, 14, 4.0); stage.grade((16, 75), (.60, .66, .74), .42)
+    return dict(exposure=.35)
+SHOTS = {f.__name__: f for f in (qinfang, xiaoxiang, yihong, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, hengwu, longcui)}
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(); p.add_argument('shot'); p.add_argument('--w', type=int, default=960); p.add_argument('--h', type=int, default=540); p.add_argument('--s', type=int, default=32); p.add_argument('--name'); p.add_argument('--border'); a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
