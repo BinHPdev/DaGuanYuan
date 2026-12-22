@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { HAZE, time } from './look.js';
 
-export function pool(depth, w, sun, hidden) {
+export function pool(depth, w, sun, hidden, size = [190, 120], res = [1280, 720]) {
   const shader = { name: 'pool', uniforms: { tDiffuse: { value: null }, textureMatrix: { value: null }, color: { value: null }, uDepth: { value: null }, uTime: { value: 0 }, uSun: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector4() } },
     vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv4; varying vec3 vW; void main() { vUv4 = textureMatrix * vec4(position, 1.); vec4 p = modelMatrix * vec4(position, 1.); vW = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
     fragmentShader: /* glsl */`uniform sampler2D tDiffuse, uDepth; uniform float uTime; uniform vec3 uSun, color; uniform vec4 uBox; varying vec4 vUv4; varying vec3 vW;${HAZE}
@@ -22,8 +22,8 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }` };
-  const o = new Reflector(new THREE.PlaneGeometry(190, 120), { textureWidth: 1280, textureHeight: 720, multisample: 4, clipBias: .002, color: 0x000000, shader });
-  const u = o.material.uniforms; u.color.value = new THREE.Color(.006, .022, .019); u.uDepth.value = depth; u.uTime = time; u.uSun.value = sun; u.uBox.value = new THREE.Vector4(w.x0, w.y0, 1 / (w.nx * w.g), 1 / (w.ny * w.g));
+  const o = new Reflector(new THREE.PlaneGeometry(...size), { textureWidth: res[0], textureHeight: res[1], multisample: 4, clipBias: .002, color: 0x000000, shader });
+  const u = o.material.uniforms; u.color.value = new THREE.Color(.009, .021, .015); u.uDepth.value = depth; u.uTime = time; u.uSun.value = sun; u.uBox.value = new THREE.Vector4(w.x0, w.y0, 1 / (w.nx * w.g), 1 / (w.ny * w.g));
   o.material.transparent = true; o.rotation.x = -Math.PI / 2;
   const mirror = o.onBeforeRender;  // small plants never show in the mirror
   o.onBeforeRender = function (...a) { const v = hidden.filter((h) => h.visible); v.forEach((h) => { h.visible = false; }); mirror.apply(o, a); v.forEach((h) => { h.visible = true; }); };

@@ -102,19 +102,28 @@ def zhengmen(W, log):
     bpy.ops.object.select_all(action='DESELECT'); [o.select_set(True) for o in L]; bpy.context.view_layer.objects.active = back; bpy.ops.object.join(); back.name = '地'
     outside(W, ('地', ground), (-60, 60, -34, 55.5), (-34, 34, -30, 46), np.random.default_rng(114), 170); return NS(ground=ground, shore=None)
 
+def thin_towers(objs):
+    for o in objs:  # storeys and high galleries are only ever seen from twenty metres or more
+        n, far = o.name.split('.')[0], o.location.y > 10; k = {'樓閣屋面': .28 if far else .55, '樓閣': .5 if far else 1, '廊顶': .28 if far else 1}.get(n, 1)
+        if k < 1: o.modifiers.new('far', 'DECIMATE').ratio = k
+GREEN = re.compile('lea(f|ves)|grass|fern|weed|shrub|island|searsia|willow|bark|bamboo|culm|haitang|xinghua|hongmei|needle|banana|lotus|pod|rock|boulder|cabbage|rape|reed_leaf|berry|petal|ivy')
+
 def xingqin(W, log):
     from film.world import xingqin as m; m.build(W, np.random.default_rng(18), (-10.6, -43, 1.9)); log('film scene'); ground = lambda x, y: np.full(np.shape(x), -.01)
     G = next(o for o in W.all_objects if o.name == '地'); bm = bmesh.new(); bm.from_mesh(G.data); bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == 0], context='FACES'); bm.to_mesh(G.data); bm.free(); b = Builder('草地'); X, Y = np.meshgrid(np.linspace(-42, 42, 90), np.linspace(-62, 42, 110), indexing='ij'); b.grid(np.stack([X, Y, ground(X, Y)], -1), mats.moss_dark()); o = b.build(W)
     bpy.ops.object.select_all(action='DESELECT'); G.select_set(True); o.select_set(True); bpy.context.view_layer.objects.active = G; bpy.ops.object.join()
-    for o in W.all_objects:  # storeys and high galleries are only ever seen from twenty metres or more
-        n, far = o.name.split('.')[0], o.location.y > 10; k = {'樓閣屋面': .28 if far else .55, '樓閣': .5 if far else 1, '廊顶': .28 if far else 1}.get(n, 1)
-        if k < 1: o.modifiers.new('far', 'DECIMATE').ratio = k
+    thin_towers(W.all_objects)
     outside(W, ('地', ground), (-42, 42, -62, 42), (-34, 34, -48, 38), np.random.default_rng(118), 130); return NS(ground=ground, shore=None)
 
 every = lambda x, y: np.ones(np.shape(x), bool)
 def court(w, y0, y1, out): return lambda x, y: ((np.abs(x) < w) & (y > y0) & (y < y1)) | ((np.abs(x) < 2.4) & (y > out) & (y <= y0 + .5))
 fov = lambda lens: round(math.degrees(2 * math.atan(10.125 / lens)), 1)
-def place(build, ground, sky, box, reach, shadow, page, walk=every, after=None, cliffs=False, tall=3.6, atlas=4096, device='GPU', grain=False): return NS(grain=grain, device=device, atlas=atlas, cliffs=cliffs, tall=tall, build=build, ground=ground, sky=sky, box=box, reach=reach, shadow=shadow, page=page, walk=walk, after=after)
+def place(build, ground, sky, box, reach, shadow, page, walk=every, after=None, cliffs=False, tall=3.6, atlas=4096, device='GPU', grain=False): return NS(tile=False, grain=grain, device=device, atlas=atlas, cliffs=cliffs, tall=tall, build=build, ground=ground, sky=sky, box=box, reach=reach, shadow=shadow, page=page, walk=walk, after=after)
+
+def tile(name):
+    """One 60 m square of the continuous garden: late afternoon light from the south-west, the same everywhere."""
+    from film.world import yuan; p = place(lambda W, log: yuan.build(W, name, log), '地', DAY, yuan.box(name), (1e9, 1e9, None), None, {}, device='CPU', cliffs=True, grain=True); p.tile = True; return p
+DAY = (.50, 90, (205, 33, 5.4, (1, .87, .68), .7))
 
 PLACES = dict(
     qinfang=place(qinfang, '地', (.42, 200, (50, 23, 5.5, (1, .82, .60), 1.0)), (-64, 64, -40, 44), (17, 17, 3.55), (46, 40), after=qinfang_after, tall=2.2, page=dict(

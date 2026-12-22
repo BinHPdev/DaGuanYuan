@@ -1,77 +1,70 @@
-"""玉石牌坊。第十七回：「正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就」；第十八回：額先書「天仙寶境」，賈妃命換「省親別墅」。
-Form: 五間六柱十一樓, the highest rank of Ming and Qing stone archways (the type of the 明十三陵 archway), scaled to this court.
-Front to -y, centred on the origin, about 24 m wide and 13 m tall. All stone: brackets, rafters and tiles too."""
+"""玉石牌坊。第十七回：「正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就」；第十八回：賈妃命換「省親別墅」。
+Form: 三間四柱七樓, the standard palace archway of Beijing (proportions after the 雍和宮 archways): stout square posts in 夾柱石, two architraves with carved
+panels between, deep bracket sets, and seven roofs on two levels. White stone body, yellow glazed tiles. Both faces are finished alike.
+Front to -y, centred on the origin, about 21 m wide and 12.5 m tall."""
 import math
 import numpy as np
-from ..lib.core import Builder, V, unit
-from ..lib import mats, arch, roof, kit, carve
-X = [-10.2, -6.9, -2.95, 2.95, 6.9, 10.2]; W = [.70, .80, .92, .92, .80, .70]; OPEN = [4.05, 4.85, 5.70, 4.85, 4.05]; PANEL = [.84, .98, 1.34, .98, .84]
+from ..lib.core import Builder, V
+from ..lib import mats, arch, roof, kit, relief
+X = [-9.2, -3.75, 3.75, 9.2]; W = [.92, 1.04, 1.04, .92]; OPEN = [4.65, 5.35, 4.65]; Z = V(0, 0, 1)
+FACES = ((-1, V(1, 0, 0)), (1, V(-1, 0, 0)))   # side, and the direction that reads left to right from there
 
-def hip(name, L, D, rise, rng, beasts):
-    """廡殿頂 of stone tiles with dragon-tail finials."""
-    b = Builder(name); hx, hy = L / 2, D / 2; m = roof.TILE()
-    for o, r, i, h, e in (((0, -hy, 0), (1, 0, 0), (0, 1, 0), hx, hx - hy), ((hx, 0, 0), (0, 1, 0), (-1, 0, 0), hy, 0.), ((0, hy, 0), (-1, 0, 0), (0, -1, 0), hx, hx - hy), ((-hx, 0, 0), (0, -1, 0), (1, 0, 0), hy, 0.)):
-        S = roof.Slope(o, r, i, h, hy, rise, e, .30, .22, min(1.3, h * .45)); roof.tiles(b, S, .20, .060, rng); roof.under(b, S, rng, overhang=.5); roof.ridge(b, roof.hipline(S, 1, .02)[:-1] - V(0, 0, .09), .14, .22, beasts, .30, rng)
-    e = max(hx - hy, .12); roof.ridge(b, np.stack([V(x, 0, rise + .02) for x in np.linspace(-e - .10, e + .10, 14)]), .18, .34, 0, 0, rng)
-    for s in (-1, 1):  # 吻獸: open jaws on the ridge, tail curling up and in
-        c = V(s * (e + .02), 0, rise + .30); k = np.linspace(0, 1, 16); P = c + np.stack([s * .20 * np.sin(k * 3.0) - s * .30 * k ** 2, 0 * k, k * .62 * (1 if L > 4 else .7)], 1); b.tube(P, .15 * (1 - .8 * k) + .012, m, 10, .6); q = np.linspace(0, 4.5, 14); b.tube(np.stack([P[-1] + V(-s * .11 * (1 - math.cos(t)) * math.exp(-t * .2), 0, .11 * math.sin(t) * math.exp(-t * .2)) for t in q]), .032, m, 7, .6)
-    return b, rise
+def hip(c, name, at, L, D, rise, rng, beasts, wen=.62):
+    """廡殿頂 of glazed tiles: calm eaves, heavy ridges, 正吻 at the ends."""
+    b = Builder(name); hx, hy = L / 2, D / 2; m = roof.TILE(); k = max(hx - hy * .92, .10)
+    for o, r, i, h, n, e in (((0, -hy, 0), (1, 0, 0), (0, 1, 0), hx, hy, k), ((hx, 0, 0), (0, 1, 0), (-1, 0, 0), hy, hx - k, 0.), ((0, hy, 0), (-1, 0, 0), (0, -1, 0), hx, hy, k), ((-hx, 0, 0), (0, -1, 0), (1, 0, 0), hy, hx - k, 0.)):
+        S = roof.Slope(o, r, i, h, n, rise, e, .17, .12, min(1.2, h * .5)); roof.tiles(b, S, .21, .066, rng); roof.under(b, S, rng, overhang=.62); roof.ridge(b, roof.hipline(S, 1, .02)[:-1] - V(0, 0, .09), .17, .24, beasts, .10, rng)
+    roof.ridge(b, np.stack([V(x, 0, rise + .02) for x in np.linspace(-k - .06, k + .06, 14)]), .22, .40, 0, 0, rng)
+    P = np.array([(-.10, 0), (.62, 0), (.66, .20), (.50, .26), (.58, .40), (.44, .52), (.50, .70), (.40, .92), (.18, 1.0), (.02, .90), (.06, .74), (.20, .78), (.22, .66), (.06, .56), (-.06, .36), (-.22, .26), (-.20, .10)]) * wen; n = len(P)
+    for s in (-1, 1):  # 正吻: jaws on the ridge, tail rolled inwards
+        q = np.concatenate([np.stack([s * (k + .06) - s * (P[:, 0] - .30 * wen), np.full(n, y), rise + .02 + P[:, 1]], 1) for y in (-.12, .12)]); b.add(q, [[i, (i + 1) % n, n + (i + 1) % n, n + i][::s] for i in range(n)], m, .75); ctr = len(q)
+        for g, y in ((0, -.12), (1, .12)): T = [(0, 1, 2), (0, 2, 16), (16, 2, 3), (16, 3, 15), (15, 3, 14), (14, 3, 4), (14, 4, 5), (14, 5, 13), (13, 5, 12), (12, 5, 6), (12, 6, 7), (12, 7, 11), (11, 7, 8), (11, 8, 10), (10, 8, 9)]; b.add(q[g * n:(g + 1) * n], [list(t)[::s * (1 if g else -1)] for t in T], m, .75)
+    b.build(c, at)
+
+def brackets(b, m, L, D, z, tiers, gap=.52):
+    """斗栱 all round, on a 平板枋."""
+    b.box((m, 0, z + .06), (L + .30, D + .30, .13), mats.stone('jade'), bevel=.02); z += .12; n = max(2, round(L / gap))
+    for s in (-1, 1): [arch.dougong(b, (m - L / 2 + L * i / n, s * D / 2, z), (0, s), tiers, 1.08) for i in range(n + 1)]; [arch.dougong(b, (m + s * L / 2, y, z), (s, 0), tiers, 1.08) for y in ((-D / 4, D / 4) if D > .8 else (0,))]
+    h = (.12 + .135 * tiers) * 1.08; b.box((m, 0, z + h / 2), (L - .05, D - .05, h), mats.stone('jade')); return z + h
+
+def beam(b, a, d, z, h, t, w, c):
+    """額枋: chamfered, with a sunk centre field of carved waves and plain 箍頭 at the ends."""
+    m, L = (a + d) / 2, d - a; b.box((m, 0, z + h / 2), (L, t, h), w, bevel=.045, tint=.7); f = L * .50
+    for s, u in FACES:
+        y = s * (t / 2); relief.panel(b, relief.WAVES, f, h * .56, .055, .016, (m, y + s * .004, z + h * .22), u, Z, c, 2 if f > 3 else 1)
+        for q in (z + h * .17, z + h * .83): b.box((m, y + s * .012, q), (f + .12, .05, .045), w, bevel=.012, tint=.8)
+        for g in (-1, 1): b.box((m + g * (f / 2 + .04), y + s * .012, z + h / 2), (.045, .05, h * .70), w, bevel=.012, tint=.8); [b.box((m + g * (L / 2 - e), y + s * .010, z + h / 2), (.05, .05, h * .94), w, bevel=.012, tint=.8) for e in (.30, .42, .80)]
 
 def archway(c, y, rng):
-    w = mats.stone('jade'); keep = mats.lacquer, roof.TILE, roof.LAC; mats.lacquer = lambda k='red': w; roof.TILE = lambda: w; roof.LAC = lambda k='red': w
-    try: _build(c, y, rng, w)
+    w, cv = mats.stone('jade'), mats.stone('carved'); keep = mats.lacquer, roof.TILE, roof.LAC; mats.lacquer = lambda k='red': w; roof.TILE = lambda: mats.tile('gold'); roof.LAC = lambda k='red': w
+    try: _build(c, y, rng, w, cv)
     finally: mats.lacquer, roof.TILE, roof.LAC = keep
-    g = mats.lacquer('gold'); kit.text(c, '省親別墅', (0, y - .40, OPEN[2] + .62 + PANEL[2] / 2), .74, g)
+    g = mats.lacquer('gold'); zc = OPEN[1] + 2.16 + .86
+    kit.text(c, '省親別墅', (0, y - .50, zc), .80, g, extrude=.02); kit.text(c, '省親別墅', (0, y + .50, zc), .80, g, rot=(math.pi / 2, 0, math.pi), extrude=.02)
 
-def _build(c, y, rng, w):
-    b = Builder('玉石牌坊'); top = [o + .62 + p + .70 + .16 for o, p in zip(OPEN, PANEL)]; H = [top[0], max(top[0], top[1]), max(top[1], top[2]), top[2], top[1], top[0]]
-    b.box((0, 0, .05), (22.8, 4.4, .16), w, bevel=.03)
+def _build(c, y, rng, w, cv):
+    b = Builder('玉石牌坊'); top = [o + 2.02 for o in OPEN]; b.box((0, 0, .05), (21.6, 4.6, .16), w, bevel=.03)
     for i, x in enumerate(X):
-        k = W[i]; inner = 0 < i < 5; h = H[i] + (.55 if inner else .1)
-        # 夾柱石: a 須彌座 block clamping each post, dragons on its faces, a crouching beast on either shoulder
-        for z0, z1, a, d in ((.10, .30, k + .72, 2.30), (.30, .42, k + .60, 2.16), (.42, 1.62, k + .48, 2.02), (1.62, 1.72, k + .60, 2.14), (1.72, 1.90, k + .70, 2.26)): b.box((x, 0, (z0 + z1) / 2), (a, d, z1 - z0), w, bevel=.025, tint=.6)
-        for s in (-1, 1):
-            yy = s * 1.02; q = np.linspace(0, 1, 60); g = 1 if (i + (s > 0)) % 2 else -1; fw = (k + .48) * .30; P = np.stack([x + g * fw * np.sin(q * 5.6 - .3) * (1.1 - .45 * q), np.full(60, yy - s * .02), .60 + .66 * q], 1); carve.dragon(b, P, (0, s, 0), .078, w, .8, horns=False)  # 螭
-            for u, v in ((-.33, .62), (.33, .62), (-.33, 1.28), (.33, 1.28), (.34, .95), (-.34, .95)): carve.cloud(b, (x + u * (k + .48), yy + s * .004, v), (1 if u < 0 else -1, 0, 0), (0, 0, 1), .23, w)
-            for e in (-1, 1): b.tube([(x + e * (k + .40) / 2, yy, .50), (x + e * (k + .40) / 2, yy, 1.54)], .022, w, 6)
-            for zz in (.50, 1.54): b.tube([(x - (k + .40) / 2, yy, zz), (x + (k + .40) / 2, yy, zz)], .022, w, 6)
-            carve.guardian(b, (x, s * .74, 1.90), (0, s), .78 if inner else .66, w)
-            kit.scrollwork(b, -.80, .80, 0, 0, .9, w) if False else None
-        if inner:  # 盤龍柱: round shafts with a full dragon climbing each
-            r = k * .46; b.lathe((x, 0, 1.88), [(r * 1.25, 0), (r * 1.30, .10), (r * 1.05, .20), (r, .26), (r * .96, h - 2.3), (r * 1.10, h - 2.18), (r * 1.10, h - 2.06), (r, h - 1.98), (r, h - 1.88)], w, 36, .6); lim = min(OPEN[i - 1], OPEN[i]) - .25
-            q = np.linspace(0, 1, 160); a = q * 2 * math.pi * 2.1 * (1 if x > 0 else -1); a = a - a[-1] - math.pi / 2; o = np.stack([np.cos(a), np.sin(a), 0 * a], 1); zz = 2.15 + (lim - 2.45) * q; P = np.stack([x + 0 * q, 0 * q, zz], 1) + o * (r + .085 + .02 * np.sin(q * 30))[:, None]; P[-14:, 1] -= np.linspace(0, .22, 14); P[-14:, 2] += np.linspace(0, .10, 14); carve.dragon(b, P, o, .150, w, .85)
-            for j in range(11): t = rng.uniform(0, 6.28); z = 2.2 + (lim - 2.3) * j / 10; o = V(math.cos(t), math.sin(t), 0); carve.cloud(b, V(x, 0, z) + o * (r + .015), V(-math.sin(t), math.cos(t), 0), V(0, 0, 1), .30, w)
-        else: b.box((x, 0, (1.88 + h) / 2), (k * .86, k * .86, h - 1.88), w, bevel=.07, tint=.6); [carve.cloud(b, (x, s * k * .435, 2.3 + .42 * j), (1 if j % 2 else -1, 0, 0), (0, 0, 1), .26, w) for s in (-1, 1) for j in range(int((h - 2.9) / .42))]
-    for i in range(5):
-        a, d = X[i] + W[i] * .42, X[i + 1] - W[i + 1] * .42; m = (a + d) / 2; L = d - a; mid = i == 2; z0 = OPEN[i]; z1 = z0 + .62; z2 = z1 + PANEL[i]; z3 = z2 + .70
-        b.box((m, 0, z0 + .30), (L + .1, .62, .60), w, bevel=.05); b.box((m, 0, (z1 + z2) / 2), (L + .1, .26 if not mid else .40, PANEL[i] + .06), w); b.box((m, 0, z2 + .34), (L + .1, .68, .68), w, bevel=.05); b.box((m, 0, z3 + .07), (L + .5, .92, .16), w, bevel=.03)
-        for s in (-1, 1):
-            n = (0, s, 0)
-            for zc, hh, dy, r in ((z0 + .30, .15, .31, .074), (z2 + .34, .17, .34, .084)):  # 二龍戲珠 on both architraves
-                if L > 2.6:
-                    for g in (-1, 1): q = np.linspace(0, 1, 90); xx = m + g * (L / 2 - .22 - (L / 2 - .78) * q); carve.dragon(b, np.stack([xx, np.full(90, s * dy), zc + hh * .72 * np.sin(q * 11 + 1.2) * (1 - .4 * q)], 1), n, r, w, .85)
-                    carve.pearl(b, (m, s * (dy + .02), zc - .02), .085, w)
-                else: q = np.linspace(0, 1, 90); carve.dragon(b, np.stack([m - s * (L / 2 - .2 - (L - .75) * q), np.full(90, s * dy), zc + hh * .7 * np.sin(q * 12)], 1), n, r * .95, w, .85)
-                for e in (-1, 1): b.tube([(a + .05, s * (dy - .015), zc + e * .255), (d - .05, s * (dy - .015), zc + e * .255)], .020, w, 6)
-            if mid:  # 額: framed name tablet with two 螭 on the borders
-                f = s * .23; P = PANEL[2]; zc = (z1 + z2) / 2; b.box((0, s * .24, zc), (3.75, .16, P - .08), w, bevel=.03); b.box((0, s * .315, zc), (3.32, .05, P - .32), mats.plain('jade_ground', .010, .030, .060, .35))
-                for e in (-1, 1): b.tube([(-1.66, s * .34, zc + e * (P / 2 - .15)), (1.66, s * .34, zc + e * (P / 2 - .15))], .030, w, 8); b.tube([(e * 1.66, s * .34, z1 + .15), (e * 1.66, s * .34, z2 - .15)], .030, w, 8); q = np.linspace(0, 1, 50); carve.dragon(b, np.stack([e * (2.18 + .13 * np.sin(q * 9)), np.full(50, s * .24), z1 + .12 + (P - .42) * q], 1), n, .055, w, .85, horns=False)
-            else:
-                k = max(2, round(L / .66))
-                for j in range(k): carve.cloud(b, (a + L * (j + .5) / k, s * .145, (z1 + z2) / 2 - .05), (1 if (j + (s > 0)) % 2 else -1, 0, 0), (0, 0, 1), .70, w)
-                b.box((m, s * .14, z1 + .06), (L, .05, .08), w); b.box((m, s * .14, z2 - .06), (L, .05, .08), w)
-            for e, g in ((a, 1), (d, -1)):  # 雀替
-                q = np.linspace(0, 1, 16); lo = z0 - .78 * (1 - q) ** 1.7 - .10 - .05 * np.sin(q * 9.4); xx = e + g * (.02 + min(1.25, L * .33) * q); b.grid(np.stack([np.stack([xx, np.full(16, s * .10), z0 + 0 * q], 1), np.stack([xx, np.full(16, s * .10), lo], 1), np.stack([xx, 0 * q, lo], 1)]), w, .6, False, g * s > 0); carve.cloud(b, (e + g * .34, s * .115, z0 - .34), (g, 0, 0), (0, 0, 1), .44, w)
-        # 樓: a taller roof over each bay
-        up = (.62, .74, .98, .74, .62)[i]; ln = L * (.60 if mid else .62); nb = 5 if mid else 3; zb = z3 + .15
-        for e in np.linspace(-ln / 2, ln / 2, 4 if mid else 3): b.box((m + e, 0, zb + up / 2), (.20, .52, up), w, bevel=.02)
-        b.box((m, 0, zb + up / 2), (ln, .14, up), w); b.box((m, 0, zb + up + .05), (ln + .35, .86, .13), w, bevel=.02)
-        for s in (-1, 1):
-            [carve.cloud(b, (m + e, s * .09, zb + up / 2 - .04), (e and np.sign(e) or 1, 0, 0), (0, 0, 1), up * .62, w) for e in ((np.arange(3) - 1) * ln / 3 if mid else (np.arange(2) - .5) * ln / 2)]; [arch.dougong(b, (m - ln / 2 + ln * k / nb, s * .24, zb + up + .10), (0, s), 2, 1.0) for k in range(nb + 1)]
-        [arch.dougong(b, (m + g * (ln / 2 + .06), 0, zb + up + .10), (g, 0), 2, 1.0) for g in (-1, 1)]; q, rs = hip('樓頂', ln + 1.75, 2.75 if mid else 2.45, (1.18, .98)[not mid], rng, 3 if mid else 2); q.build(c, (m, y, zb + up + .40))
-        if mid: carve.pearl(b, (0, 0, zb + up + .40 + rs + .48), .17, w)
-    for i, x in enumerate(X):  # 夾樓 over the inner posts, 邊樓 at the two ends
-        inner = 0 < i < 5; z = H[i] + (.55 if inner else .10) if inner else H[i] + .02; b.box((x, 0, z + .04), (1.05, .86, .14), w, bevel=.02)
-        for s in (-1, 1): [arch.dougong(b, (x + e, s * .24, z + .10), (0, s), 1, .95) for e in (-.32, .32)]
-        q, _ = hip('夾樓', 1.95, 1.90, .62, rng, 0); q.build(c, (x, y, z + .30))
+        k = W[i]; h = max(top[max(i - 1, 0)], top[min(i, 2)]); b.box((x, 0, h / 2 + .8), (k, k, h - 1.6), w, bevel=.10, tint=.7)
+        for z0, z1, a, d in ((.12, .34, k + 1.00, 2.70), (.34, .46, k + .84, 2.54), (.46, 1.98, k + .66, 2.34), (1.98, 2.10, k + .80, 2.50), (2.10, 2.26, k + .92, 2.62), (2.26, 2.40, k + .50, 2.0)): b.box((x, 0, (z0 + z1) / 2), (a, d, z1 - z0), w, bevel=.035, tint=.7)   # 夾柱石
+        for s, u in FACES: relief.panel(b, relief.WHOLE, 1.02 if i in (1, 2) else .98, 1.36, .10, .0125, (x, s * 1.17, .54), u, Z, cv)   # 龍蟠
+        for s in (-1, 1): relief.panel(b, relief.CLOUD, 1.9, 1.25, .06, .02, (x + s * (k + .66) / 2, 0, .60), V(0, s, 0), Z, cv)
+    for i in range(3):
+        a, d = X[i] + W[i] / 2 - .02, X[i + 1] - W[i + 1] / 2 + .02; m, L, mid = (a + d) / 2, d - a, i == 1; z = OPEN[i]; beam(b, a, d, z, .62, .74, w, cv); b.box((m, 0, z + .97), (L, .30, .72), w); beam(b, a, d, z + 1.32, .70, .84, w, cv); n = 5 if mid else 3
+        for s, u in FACES:   # 花板
+            for j in range(n): q = a + L * (j + .5) / n; relief.panel(b, relief.CLOUD, L / n - .26, .54, .06, .014, (q, s * .15, z + .70), u if j % 2 else u, Z, cv)
+            for j in range(n + 1): b.box((np.clip(a + L * j / n, a + .06, d - .06), s * .16, z + .97), (.13, .10, .72), w, bevel=.02, tint=.8)
+        for e, g in ((a, 1), (d, -1)):   # 雀替
+            q = np.linspace(0, 1, 18); l = min(1.35, L * .26); lo = z - .74 * (1 - q) ** 1.5 - .08 - .035 * np.sin(q * 12.5); xx = e + g * l * q
+            for s in (-1, 1): R = np.stack([np.stack([xx, np.full(18, s * .13), z + .01 + 0 * q], 1), np.stack([xx, np.full(18, s * .13), lo], 1), np.stack([xx, 0 * q, lo], 1)]); b.grid(R, w, .7, False, g * s > 0); b.tube(np.stack([xx, np.full(18, s * .14), lo + .02], 1), .028, w, 6)
+        t = top[i]; half = 2.10 if mid else 1.42; h = 1.72 if mid else 1.30   # 高栱柱 and the panel between: the name in the middle bay, dragons at the sides
+        for g in (-1, 1): b.box((m + g * half, 0, t + h / 2), (.34, .62, h), w, bevel=.04, tint=.75)
+        b.box((m, 0, t + h / 2), (2 * half, .40, h), w); b.box((m, 0, t + .07), (2 * half, .60, .16), w, bevel=.02); b.box((m, 0, t + h - .07), (2 * half, .60, .16), w, bevel=.02)
+        for s, u in FACES:
+            if mid: Q, sl = relief.bordered(2 * half - .36, h - .28, .012, .22, .13, None); relief.lay(b, Q, .012, (0, s * .25, t + .14), u, Z, cv, .95); b.box((0, s * .27, t + h / 2), (2 * half - .78, .06, h - .70), mats.plain('jade_ground', .010, .026, .082, .35))
+            else: relief.panel(b, relief.HEAD, 2 * half - .40, h - .30, .16, .012, (m, s * .20, t + .15), u, Z, cv)
+        zz = brackets(b, m, 2 * half + .30, .74, t + h, 3); hip(c, '明樓', (m, y, zz + .02), 2 * half + 3.0, 3.5 if mid else 3.2, 1.42 if mid else 1.24, rng, 5 if mid else 4, .74 if mid else .64)
+    for s in (-1, 1):   # 夾樓 over the inner posts, 邊樓 over the outer ones
+        x = s * 3.62; L = 1.75; b.box((x, 0, top[1] + .02), (L + .5, .70, .16), w); zz = brackets(b, x, L, .66, top[1] + .06, 2); hip(c, '夾樓', (x, y, zz + .02), L + 1.35, 2.6, .82, rng, 2, .46); b.box((s * 4.55, 0, (top[0] + top[1]) / 2), (.9, .62, top[1] - top[0] + .1), w)
+        x = s * 8.95; L = 1.62; zz = brackets(b, x, L, .66, top[0] + .02, 2); hip(c, '邊樓', (x, y, zz + .02), L + 1.7, 2.7, .86, rng, 3, .48)
     b.build(c, (0, y, 0))

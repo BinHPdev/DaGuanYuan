@@ -19,7 +19,11 @@ button:disabled { background: #55605a; cursor: default; }
 button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
 #hud { position: fixed; left: 16px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); font-size: 13px; line-height: 1.7; text-shadow: 0 1px 3px rgba(0, 0, 0, .75); pointer-events: none; }
 #sound { position: fixed; right: 16px; top: calc(14px + env(safe-area-inset-top, 0px)); font-size: 14px; padding: 8px 14px; background: rgba(24, 34, 30, .62); }
-#places { display: flex; gap: 22px; font-size: 17px; }
+#places { display: flex; font-size: 17px; }
+body > #places { position: fixed; right: 16px; top: calc(58px + env(safe-area-inset-top, 0px)); display: none; grid-template-columns: 1fr 1fr; gap: 2px 18px; padding: 12px 18px; background: rgba(24, 34, 30, .82); border-radius: 3px; }
+body.list > #places { display: grid; }
+#places { flex-wrap: wrap; justify-content: center; max-width: 44em; gap: 6px 22px; }
+#menu { position: fixed; right: 128px; top: calc(14px + env(safe-area-inset-top, 0px)); font-size: 14px; padding: 8px 14px; background: rgba(24, 34, 30, .62); }
 #places a { color: var(--paper); opacity: .75; text-decoration: none; padding: 6px 2px; }
 #places a[aria-current], #places a:hover { opacity: 1; border-bottom: 1px solid currentColor; }
 #places a:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
@@ -37,6 +41,7 @@ button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
 </div>
 <div id="hud" hidden>WASD 或方向键行走，按住 Shift 快走，拖动画面环顾</div>
 <button id="sound" hidden aria-pressed="true">水声：开</button>
+<button id="menu" hidden>去别处</button>
 <button id="door" hidden></button>
 <div id="stick" hidden><i></i></div>
 <script type="module" src="./src/film/walk.js"></script>

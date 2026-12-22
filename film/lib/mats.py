@@ -68,6 +68,8 @@ def damp(g, col, rough, lo=.15, hi=.9):
 @mat
 def tile(kind='grey'):
     g = G('tile_' + kind); t = g.attr('tint')
+    if kind != 'grey':  # 琉璃瓦: glaze over clay, pooled darker in the hollows, dusty on top
+        a, z = {'gold': ((.21, .080, .010), (.50, .235, .032)), 'green': ((.012, .062, .030), (.045, .17, .085))}[kind]; base = g.mix(t, a, z); base = g.mix(g.ramp(g.noise(1.3, 8, .7), .44, .70, 0, .70), base, (.15, .105, .05)); base = g.mix(g.ramp(g.ao(.12), .25, .85, .7, 0), base, (.03, .02, .012)); g.bsdf(base, g.ramp(g.noise(6), .3, .7, .22, .46), g.bump(g.noise(30, 5, .6), .003, .5)); return g.m
     base = g.mix(t, (.062, .066, .068), (.165, .168, .162)); base = g.mix(g.ramp(t, .93, .97), base, (.20, .165, .125))
     d = g.tex('grey_roof_tiles_02', 'diff', 1.1, True); base = g.mix(.55, base, g.hsv(d, s=.35, v=1.6), 'OVERLAY')
     base = g.mix(g.ramp(g.noise(.55, 8, .65), .5, .72), base, (.055, .058, .05))
@@ -91,11 +93,11 @@ def lacquer(kind='red'):
 @mat
 def stone(kind='white'):
     g = G('stone_' + kind); tint = g.attr('tint')
-    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24), 'jade': (.62, .60, .55)}[kind]; dirt = .85 if kind == 'jade' else 1.0  # 漢白玉: whiter, less weathered
+    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24), 'jade': (.62, .60, .55), 'carved': (.50, .505, .485)}[kind]; dirt = 1.15 if kind == 'jade' else 1.0  # 漢白玉: whiter, less weathered
     d = g.hsv(g.tex('concrete_floor_worn_001', 'diff', .55, True), s=.4, v=1.35); c = g.mix(.6, base, d, 'OVERLAY')
-    c = g.mix(1, c, g.mix(tint, (.80, .79, .76), (1.12, 1.10, 1.05)), 'MULTIPLY')
+    c = g.mix(1, c, g.mix(tint, *(((.085, .080, .066), (1.22, 1.21, 1.17)) if kind == 'carved' else ((.80, .79, .76), (1.12, 1.10, 1.05)))), 'MULTIPLY')  # carved: tint is the depth of the cut, hollows hold dirt
     streak = g.ramp(g.noise(1, 7, .65, g.scale(g.co, (5.5, 5.5, .35))), .48, .72)
-    c = g.mix(g.math('MULTIPLY', streak, .55 * dirt), c, (.10, .098, .082))
+    c = g.mix(g.math('MULTIPLY', streak, 0. if kind == 'carved' else .55 * dirt), c, (.10, .098, .082))
     c = g.mix(g.ramp(g.noise(9, 8, .7), .60, .74, 0, .6 * dirt), c, (.16, .155, .115))
     moss = g.math('MULTIPLY', g.ramp(g.up(), .3, .9), g.ramp(g.noise(2.3, 7, .7), .58, .70)); c = g.mix(g.math('MULTIPLY', moss, .65 * dirt), c, (.055, .065, .022))
     c = g.mix(g.ramp(g.ao(.2), .25, .9, .8, 0), c, (.035, .034, .026)); c, r = damp(g, c, (.72, .72, .72))
@@ -246,7 +248,7 @@ def cloth(): g = G('cloth'); c = g.mix(g.noise(2, 6), (.030, .060, .105), (.050,
 
 def pale(m, moss=.8, white=.6):
     """白石苔斑 variant of a scanned rock material: bleached, with moss where it faces up."""
-    m = m.copy(); g = object.__new__(G); g.m, g.t = m, m.node_tree; p = next(n for n in g.t.nodes if n.type == 'BSDF_PRINCIPLED'); s = p.inputs['Base Color']; c = s.links[0].from_socket if s.links else tuple(s.default_value)[:3]
+    n = m.name; m = m.copy(); m.name = '%s.%03d' % (n, moss * 100); g = object.__new__(G); g.m, g.t = m, m.node_tree; p = next(n for n in g.t.nodes if n.type == 'BSDF_PRINCIPLED'); s = p.inputs['Base Color']; c = s.links[0].from_socket if s.links else tuple(s.default_value)[:3]
     co = g.pos(); d = g.hsv(c, s=.35, v=1.6); d = g.mix(white * .5, d, (.36, .355, .32)); d = g.mix(g.math('MULTIPLY', g.ramp(g.noise(1, 7, .65, g.scale(co, (2.6, 2.6, .28))), .48, .68), .6), d, (.10, .10, .082)); d = g.mix(g.ramp(g.noise(.9, 8, .7, co), .5, .72, 0, .6), d, (.17, .165, .14)); d = g.mix(g.ramp(g.ao(.8), .2, .85, .75, 0), d, (.055, .055, .042)); k = g.math('MULTIPLY', g.ramp(g.up(), .0, .6), g.ramp(g.noise(.8, 8, .7, co), .38, .54)); d = g.mix(g.math('MULTIPLY', k, moss), d, g.mix(g.noise(12, 5, co=co), (.028, .048, .010), (.085, .115, .028))); g.t.links.new(d, s); return m
 @mat
 def snow():

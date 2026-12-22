@@ -1,28 +1,33 @@
-// First-person walk through one place of the garden, chosen by ?at=<place>.
+// First-person walk. The whole garden, starting at ?to=<spot>; or a single scene with its own hour and light, ?at=<place>.
 import * as THREE from 'three';
 import { load } from './scene.js';
+import { loadGarden } from './garden.js';
 import { time } from './look.js';
 import { soundscape } from '../soundscape.js';
 
 const $ = (id) => document.getElementById(id), EYE = 1.62;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); document.body.prepend(renderer.domElement);
 renderer.toneMapping = THREE.AgXToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
-const camera = new THREE.PerspectiveCamera(55, 1, .08, 400), me = { x: 0, z: 0, y: 0, yaw: 0, pitch: .05, vx: 0, vz: 0, bob: 0 }, top = Math.min(devicePixelRatio, 1.5); let ratio = top;
+const camera = new THREE.PerspectiveCamera(55, 1, .1, 3200), me = { x: 0, z: 0, y: 0, yaw: 0, pitch: .05, vx: 0, vz: 0, bob: 0 }, top = Math.min(devicePixelRatio, 1.5); let ratio = top;
 const size = () => { camera.aspect = innerWidth / innerHeight; camera.fov = camera.aspect < 1 ? 72 : 55; camera.updateProjectionMatrix(); renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); }; addEventListener('resize', size); size();
 
-const NAMES = { zhengmen: '正門', qinfang: '沁芳亭', xiaoxiang: '瀟湘館', yihong: '怡紅院', xingqin: '省親別墅' }, asked = new URLSearchParams(location.search).get('at'), here = asked in NAMES ? asked : 'qinfang', go = (k) => { location.search = `?at=${k}`; };
-for (const [k, n] of Object.entries(NAMES)) { const a = document.createElement('a'); a.textContent = n; a.href = `?at=${k}`; if (k === here) a.setAttribute('aria-current', 'page'); $('places').append(a); }
-$('gate').querySelector('h1').textContent = NAMES[here]; document.title = `${NAMES[here]} · 游园`;
-const W = await load(`./film/${here}/`, renderer, (p) => { $('enter').textContent = `正在布景 ${Math.round(p * 100)}%`; });
+const NAMES = { zhengmen: '正門', qinfang: '沁芳亭', xiaoxiang: '瀟湘館', yihong: '怡紅院', xingqin: '省親別墅·元宵夜' }, ask = new URLSearchParams(location.search), single = ask.get('at') in NAMES ? ask.get('at') : null, go = (k) => { location.search = `?at=${k}`; };
+const yuan = single ? null : await fetch('./film/yuan/index.json').then((r) => (r.headers.get('content-type')?.includes('json') ? r.json() : null)).catch(() => null), here = yuan ? 'yuan' : single || 'qinfang', spot = yuan && (yuan.spots.find((s) => s.id === ask.get('to')) || yuan.spots[0]);
+const link = (n, href, on) => { const a = document.createElement('a'); a.textContent = n; a.href = href; if (on) a.setAttribute('aria-current', 'page'); $('places').append(a); return a; }, title = yuan ? spot.name : NAMES[here];
+if (yuan) { for (const s of yuan.spots) link(s.name, `?to=${s.id}`, s === spot).onclick = (e) => { if (walking) { e.preventDefault(); travel(s); } }; link(NAMES.xingqin, '?at=xingqin'); } else for (const [k, n] of Object.entries(NAMES)) link(n, `?at=${k}`, k === here);
+$('gate').querySelector('h1').textContent = title; document.title = `${title} · 游园`;
+const shown = (p) => { $('enter').textContent = `正在布景 ${Math.round(p * 100)}%`; }, W = yuan ? await loadGarden('./film/yuan/', renderer, shown, spot.at) : await load(`./film/${here}/`, renderer, shown); if (yuan) W.J.text = spot.text;
 const { J } = W; renderer.toneMappingExposure = 2 ** J.exposure; $('gate').querySelector('p').textContent = J.text; [me.x, me.z, me.yaw] = J.start;
 const audio = soundscape(), keys = new Set(), stick = { x: 0, y: 0 }; let walking = false, held = null;
+async function travel(s) { $('menu').textContent = '正在前往'; await W.around(s.at[0], s.at[1]); [me.x, me.z, me.yaw] = s.at; me.y = W.floor(me.x, me.z); me.pitch = .05; document.body.classList.remove('list'); $('menu').textContent = '去别处'; }
+$('menu').onclick = () => document.body.classList.toggle('list');
 addEventListener('keydown', (e) => { keys.add(e.code); if (/^Arrow|Space/.test(e.code)) e.preventDefault(); }); addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 const cv = renderer.domElement; cv.onpointerdown = (e) => { held = e.pointerId; cv.setPointerCapture(held); cv.style.cursor = 'grabbing'; }; cv.onpointerup = cv.onpointercancel = () => { held = null; cv.style.cursor = ''; };
 cv.onpointermove = (e) => { if (e.pointerId !== held) return; me.yaw += e.movementX * .0032; me.pitch = THREE.MathUtils.clamp(me.pitch + e.movementY * .0028, -1.3, 1.3); };
 const pad = $('stick'), push = (e) => { const r = pad.getBoundingClientRect(), x = (e.clientX - r.left - 58) / 42, y = (e.clientY - r.top - 58) / 42, k = Math.max(1, Math.hypot(x, y)); stick.x = x / k; stick.y = y / k; pad.firstElementChild.style.transform = `translate(${stick.x * 36}px,${stick.y * 36}px)`; };
 pad.onpointerdown = (e) => { pad.setPointerCapture(e.pointerId); push(e); pad.onpointermove = push; }; pad.onpointerup = pad.onpointercancel = () => { pad.onpointermove = null; stick.x = stick.y = 0; pad.firstElementChild.style.transform = ''; };
 let loud = true; const sound = (v) => { loud = v; audio.enable(v ? .8 : 0); $('sound').textContent = v ? '水声：开' : '水声：关'; $('sound').setAttribute('aria-pressed', v); }; $('sound').onclick = () => sound(!loud);
-$('enter').onclick = () => { walking = true; $('gate').classList.add('gone'); $('hud').hidden = matchMedia('(pointer: coarse)').matches; pad.hidden = !$('hud').hidden; $('sound').hidden = false; sound(true); setTimeout(() => { $('hud').hidden = true; }, 9000); cv.focus(); };
+$('enter').onclick = () => { walking = true; $('gate').classList.add('gone'); $('hud').hidden = matchMedia('(pointer: coarse)').matches; pad.hidden = !$('hud').hidden; $('sound').hidden = false; $('menu').hidden = !yuan; if (yuan) document.body.append($('places')); sound(true); setTimeout(() => { $('hud').hidden = true; }, 9000); cv.focus(); };
 me.y = W.floor(me.x, me.z);
 
 const can = (x, z) => { const f = W.floor(x, z); return f > -5 && Math.abs(f - me.y) < .42; };
@@ -34,10 +39,11 @@ function step(dt) {
   const went = Math.hypot(me.x - ox, me.z - oz); me.y += (W.floor(me.x, me.z) - me.y) * (1 - Math.exp(-dt * 11)); me.bob += went * 4.1; return went;
 }
 let open = null; $('door').onclick = () => go(open[0]); addEventListener('keydown', (e) => { if (e.code === 'KeyE' && open) go(open[0]); });
-let last = performance.now(), slow = 0, n = 0, acc = 0, fps = 0, frozen = false;
+let tick = 0, last = performance.now(), slow = 0, n = 0, acc = 0, fps = 0, frozen = false;
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000), raw = now - last; last = now; time.value += dt; const went = walking && !frozen ? step(dt) : 0;
   if (!frozen) { camera.position.set(me.x, me.y + EYE + Math.sin(me.bob) * .012, me.z); camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ'); } camera.updateMatrixWorld();
+  if (yuan && !(tick++ % 20)) W.around(camera.position.x, camera.position.z);
   W.cull(camera); renderer.render(W.scene, camera);
   if (walking) audio.update({ x: camera.position.x + J.at[0], z: camera.position.z + J.at[1] }, me.yaw, went, here === 'qinfang' && Math.abs(me.x) < 3.4 && Math.abs(me.z) < 3.4 ? .3 : 0, {}, 'summer');
   const door = walking && J.links.find(([, x, z, r]) => Math.hypot(me.x - x, me.z - z) < r) || null; if (door !== open) { open = door; $('door').hidden = !door; if (door) $('door').textContent = `往${NAMES[door[0]]}`; }

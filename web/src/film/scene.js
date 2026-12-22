@@ -4,9 +4,17 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { baked, dome, setHaze } from './look.js';
 import { pool } from './water.js';
 
-const SWAY = [[/willow_leaf/, .22], [/bamboo_leaf/, .06], [/ivy/, 0], [/needle/, .015], [/haitang|tree_leaf|banana/, .03], [/island|searsia/, .05], [/grass|weed|fern|shrub/, .05], [/lotus/, .02]];
-const LOD = [[/island|jacaranda/, 24], [/bamboo|culm/, 11], [/banana/, 14], [/willow|bark/, 26], [/searsia|shrub_02/, 13], [/rock|boulder/, 13], [/grass/, 9]];
-const hit = (table, s, or) => (table.find(([r]) => r.test(s)) || [0, or])[1];
+export const SWAY = [[/willow_leaf/, .22], [/bamboo_leaf/, .06], [/ivy/, 0], [/needle/, .015], [/haitang|tree_leaf|banana/, .03], [/island|searsia/, .05], [/grass|weed|fern|shrub/, .05], [/lotus/, .02]];
+export const LOD = [[/island|jacaranda/, 24], [/bamboo|culm/, 11], [/banana/, 14], [/willow|bark/, 26], [/searsia|shrub_02/, 13], [/rock|boulder/, 13], [/grass/, 9]];
+export const hit = (table, s, or) => (table.find(([r]) => r.test(s)) || [0, or])[1];
+
+/** One mesh of a package: 28-byte vertices written by emit() in export.py. */
+export function unpack(J, bin, k) {
+  const { v: [o, n], i: [io, ni], lo, size } = J.meshes[k], B = 28, g = new THREE.BufferGeometry(), dv = new DataView(bin, o, n * B), p = new Float32Array(n * 3), uv = new Float32Array(n * 2), nor = new Int8Array(n * 4), alb = new Uint8Array(n * 4), li = new Uint8Array(n * 4), raw = new Uint8Array(bin, o, n * B);
+  for (let i = 0; i < n; i++) { const b = i * B; for (let a = 0; a < 3; a++) p[i * 3 + a] = lo[a] + dv.getUint16(b + a * 2, true) / 65535 * size[a]; uv[i * 2] = dv.getFloat32(b + 8, true); uv[i * 2 + 1] = dv.getFloat32(b + 12, true); for (let a = 0; a < 4; a++) { nor[i * 4 + a] = dv.getInt8(b + 16 + a); alb[i * 4 + a] = raw[b + 20 + a]; li[i * 4 + a] = raw[b + 24 + a]; } }
+  const at = (a, s, q) => new THREE.BufferAttribute(a, s, q), quad = (a) => { const b = new THREE.InterleavedBuffer(a, 4); return new THREE.InterleavedBufferAttribute(b, 3, 0, true); };
+  g.setAttribute('position', at(p, 3)); g.setAttribute('uv', at(uv, 2)); g.setAttribute('normal', quad(nor)); g.setAttribute('aAlb', at(alb, 4, true)); g.setAttribute('aLight', quad(li)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(bin.slice(io, io + ni * 4)), 1)); g.computeBoundingSphere(); return g;
+}
 
 export async function load(base, renderer, progress) {
   const J = await (await fetch(base + 'scene.json')).json(), names = new Set(); setHaze(J.haze);
@@ -17,12 +25,7 @@ export async function load(base, renderer, progress) {
   const [bin, sky, depth] = await Promise.all([fetch(base + 'scene.bin').then((r) => r.arrayBuffer()).then(tick), new HDRLoader().loadAsync(base + 'sky.hdr').then(tick), J.water ? tl.loadAsync(base + 'depth.webp').then(tick) : null, ...[...names].map(tex)]);
   if (depth) { depth.generateMipmaps = false; depth.minFilter = THREE.LinearFilter; }
 
-  function geometry(k) {
-    const { v: [o, n], i: [io, ni], lo, size } = J.meshes[k], B = 28, g = new THREE.BufferGeometry(), dv = new DataView(bin, o, n * B), p = new Float32Array(n * 3), uv = new Float32Array(n * 2), nor = new Int8Array(n * 4), alb = new Uint8Array(n * 4), li = new Uint8Array(n * 4), raw = new Uint8Array(bin, o, n * B);
-    for (let i = 0; i < n; i++) { const b = i * B; for (let a = 0; a < 3; a++) p[i * 3 + a] = lo[a] + dv.getUint16(b + a * 2, true) / 65535 * size[a]; uv[i * 2] = dv.getFloat32(b + 8, true); uv[i * 2 + 1] = dv.getFloat32(b + 12, true); for (let a = 0; a < 4; a++) { nor[i * 4 + a] = dv.getInt8(b + 16 + a); alb[i * 4 + a] = raw[b + 20 + a]; li[i * 4 + a] = raw[b + 24 + a]; } }
-    const at = (a, s, q) => new THREE.BufferAttribute(a, s, q), quad = (a) => { const b = new THREE.InterleavedBuffer(a, 4); return new THREE.InterleavedBufferAttribute(b, 3, 0, true); };
-    g.setAttribute('position', at(p, 3)); g.setAttribute('uv', at(uv, 2)); g.setAttribute('normal', quad(nor)); g.setAttribute('aAlb', at(alb, 4, true)); g.setAttribute('aLight', quad(li)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(bin.slice(io, io + ni * 4)), 1)); g.computeBoundingSphere(); return g;
-  }
+  const geometry = (k) => unpack(J, bin, k);
   const material = (n, extra = {}) => { const m = J.materials[n], t = (k, s = '') => (m[k] ? T[m[k] + s] : undefined); return baked({ range: J.range, sky0: J.sky0, map: t('map', '|s'), normalMap: t('normal'), light: t('light'), detail: t('detail'), detailN: t('detailN'), rough: m.rough, metal: m.metal, vertex: m.vertex, plant: m.plant, leaf: m.leaf, cut: m.cut, gain: m.gain, emit: m.emit, ...extra }); };
 
   const scene = new THREE.Scene(); sky.mapping = THREE.EquirectangularReflectionMapping; const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(sky).texture; scene.add(dome(sky));

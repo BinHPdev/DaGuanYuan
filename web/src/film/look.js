@@ -57,17 +57,17 @@ bk = max(bk, vec3(.083, .079, .070) * ${sky0.toFixed(4)}); irradiance += bk * PI
 ${leaf ? 'reflectedLight.directDiffuse += max(dot(-geometryNormal, directLight.direction), 0.) * directLight.color * diffuseColor.rgb * vec3(1.10, 1.12, .50) * 1.05 * RECIPROCAL_PI;' : ''}`);
     s.fragmentShader = swap(f, '#include <tonemapping_fragment>', 'gl_FragColor.rgb = haze(gl_FragColor.rgb, length(vViewPosition));\n#include <tonemapping_fragment>');
   };
-  m.customProgramCacheKey = () => [!!map, !!normalMap, !!light, !!detail, vertex, plant, leaf, cut, bend, sway, gain, height.toFixed(2)].join();
+  m.userData.light = light; m.customProgramCacheKey = () => [!!map, !!normalMap, !!light, !!detail, vertex, plant, leaf, cut, bend, sway, gain, height.toFixed(2)].join();
   return m;
 }
 
 /** Sky dome sampled from the same HDRI as the film, with the film's haze over it. */
-export function dome(tex) {
+export function dome(tex, low = false) {
   const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { t: { value: tex } },
     vertexShader: 'varying vec3 d; void main() { d = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.); gl_Position = p.xyww; }',
     fragmentShader: `uniform sampler2D t; varying vec3 d;${HAZE}
 void main() { vec3 n = normalize(d); vec2 uv = vec2(atan(n.z, n.x) * .15915494 + .5, asin(clamp(n.y, -1., 1.)) * .31830989 + .5);
-gl_FragColor = vec4(haze(textureLod(t, uv, 0.).rgb, 1e5), 1.);
+vec3 c = textureLod(t, uv, 0.).rgb; gl_FragColor = vec4(mix(c, haze(c, 1e5), ${low ? 'exp(-max(n.y, 0.) * 9.)' : '1.'}), 1.);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }` });

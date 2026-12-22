@@ -44,6 +44,10 @@
 - kloppenheim_03_puresky（4k）https://polyhaven.com/a/kloppenheim_03_puresky
 - belfast_sunset_puresky（4k）https://polyhaven.com/a/belfast_sunset_puresky
 
+## 石雕
+
+- 御路石正面坐龙的高低图 `film/data/long_yulu.png`：由照片「石地發製御路」（作者 丘崈，CC0）经 `film/gen_relief.py` 还原 https://commons.wikimedia.org/wiki/File:石地發製御路.jpg
+
 ## 程序生成
 
 - 瓦、椽、斗拱、栏板、兽面、柳、荷、竹、卵石：film/lib 与 film/world 的代码生成

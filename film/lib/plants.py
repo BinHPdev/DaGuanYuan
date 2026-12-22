@@ -155,7 +155,7 @@ def pale_rocks(srcs, moss=.8, white=.6):
     out = []
     for o in srcs:
         if (o.name, moss) not in _pale:
-            d = o.data.copy()
+            d = o.data.copy(); d.name = '%s_%03d' % (o.data.name, moss * 100)
             for i, m in enumerate(d.materials):
                 if m: d.materials[i] = _pale.setdefault((m.name, moss, white), None) or _pale.__setitem__((m.name, moss, white), mats.pale(m, moss, white)) or _pale[(m.name, moss, white)]
             _pale[(o.name, moss)] = bpy.data.objects.new('白石_' + o.name, d)

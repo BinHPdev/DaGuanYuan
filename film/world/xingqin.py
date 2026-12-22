@@ -3,7 +3,7 @@ Axis along y: archway (paifang.py) at y=-24, terrace hall at y=0, 大觀樓 behi
 import math, bpy
 import numpy as np
 from ..lib.core import Builder, V, collection, unit
-from ..lib import mats, arch, roof, plants, kit
+from ..lib import mats, arch, roof, plants, kit, relief
 from . import paifang
 
 def terrace(c, rng, z, x, y0, y1, xs):
@@ -13,9 +13,7 @@ def terrace(c, rng, z, x, y0, y1, xs):
     for s in (-1, 1):
         u = sorted((s * r0, s * g)); arch.stairs(b, u[0], u[1], y0 - .15 - .34 * n, .34, 0, z, n, w, 1, .0); arch.balustrade(b, [(s * (g + .18), y0 - .34 * n - .2, .06), (s * (g + .18), y0 + .1, z), (s * (x - .15), y0 + .1, z), (s * (x - .15), y1, z)], rng=rng)
         for k in np.arange(g + 1.2, x - .2, 1.55): b.tube([(s * k, y0 - .05, z - .10), (s * k, y0 - .30, z - .08), (s * k, y0 - .46, z - .12)], [.10, .10, .055], w, 10, .7); [b.tube([(s * k + q * .05, y0 - .28, z), (s * k + q * .09, y0 - .22, z + .10)], [.022, .006], w, 5, .7) for q in (-1, 1)]  # 螭首
-    a, e = V(0, y0 - .34 * n - .2, .08), V(0, y0, z + .02); d = unit(e - a); b.beam(a, e, 2 * r0 - .1, .22, w, bevel=.03); kk = np.linspace(.05, .95, 70); L = np.linalg.norm(e - a); up = V(0, -d[2], d[1]); b.tube(np.stack([a + d * L * k + up * .13 + V(.50 * math.sin(k * 15), 0, 0) for k in kk]), .13 * np.sin(np.pi * kk) ** .5, w, 10, .8)
-    for k in np.linspace(.06, .94, 15):  # clouds round the ramp dragon
-        for sx in (-1, 1): q = np.linspace(0, 4.4, 14); rr = .20 * np.exp(-q * .3); o = a + d * L * k + up * .125 + V(sx * (.92 + .1 * math.sin(k * 40)), 0, 0); b.tube(np.stack([o + V(1, 0, 0) * (u * math.cos(t) * sx) + d * (u * math.sin(t)) for u, t in zip(rr, q)]), np.linspace(.022, .038, 14), w, 6, .8)
+    a, e = V(0, y0 - .34 * n - .2, .08), V(0, y0, z + .02); d = unit(e - a); b.beam(a, e, 2 * r0 + .02, .22, w); up = V(0, -d[2], d[1]); relief.yulu(b, 2 * r0 + .02, float(np.linalg.norm(e - a)), a + up * .115, V(1, 0, 0), d, mats.stone('carved'))  # 御路石
     b.build(c)
 
 def ding(c, loc, s=1.0):
@@ -35,23 +33,24 @@ def build(coll, rng, eye):
     c = collection('省親別墅', coll); b = Builder('地'); T = 1.55
     b.box((0, 0, -.1), (150, 150, .18), mats.moss_dark()); b.box((0, -26, -.02), (25, 52, .12), mats.paving()); b.box((0, -26, .0), (3.6, 52, .12), mats.paving())
     b.build(c); paifang.archway(c, -24.5, rng); terrace(c, rng, T, 11.5, -10.5, 11, 0)
+    grey = roof.TILE; roof.TILE = lambda: mats.tile('gold')  # 「金輝獸面，彩煥螭頭」
     kit.tower(c, (0, 3.6, 0), [(17.5, 10.6, 4.3, 'full'), (14.5, 7.6, 1.45, 'attic')], rng, T + .1, 7, 3, plaq=('顧恩思義', 1), rise=3.3)
     kit.tower(c, (0, 24, 0), [(19, 11.5, 4.6, 'full'), (16.4, 8.9, 4.2, 'full'), (13.8, 6.3, 3.9, 'full')], rng, 4.6, 5, 3, plaq=('大觀樓', 2), rise=3.4, pattern='rhomb'); f = Builder('樓基'); f.box((0, 24, 2.2), (22, 14.5, 4.75), mats.ashlar()); arch.balustrade(f, [(-10.8, 17, 4.58), (10.8, 17, 4.58)], rng=rng); arch.balustrade(f, [(-10.8, 17, 4.58), (-10.8, 31, 4.58)], rng=rng)
     for s, nm in ((1, '綴錦閣'), (-1, '含芳閣')):
-        x = s * 21.5; f.box((x, 12, .3), (12.5, 10.5, .95), mats.ashlar()); kit.tower(c, (x, 12, 0), [(10.2, 8.2, 4.1, 'full'), (7.8, 5.8, 3.7, 'full')], rng, .8, 3, 3, plaq=(nm, 1), rise=2.6, pattern='rhomb'); kit.gallery(c, (s * 9.6, 23.5), (s * 21.5, 23.5), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4); kit.gallery(c, (s * 21.5, 23.5), (s * 21.5, 16.4), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4)
+        roof.TILE = lambda: mats.tile('green'); x = s * 21.5; f.box((x, 12, .3), (12.5, 10.5, .95), mats.ashlar()); kit.tower(c, (x, 12, 0), [(10.2, 8.2, 4.1, 'full'), (7.8, 5.8, 3.7, 'full')], rng, .8, 3, 3, plaq=(nm, 1), rise=2.6, pattern='rhomb'); kit.gallery(c, (s * 9.6, 23.5), (s * 21.5, 23.5), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4); kit.gallery(c, (s * 21.5, 23.5), (s * 21.5, 16.4), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4)
         kit.gallery(c, (s * 13.2, -34), (s * 13.2, 3), .35, rng, 2.0, 2.9, 'red', (s > 0, s < 0))
         for y in np.arange(-32.7, 3, 2.64): kit.lantern(c, (s * 12.2, y, 3.0), 1.0)
         for y in (-30, -21, -12, -3): kit.lamp(c, (s * 12.6, y, 2.4), 28)
         for y in (-20, -14.8): lampstand(c, (s * 5.4, y, .04), rng)
         ding(c, (s * 7.2, -7.6, T), 1.05); plants.crane(c, (s * 9.6, -8.4, T), -math.pi / 2, 'alert', 1.15)
         for i in range(3): kit.lamp(c, (s * (17 + i * 3.5), 6.6, 3.8), 30); kit.lamp(c, (s * (18 + i * 3), 8.0, 9), 18)
-    f.build(c)
+    f.build(c); roof.TILE = grey
     for x in np.linspace(-7.5, 7.5, 7): kit.lantern(c, (x, -2.35, T + 4.35), 1.25)
     for x in (-6.5, -2.2, 2.2, 6.5): kit.lamp(c, (x, -2.6, T + 3.1), 45); kit.lamp(c, (x, 17.4, 7.4), 40)
     for z, w in ((13.9, 7), (19.4, 5.5)):
         for x in np.linspace(-w, w, 6): kit.lantern(c, (x, 24 - (4.0 if z < 15 else 2.7) - .9, z - .5), 1.1)
         for x in (-w * .7, 0, w * .7): kit.lamp(c, (x, 24 - (4.0 if z < 15 else 2.7) - 1.2, z - 1.4), 40)
-    for x in (-4.5, 0, 4.5): kit.lantern(c, (x, -24.9, 4.25 if x == 0 else 3.55), 1.35); kit.lamp(c, (x, -25.6, 2.3), 26)
+    for x in (-6.5, 0, 6.5): kit.lantern(c, (x, -24.9, 4.2 if x == 0 else 3.5), 1.5); kit.lamp(c, (x, -25.8, 2.6), 34); kit.lamp(c, (x, -23.0, 2.6), 22)
     pn = [plants.pine('松%d' % i, i + 3, h, l) for i, (h, l) in enumerate(((9.5, .28), (8.0, -.3), (11, .2)))]
     for x, y, k, s in ((-10.6, -13.5, 0, 1.0), (10.9, -13.2, 1, 1.05), (-13.5, 9, 2, 1.0), (13.6, 8.5, 0, 1.1), (-29, 4, 2, 1.0), (29, 3, 1, 1.3), (-16, 31, 2, 1.3), (17, 32, 2, 1.35), (-30, 24, 0, 1.4), (31, 24, 2, 1.2)): plants.put(c, pn[k], (x, y, 0), rng.uniform(0, 6.28), s)
     TT = plants.scan('jacaranda_tree', 'jacaranda_tree_LOD0')
