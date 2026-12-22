@@ -48,11 +48,11 @@ def grade(haze=(60, 500), haze_color=(.50, .56, .62), amount=.55, glare=.12, fal
     al = r.outputs['Alpha']; inv = f('SUBTRACT', 1.0, al); d = f('DIVIDE', f('SUBTRACT', r.outputs['Mist'], inv), f('MAXIMUM', al, .001)); d = f('MINIMUM', f('MAXIMUM', d, 0.0), 1.0); h = f('MULTIPLY', f('SUBTRACT', 1.0, f('POWER', f('SUBTRACT', 1.0, d), 2.5)), amount)
     out = plus(plus(col(r.outputs['Image'], f('SUBTRACT', 1.0, h)), col(tuple(haze_color), f('MULTIPLY', h, al))), plus(col(r.outputs['Environment'], 2.1 * (1.0 - sky_amount)), col(tuple(haze_color), f('MULTIPLY', inv, sky_amount)))); L.new(out, o.inputs[0])
 
-def render(name, w=960, h=540, samples=32, exposure=0.0, look='AgX - Medium High Contrast', border=None):
-    s = bpy.context.scene; s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = w, h, 100; c = s.cycles; c.samples = samples; c.use_adaptive_sampling = True; c.adaptive_threshold = .02; c.adaptive_min_samples = min(16, samples); c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'; c.denoising_use_gpu = True; c.max_bounces = 6; c.transparent_max_bounces = 24; c.sample_clamp_indirect = 6; c.caustics_reflective = c.caustics_refractive = False; c.use_auto_tile = False; s.render.use_persistent_data = False
+def render(name, w=960, h=540, samples=32, exposure=0.0, look='AgX - Medium High Contrast', border=None, persistent=False):
+    s = bpy.context.scene; s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = w, h, 100; c = s.cycles; c.samples = samples; c.use_adaptive_sampling = True; c.adaptive_threshold = .02; c.adaptive_min_samples = min(16, samples); c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'; c.denoising_use_gpu = True; c.max_bounces = 6; c.transparent_max_bounces = 96; c.sample_clamp_indirect = 6; c.caustics_reflective = c.caustics_refractive = False; c.use_auto_tile = False; s.render.use_persistent_data = persistent
     s.view_settings.view_transform = 'AgX'
     try: s.view_settings.look = look
     except TypeError as e: print(e)
     s.view_settings.exposure = exposure; s.render.image_settings.file_format = 'PNG'
     if border: s.render.use_border = True; s.render.border_min_x, s.render.border_max_x, s.render.border_min_y, s.render.border_max_y = border; s.render.use_crop_to_border = True
-    os.makedirs(OUT, exist_ok=True); s.render.filepath = os.path.join(OUT, name + '.png'); t = time.time(); bpy.ops.render.render(write_still=True); print(f'RENDERED {name} {time.time() - t:.0f}s')
+    os.makedirs(os.path.dirname(os.path.join(OUT, name)), exist_ok=True); s.render.filepath = os.path.join(OUT, name + '.png'); t = time.time(); bpy.ops.render.render(write_still=True); print(f'RENDERED {name} {time.time() - t:.0f}s')

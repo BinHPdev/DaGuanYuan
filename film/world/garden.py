@@ -9,7 +9,7 @@ L = json.load(open(os.path.join(os.path.dirname(FILM), 'research', 'layout.json'
 sm = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1)); G0 = 1.0
 STREAMS = [(np.array(s['pts'], float) * [1, -1], s['width'] / 2) for s in L['water']['streams']]; POND = L['water']['pond']; HILLS = [(h['x'], -h['z'], h['r'], h['h']) for h in L['hills']]; PATHS = [np.array(p, float) * [1, -1] for p in L['paths']]
 # half width, front extent (-y), back extent (+y) of each compound that needs level ground
-FOOT = {'zhengmen': (10, 6, 6), 'cuizhang': (22, 5, 7), 'xiaoxiang': (14, 16, 14), 'daoxiang': (19, 24, 15), 'hengwu': (13, 18, 13), 'zhengdian': (28, 15, 32), 'paifang': (9, 5, 4), 'yihong': (13, 18, 17), 'qiushuang': (12, 14, 11), 'zhuijin': (9, 8, 8), 'liaofeng': (11, 12, 9), 'luxue': (9, 6, 6), 'longcui': (14, 7, 19), 'tubi': (9, 7, 7), 'jiayin': (11, 7, 8), 'xingye': (4, 4, 4)}
+FOOT = {'zhengmen': (10, 6, 6), 'cuizhang': (22, 5, 7), 'xiaoxiang': (14, 16, 14), 'daoxiang': (19, 24, 15), 'hengwu': (13, 18, 13), 'zhengdian': (28, 15, 32), 'paifang': (13, 11, 9), 'yihong': (13, 18, 17), 'qiushuang': (12, 14, 11), 'zhuijin': (9, 8, 8), 'liaofeng': (11, 12, 9), 'luxue': (9, 6, 6), 'longcui': (14, 7, 19), 'tubi': (9, 7, 7), 'jiayin': (11, 7, 8), 'xingye': (4, 4, 4)}
 
 def seg(x, y, P):
     """Distance from points to a polyline."""
@@ -28,7 +28,7 @@ def rect(x, y, k):
     w, f, b = FOOT[k]; u, v = local(x, y, PL[k]); return np.maximum(np.abs(u) - w, np.maximum(-v - f, v - b))
 LEVEL = {k: G0 + (float(hills(PL[k]['x'], -PL[k]['z'])) if k in ('tubi', 'longcui', 'jiayin') else .25) for k in FOOT}; LEVEL['longcui'] = min(LEVEL['longcui'], G0 + 2.6)
 def height(x, y):
-    x, y = np.asarray(x, float), np.asarray(y, float); d = water(x, y); land = G0 * (1 - np.exp(-np.maximum(d, 0) * .9)) + (hills(x, y) + .16 * np.sin(x * .13) * np.sin(y * .17)) * sm(d / 9)
+    x, y = np.asarray(x, float), np.asarray(y, float); d = water(x, y); land = G0 * (1 - np.exp(-np.maximum(d, 0) * .9)) + (hills(x, y) + .16 * np.sin(x * .13) * np.sin(y * .17) * ((np.abs(x) < 182) & (np.abs(y) < 152))) * sm(d / 9)
     for k in FOOT: w = 1 - sm(rect(x, y, k) / 6); land = land * (1 - w) + LEVEL[k] * w
     return np.where(d < 0, np.maximum(d * .55, -2.2), np.minimum(land, np.maximum(d, 0) * 1.6 + .0))
 H = lambda x, y: float(height(np.array(float(x)), np.array(float(y))))
@@ -69,7 +69,7 @@ def compounds(rng):
             if abs(u % 9 - 4.5) < 4.1 and abs(v % 8 - 4) < 3.7: plants.put(c, S[int((u + 18) // 9 + 2 * ((v + 24) // 8)) % 3][0], (u, v, .14), rng.uniform(0, 6.28), rng.uniform(1.2, 1.6))
     c = K('hengwu'); kit.hall(c, X(5, 2.75), .8, 2.4, 7.4, .60, 3.2, rng, 'green', 'green', 'step', 'rolled', 2.5, over=1.2, plaq='蘅芷清芬', glass='green'); yard(c, 12, -17, 12, rng, 2.9); [kit.gallery(c, (s * 9.4, -15), (s * 9.4, 1.2), .40, rng, 1.8, 2.7, 'green', (s > 0, s < 0)) for s in (-1, 1)]; R = plants.pale_rocks(plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'))
     for _ in range(70): i = int(rng.integers(len(R))); r = rng.uniform() ** .7; a = rng.uniform(0, 6.28); z = rng.uniform(0, 5.0 * (1 - r) + .6); plants.rock_at(c, R[i], (4.8 * r * math.cos(a), -7.4 + 2.2 * r * math.sin(a), z), (math.pi / 2 + rng.normal(0, .3), rng.normal(0, .3), rng.uniform(0, 6.28)), rng.uniform(1.6, 2.6) / max(R[i].dimensions))
-    xingqin.paifang(K('paifang'), 0, rng); c = K('zhengdian'); xingqin.terrace(c, rng, 1.55, 11.5, -10.5, 11, 0); kit.tower(c, (0, 3.6, 0), [(17.5, 10.6, 4.3, 'full'), (14.5, 7.6, 1.45, 'attic')], rng, 1.65, 7, 3, 'warm', ('顧恩思義', 1), 3.3, pattern='step'); kit.tower(c, (0, 23, 0), [(19, 11.5, 4.6, 'full'), (16.4, 8.9, 4.2, 'full'), (13.8, 6.3, 3.9, 'full')], rng, 4.6, 5, 3, 'warm', ('大觀樓', 2), 3.4, pattern='step')
+    xingqin.paifang(K('paifang'), 0, rng); b = Builder('牌坊廣場'); b.box((0, 0, -.06), (25, 20, .22), mats.paving()); b.box((0, -10.1, -.02), (25.6, .4, .24), mats.stone('white')); b.build(C['paifang']); c = K('zhengdian'); xingqin.terrace(c, rng, 1.55, 11.5, -10.5, 11, 0); kit.tower(c, (0, 3.6, 0), [(17.5, 10.6, 4.3, 'full'), (14.5, 7.6, 1.45, 'attic')], rng, 1.65, 7, 3, 'warm', ('顧恩思義', 1), 3.3, pattern='step'); kit.tower(c, (0, 23, 0), [(19, 11.5, 4.6, 'full'), (16.4, 8.9, 4.2, 'full'), (13.8, 6.3, 3.9, 'full')], rng, 4.6, 5, 3, 'warm', ('大觀樓', 2), 3.4, pattern='step')
     b = Builder('樓基'); b.box((0, 23, 2.2), (22, 14.5, 4.75), mats.ashlar()); b.box((0, -4, -.1), (46, 24, .32), mats.paving()); arch.balustrade(b, [(-10.8, 30, 4.58), (-10.8, 16, 4.58), (10.8, 16, 4.58), (10.8, 30, 4.58)], rng=rng)
     for s, nm in ((1, '綴錦閣'), (-1, '含芳閣')): x = s * 21.5; b.box((x, 12, .3), (12.5, 10.5, .95), mats.ashlar()); kit.tower(c, (x, 12, 0), [(10.2, 8.2, 4.1, 'full'), (7.8, 5.8, 3.7, 'full')], rng, .8, 3, 3, 'warm', (nm, 1), 2.6, pattern='step'); kit.gallery(c, (s * 9.6, 22.5), (s * 21.5, 22.5), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4); kit.gallery(c, (s * 21.5, 22.5), (s * 21.5, 16.4), 9.0, rng, 1.9, 2.7, 'red', (True, True), False, .2, 0, .4); kit.gallery(c, (s * 13.4, -14), (s * 13.4, 6), .30, rng, 2.0, 2.9, 'red', (s > 0, s < 0))
     b.build(c); c = K('qiushuang'); kit.hall(c, X(3, 3.2), 0, 1.6, 7, .6, 3.4, rng, 'red', 'dark', 'step', 'hipgable', 2.6, plaq='秋爽齋'); yard(c, 11, -13, 10, rng); kit.gallery(c, (-8.8, -11.5), (-8.8, 3), .4, rng, 1.8, 2.7, 'red', (False, True))
@@ -98,7 +98,44 @@ def mountains(c):
     """遠山借景: ridges beyond the city, north and west."""
     a, r = np.meshgrid(np.linspace(-.35, math.pi + .35, 500), np.linspace(600, 3000, 90), indexing='ij'); X, Y = r * np.cos(a), r * np.sin(a); f = sum(np.abs(np.sin(X * k * .0021 + i * 1.7 + 1.3 * np.sin(Y * k * .0017 + i)) * np.cos(Y * k * .0019 - i * 2.1 + .9 * np.sin(X * k * .0023))) ** .8 / k for i, k in enumerate((1, 2.1, 4.3, 8.9, 18, 37))); b = Builder('遠山'); b.grid(np.stack([X, Y, -6 + (140 * f * sm((r - 700) / 1900))], -1), mats.plain('遠山', .035, .060, .040, .95)); b.build(c)
 
+def city(c, rng):
+    """第十六回: the garden is carved out of the two Jia mansions inside the capital, so streets and courtyards surround it."""
+    g = Builder('街'); m = mats.earth()
+    for x0, x1, y0, y1 in ((-600, 600, -520, -153), (-600, 600, 153, 640), (-600, -183, -153, 153), (183, 600, -153, 153)): g.box(((x0 + x1) / 2, (y0 + y1) / 2, G0 - .02), (x1 - x0, y1 - y0, .16), m)
+    g.build(c); V_ = []
+    def house(b, r, x, y, w, d, h, turn=False, rise=1.7):
+        q = Builder('頂'); roof.gable(q, w + .8, d + 1.5, rise, 0, rng, True, bargeboard='dark'); r.append((q, (x, y, h + .15), math.pi / 2 if turn else 0)); a, e = (d, w) if turn else (w, d); b.box((x, y, h / 2), (a, e, h), mats.brick()); s = V(0, -1, 0) if not turn else V(-1 if x > 0 else 1, 0, 0); f = V(x, y, 0) + s * ((d / 2) + .03); t = V(1, 0, 0) if not turn else V(0, 1, 0); b.beam(f - t * (w * .42) + V(0, 0, h * .48), f + t * (w * .42) + V(0, 0, h * .48), .08, h * .78, mats.lacquer('dark'))
+    for k in range(4):
+        col = new('_民居%d' % k); b = Builder('民居'); r = []; w, d = 27, 30; house(b, r, 0, 9, 15 + k % 2 * 3, 6.2, 3.7, rise=2.1); house(b, r, 0, -12.2, 21, 4.4, 3.1); [house(b, r, s * 9.6, -1.6, 9.5 + k, 4.8, 3.2, True) for s in (-1, 1)]
+        if k > 1: house(b, r, 0, -2.2, 10, 4.6, 3.3)
+        for p, q in (((-w / 2, -d / 2), (-w / 2, d / 2)), ((w / 2, -d / 2), (w / 2, d / 2)), ((-w / 2, d / 2), (w / 2, d / 2)), ((-w / 2, -d / 2), (w / 2, -d / 2))): b.beam((*p, 1.2), (*q, 1.2), .4, 2.4, mats.brick()); b.beam((*p, 2.45), (*q, 2.45), .7, .16, mats.tile())
+        b.box((0, 0, .06), (w, d, .1), mats.paving()); b.build(col)
+        for q, l, a in r: o = q.build(col, l); o.rotation_euler[2] = a
+        V_.append(col)
+    F = new('_府'); b = Builder('府'); r = []  # 寧榮二府: a deep axis of halls with side courts
+    for i, (y, w, h) in enumerate(((-62, 18, 3.8), (-38, 24, 4.6), (-10, 28, 5.4), (20, 24, 4.6), (48, 24, 4.4))):
+        q = Builder('府頂'); roof.hipgable(q, w + 2.4, 13, 3.3, 0, rng, .5, .35, 3); r.append((q, (0, y, h + .7), 0)); b.box((0, y, .4), (w + 1.5, 11.5, .8), mats.ashlar()); b.box((0, y, .8 + h / 2), (w, 8, h), mats.brick()); [arch.column(b, x, y - 4.9, .8, h + .8, .19, 'red', 'grey') for x in np.linspace(-w / 2, w / 2, 6)]; b.box((0, y - 4.05, .8 + h * .45), (w * .94, .12, h * .8), mats.lacquer('red'))
+        for s in (-1, 1): house(b, r, s * 21, y + 12, 17, 5.6, 3.5, True); house(b, r, s * 38, y + 2, 17, 6, 3.6); house(b, r, s * 38, y + 14, 15, 5, 3.2)
+    for s in (-1, 1): b.beam((s * 50, -72, 1.6), (s * 50, 72, 1.6), .5, 3.2, mats.brick()); b.beam((s * 50, -72, 3.3), (s * 50, 72, 3.3), .9, .2, mats.tile())
+    for y in (-72, 72): b.beam((-50, y, 1.6), (50, y, 1.6), .5, 3.2, mats.brick()); b.beam((-50, y, 3.3), (50, y, 3.3), .9, .2, mats.tile())
+    b.box((0, 0, .05), (100, 144, .1), mats.paving()); b.build(F)
+    for q, l, a in r: o = q.build(F, l); o.rotation_euler[2] = a
+    for x in (-56, 56): inst(c, F, x, -232, G0)
+    spots = []
+    for i in range(-18, 19):
+        for j in range(-15, 19):
+            x, y = i * 30.5 + 3 * (i // 4), j * 35 + 4 * (j // 3)
+            if abs(x) < 204 and abs(y) < 176 or abs(x) < 126 and -325 < y < -140 or rng.uniform() < .05: spots.append((x, y)) if max(abs(x) - 204, abs(y) - 176) > 0 and not (abs(x) < 126 and -325 < y < -140) else None; continue
+            inst(c, V_[rng.integers(4)], x, y, G0, rng.choice([0, 0, 0, math.pi / 2 * 0]) + rng.normal(0, .008))
+            if rng.uniform() < .65: spots.append((x + rng.uniform(-4, 4), y + rng.uniform(-6, 3)))
+    return np.array(spots)
+
 EYES = ((60, -186), (34, -22))
+# 一鏡到底: camera (x, y, z), look-at (x, y, z). Over the gate and the rock screen, past 沁芳亭, down the stream, across the pond, up to 大觀樓.
+TAKE = [((4, -232, 52), (0, -120, 6)), ((3, -196, 34), (0, -96, 5)), ((3, -160, 20), (1, -76, 4)), ((9, -122, 14), (1, -76, 5)), ((15, -97, 7), (0, -74, 5)), ((13, -76, 4.4), (2, -52, 4)), ((3.5, -55, 3.6), (4, -28, 3.6)), ((4.4, -36, 5.4), (8, 0, 4)), ((7, -16, 4.6), (12, 24, 5)), ((8, 4, 3.2), (-10, 38, 6)), ((9, 24, 3.0), (-8, 52, 8)), ((12, 44, 4.5), (10, 86, 7)), ((11, 60, 9), (10, 104, 10)), ((10, 70, 17), (10, 130, 15)), ((10, 72, 23), (10, 139, 15))]
+def track(n):
+    """Camera and look-at for n frames: centripetal-ish spline, constant speed, eased at both ends."""
+    P = np.array([(*a, *b) for a, b in TAKE], float); Q = np.vstack([2 * P[0] - P[1], P, 2 * P[-1] - P[-2]]); u = np.linspace(0, len(P) - 1 - 1e-6, 4000); i = u.astype(int); t = (u - i)[:, None]; a, b, c, d = Q[i], Q[i + 1], Q[i + 2], Q[i + 3]; S = .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t ** 2 + (3 * b - a - 3 * c + d) * t ** 3); L_ = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(S[:, :3], axis=0), axis=1) / (6 + S[:-1, 2]) ** .8)]); w = np.linspace(0, 1, n); e = .12; w = np.where(w < e, w ** 2 / (2 * e), np.where(w > 1 - e, 1 - e - (1 - w) ** 2 / (2 * e) + 0, w - e / 2)) / (1 - e); return np.stack([np.interp(w * L_[-1], L_, S[:, k]) for k in range(6)], 1)
 def build(coll, rng, near=14.0):
     if '全園' in bpy.data.collections: return bpy.data.collections['全園']  # several shots share one build
     t0 = time.time(); c = collection('全園', coll); C = compounds(rng); print(f'compounds {time.time() - t0:.0f}s')
@@ -108,9 +145,17 @@ def build(coll, rng, near=14.0):
     for P in PATHS:
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.arange(0, s[-1], .8); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(9) / 9
         if len(Q) > 20: Q[4:-4] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
-        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.05, 1.05, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = height(E[..., 0], E[..., 1]) + .07; ok = water(Q[:, 0], Q[:, 1]) > .3
+        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.05, 1.05, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = height(E[..., 0], E[..., 1]) + .07; ok = water(Q[:, 0], Q[:, 1]) > 1.1
         for j in np.split(np.arange(len(Q)), np.where(np.diff(ok.astype(int)) != 0)[0] + 1):
-            if ok[j[0]] and len(j) > 2: r.grid(np.concatenate([E[j], Z[j][..., None]], -1), mats.paving(), .5, True, True)
+            if not ok[j[0]] or len(j) < 3: continue
+            zc = Z[j][:, 2]; steep = np.abs(np.gradient(zc, .8)) > .20
+            for q in np.split(np.arange(len(j)), np.where(np.diff(steep.astype(int)) != 0)[0] + 1):
+                e = j[max(q[0] - 1, 0):q[-1] + 2]
+                if len(e) < 2: continue
+                if not steep[q[0]]: r.grid(np.concatenate([E[e], Z[e][..., None]], -1), mats.paving(), .5, True, True); continue
+                z_ = Z[e][:, 2]; k = max(2, int(abs(z_[-1] - z_[0]) / .15)); T_ = np.interp(np.linspace(0, len(e) - 1, k), np.arange(len(e)), z_)
+                for i, f in enumerate(np.linspace(0, len(e) - 1, k)):  # 石磴
+                    m_ = np.array([np.interp(f, np.arange(len(e)), Q[e][:, a]) for a in (0, 1)]); sd = S[e[int(f)]]; run = .8 * (len(e) - 1) / k; r.beam((*(m_ - sd * 1.05), T_[i] - .08), (*(m_ + sd * 1.05), T_[i] - .08), run * 1.12, .20, mats.stone('grey'), bevel=.015, tint=rng.uniform())
     r.build(c); W = Builder('園牆'); kit.garden_wall(W, (-4.5, 0), (4.5, 0), 0, rng, 3.4); W = W.build(new('_牆')); mountains(c); bpy.context.scene.render.use_simplify = True; bpy.context.scene.cycles.texture_limit_render = '1024'
     for a, b_, ax in (((-180, -150), (-10, -150), 0), ((10, -150), (180, -150), 0), ((-180, 150), (180, 150), 0), ((-180, -150), (-180, 150), 1), ((180, -150), (180, 150), 1)):
         a, b_ = V(*a), V(*b_); k = int(np.linalg.norm(b_ - a) / 9)
@@ -118,24 +163,26 @@ def build(coll, rng, near=14.0):
             p, q = a + (b_ - a) * i / k, a + (b_ - a) * (i + 1) / k; e = (p + q) / 2
             if float(water(*e)) > 4: plants.put(c, W, (e[0], e[1], H(*e) - .1), ax * math.pi / 2, (np.linalg.norm(q - p) / 9, 1, 1))
     print(f'land {time.time() - t0:.0f}s')
+    low = track(160); sight = np.concatenate([low[(low[:, 1] > -150) & (low[:, 1] < -78)][:, :2] * (1 - f) + np.array([[1, -76]]) * f for f in np.linspace(0, 1, 9)]); low = np.concatenate([low[(low[:, 2] < 16) & (low[:, 1] > -150)][:, :2], sight[::3]])
     def free(x, y, m):  # clearance mask for planting
         d = water(x, y) > max(m, .6); d &= (np.abs(np.abs(x) - 180) > 1.2 + m * .4) & (np.abs(np.abs(y) - 150) > 1.2 + m * .4)
         for k in FOOT: d &= rect(x, y, k) > m
         for k in WET: d &= np.hypot(x - PL[k]['x'], y + PL[k]['z']) > (9 if k in ('dicui', 'aojing', 'qinfangting') else 5) + m
         for P in PATHS: d &= seg(x, y, P) > 1.3 + m * .5
         for e in EYES: d &= np.hypot(x - e[0], y - e[1]) > near
+        for e in low: d &= np.hypot(x - e[0], y - e[1]) > 5.5
         return d
     def sow(n, m, box=(-178, 178, -148, 148)): x, y = rng.uniform(box[0], box[1], n), rng.uniform(box[2], box[3], n); k = free(x, y, m); return x[k], y[k]
     def lay(src, x, y, lo, hi, sink=.1, tilt=.03): [plants.put(c, src[rng.integers(len(src))], (a, b_, z - sink), rng.uniform(0, 6.28), rng.uniform(lo, hi), rng.normal(0, tilt, 2)) for a, b_, z in zip(x, y, height(x, y))]
-    T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); greener(T); PN = [plants.pine('園松%d' % i, i + 3, h, l, .008) for i, (h, l) in enumerate(((9.5, .28), (8, -.3), (11, .2)))]; WL = [plants.willow('園柳%d' % i, h, i + 3, 620) for i, h in enumerate((8.6, 7.6, 9.4))]; HT = [plants.haitang('園棠%d' % i, i + 4, 5.6, 6, None, 60, .2, 1.2) for i in range(2)]; XH = [plants.haitang('園杏%d' % i, i + 60, 5.4, 6, mats.xinghua(), 60, .04, 1.55) for i in range(2)]; HM = [plants.haitang('園梅', 80, 4.6, 6, mats.hongmei(), 70, 0, 1.5, .12)]; BB = [plants.bamboo('園竹%d' % i, i, h, .028) for i, h in enumerate((9.5, 8.2, 10.4))]; SH = plants.scan('searsia_lucida', '_[a-e]_LOD0') + plants.scan('shrub_02'); GR = plants.scan('grass_medium_01', 'large|mid|tall'); RK = plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02')
-    x, y = sow(5200, 2.4); hz = hills(x, y); k = np.sin(x * .07 + 1) * np.sin(y * .06) + rng.normal(0, .45, len(x)); up = hz > 2.2; f = (~up) & (k > .12); lay(T, x[f], y[f], 1.5, 2.5); f = (~up) & (k < -.95); lay(WL, x[f][:60], y[f][:60], .9, 1.2); lay(PN, x[up], y[up], .7, 1.15); f = (~up) & (k > -.10) & (k < .0); lay(HT, x[f], y[f], .85, 1.15)
+    T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); greener(T); PN = [plants.pine('園松%d' % i, i + 3, h, l, .008) for i, (h, l) in enumerate(((9.5, .28), (8, -.3), (11, .2)))]; WL = [plants.willow('園柳%d' % i, h, i + 3, 620) for i, h in enumerate((8.6, 7.6, 9.4))]; HT = [plants.haitang('園棠%d' % i, i + 4, 5.6, 6, None, 60, .2, 1.2) for i in range(2)]; XH = [plants.haitang('園杏%d' % i, i + 60, 5.4, 6, mats.xinghua(), 60, .04, 1.55) for i in range(2)]; HM = [plants.haitang('園梅', 80, 4.6, 6, mats.hongmei(), 70, 0, 1.5, .12)]; BB = [plants.bamboo('園竹%d' % i, i, h, .032, 2.4) for i, h in enumerate((9.5, 8.2, 10.4))]; SH = plants.scan('searsia_lucida', '_[a-e]_LOD0') + plants.scan('shrub_02'); GR = plants.scan('grass_medium_01', 'large|mid|tall'); RK = plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02')
+    x, y = sow(5200, 2.4); hz = hills(x, y); k = np.sin(x * .07 + 1) * np.sin(y * .06) + rng.normal(0, .45, len(x)); up = hz > 2.2; k = np.where(water(x, y) < 5.5, -.5, k); f = (~up) & (k > .12); lay(T, x[f], y[f], 1.5, 2.5); f = (~up) & (k < -.95); lay(WL, x[f][:60], y[f][:60], .9, 1.2); lay(PN, x[up], y[up], .7, 1.15); f = (~up) & (k > -.10) & (k < .0); lay(HT, x[f], y[f], .85, 1.15)
     x, y = sow(30000, .7); d = water(x, y); f = (d < 2.6) & (rng.uniform(size=len(x)) < .20); lay(WL, x[f], y[f], .85, 1.15); x, y = rng.uniform(-178, 178, 60000), rng.uniform(-148, 148, 60000); d = water(x, y); ok = (np.abs(d - .1) < .55) & (np.hypot(x, y + 76) > 17); lay(RK, x[ok][:2600], y[ok][:2600], .25, .75, .15, .2)
-    x, y = sow(26000, .8); f = rng.uniform(size=len(x)) < .32 + .3 * (hills(x, y) > 1.5); lay(SH, x[f], y[f], .7, 1.5, .05); x, y = sow(26000, .3); lay(GR, x, y, 1.2, 2.4, .02)
+    x, y = sow(26000, .8); f = rng.uniform(size=len(x)) < .32 + .3 * (hills(x, y) > 1.5); lay(SH, x[f], y[f], .7, 1.5, .05); x, y = sow(26000, .3); lay(GR, x, y, 1.2, 2.4, .02); x, y = sow(60000, .25, (-26, 42, -146, 78)); tr = track(90); tr = tr[tr[:, 2] < 16]; f = np.min(np.hypot(x[:, None] - tr[None, :, 0], y[:, None] - tr[None, :, 1]), 1) < 21; lay(GR, x[f], y[f], .8, 1.7, .02); print('near grass', int(f.sum()))
     q = PL['xiaoxiang']; u, v = rng.uniform(-22, 22, 2600), rng.uniform(-22, 22, 2600); f = (np.abs(u) > 1.4) & ~((np.abs(u) < 7.4) & (v > -2.2) & (v < 10)) & (np.abs(np.abs(u) - 13) > .6) & (np.abs(v + 15) > .7) & (water(q['x'] + u, -q['z'] + v) > 1); u, v = u[f][:1300], v[f][:1300]; lay(BB, q['x'] + u, -q['z'] + v, .75, 1.1, .05)
     q = PL['daoxiang']; u, v = rng.uniform(-34, 34, 900), rng.uniform(-10, 36, 900); a = q['rot']; x, y = q['x'] + u * math.cos(a) - v * math.sin(a), -q['z'] + u * math.sin(a) + v * math.cos(a); f = ~((np.abs(u) < 18) & (v < 14)) & (water(x, y) > 1.2) & (np.abs(x) < 178); lay(XH, x[f][:260], y[f][:260], .8, 1.2)
     q = PL['longcui']; a = np.linspace(0, 6.28, 17)[:-1]; pts = [(u, v) for u, v in [(-9, -8), (-5.5, -9), (6, -8.5), (10, -9.5), (-13, -9), (14, -7), (-6, 2), (6, 2.4), (-9, 5), (-3.6, 3.5), (3.8, 6), (-10, -1.5)]]; lay(HM, q['x'] + np.array([p[0] for p in pts], float), -q['z'] + np.array([p[1] for p in pts], float), .9, 1.2)
     q = PL['yihong']; B = [plants.banana('園蕉', 2, 3.0)]; lay(B, q['x'] + V(5.5, 6.8, 4.6, 6.2), -q['z'] + V(6, 7.4, 7.8, 9.4), .9, 1.15); lay([HT[0]], q['x'] + V(-5), -q['z'] + V(6), 1.2, 1.25)
     e = PL['zhengdian']; lay(PN, e['x'] + V(-14, 14.5, -31, 31, -17, 17.5), -e['z'] + V(-13, -12.5, -6, -4, 8, 8.5), .95, 1.3); L_ = []
     for cx, cy, rx, ry, k in ((-6, 22, 15, 6, 900), (38, 24, 16, 7, 1000), (-34, 48, 9, 8, 500), (52, 42, 12, 8, 700), (12, 62, 15, 5, 700), (10, -69, 4, 4, 90), (-10, -84, 3, 3, 60)): a, r_ = rng.uniform(0, 6.283, k), np.sqrt(rng.uniform(0, 1, k)); x, y = cx + rx * r_ * np.cos(a), cy + ry * r_ * np.sin(a); ok = (water(x, y) < -.8) & (np.hypot(x - 20, y - 16) > 6.5) & ~((np.abs(x + 26) < 8) & (np.abs(y - 36) < 7)); L_ += list(zip(x[ok], y[ok]))
-    plants.lotus_bed(c, L_, rng, .6); x, y = rng.uniform(-520, 520, 5200), rng.uniform(-330, 620, 5200); f = (np.sin(x * .021 + 2) * np.sin(y * .024) + rng.normal(0, .3, 5200) > -.15) & ((np.abs(x) > 186) | (np.abs(y) > 156)) & ~((np.abs(x) < 9) & (y < 0)) & (np.hypot(x - EYES[0][0], y - EYES[0][1]) > 45); [plants.put(c, T[i % len(T)], (a, b_, .8), rng.uniform(0, 6.28), rng.uniform(2.0, 3.4)) for i, (a, b_) in enumerate(zip(x[f], y[f]))]
+    plants.lotus_bed(c, L_, rng, .6); [plants.put(c, T[i % len(T)], (a, b_, G0), rng.uniform(0, 6.28), rng.uniform(1.3, 2.3)) for i, (a, b_) in enumerate(city(c, rng))]
     print(f'planted {time.time() - t0:.0f}s, {len(c.objects)} objects'); return c

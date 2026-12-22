@@ -1,6 +1,7 @@
 """Shot list. Run: blender -b --factory-startup -P film/shots.py -- <shot> [--w 1280] [--h 720] [--s 48] [--name x] [--border x0,x1,y0,y1]"""
 import sys, os, time, argparse; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bpy, numpy as np
+from mathutils import Vector
 from film import stage
 from film.lib.core import collection
 
@@ -76,12 +77,26 @@ def pond(a):
     eye = (*m.EYES[1], 21); m.build(collection('world'), np.random.default_rng(24))
     stage.sky('kloppenheim_03_puresky', .50, 90, (202, 24, 11, (1, .80, .57), .6)); stage.camera(eye, (-2, 62, 3.5), 30); stage.grade((60, 3600), (.44, .50, .57), .80, falloff='LINEAR', sky_amount=.10)
     return dict(exposure=.45)
-SHOTS = {f.__name__: f for f in (qinfang, xiaoxiang, yihong, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, hengwu, longcui, aerial, pond)}
+def take(a):
+    """一镜到底：正门、翠嶂、沁芳亭、沁芳溪、大池、省亲别墅（--frames 起:止:步长，--total 总帧数）"""
+    from film.world import garden as m
+    m.build(collection('world'), np.random.default_rng(24)); T = m.track(a.total)
+    stage.sky('kloppenheim_03_puresky', .50, 90, (200, 25, 11, (1, .81, .58), .6)); stage.camera(T[0][:3], T[0][3:], 26); stage.grade((60, 3600), (.44, .50, .57), .80, falloff='LINEAR', sky_amount=.10)
+    return dict(exposure=.42, track=T)
+SHOTS = {f.__name__: f for f in (qinfang, xiaoxiang, yihong, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, hengwu, longcui, aerial, pond, take)}
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('shot'); p.add_argument('--w', type=int, default=960); p.add_argument('--h', type=int, default=540); p.add_argument('--s', type=int, default=32); p.add_argument('--name'); p.add_argument('--border'); a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
+    p = argparse.ArgumentParser(); p.add_argument('shot'); p.add_argument('--w', type=int, default=960); p.add_argument('--h', type=int, default=540); p.add_argument('--s', type=int, default=32); p.add_argument('--name'); p.add_argument('--border'); p.add_argument('--frames'); p.add_argument('--total', type=int, default=960); a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
     stage.reset(); names = a.shot.split(',')  # shots of the same world share one build: aerial,pond
     for q in names:
         for o in [o for o in bpy.context.scene.collection.objects if o.type in ('LIGHT', 'CAMERA')]: bpy.data.objects.remove(o)
         t = time.time(); kw = SHOTS[q](a); print(f'BUILD {q} {time.time() - t:.0f}s objects {len(bpy.data.objects)} unique tris {sum(len(x.loops) - 2 * len(x.polygons) for x in bpy.data.meshes) / 1e6:.1f}M')
+        T = kw.pop('track', None)
+        if T is not None:
+            lo, hi, st = (int(v) for v in (a.frames or f'0:{a.total}:1').split(':')); cam = bpy.context.scene.camera
+            for f in range(lo, min(hi, a.total), st):
+                n = f'take/{a.name or a.w}/{f:04d}'
+                if os.path.exists(os.path.join(stage.OUT, n + '.png')): continue  # resumable
+                cam.location = T[f][:3]; cam.rotation_euler = (Vector(T[f][3:]) - Vector(T[f][:3])).to_track_quat('-Z', 'Y').to_euler(); stage.render(n, a.w, a.h, a.s, persistent=True, **kw)
+            continue
         stage.render((a.name or '{}').format(q) if len(names) > 1 else a.name or q, a.w, a.h, a.s, border=[float(x) for x in a.border.split(',')] if a.border else None, **kw)

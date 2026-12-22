@@ -14,3 +14,5 @@ python3 film/gen_textures.py     # 生成彩画贴图
 - `lib/arch.py` 木构与石作　`lib/plants.py` 扫描植物与柳、荷、竹　`world/` 各景点　`stage.py` 光、镜头、渲染
 
 改造方案与进度见 [docs/r11/PLAN.md](../docs/r11/PLAN.md)。
+
+一镜到底：`-- take --w 1920 --h 1080 --s 40 --name final --total 960`，逐帧写到 `film/out/take/final/`，中断后重跑会跳过已有的帧；`--frames 起:止:步长` 只渲一部分。
