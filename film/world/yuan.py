@@ -42,6 +42,8 @@ G.PATHS[:] = [P_(*p) for p in (
     (140, 114, 134, 95, 129, 78, 118, 50, 108, 33, 91, 29, 86.5, 14, 88, 0, 96, -20, 91, -40, 92, -52, 98, -55), (86.5, 14, 91.5, 14), (140, 114, 156, 106, 165, 99),
     (-34, -70, -41, -56, -42, -30, -40, -6, -30.5, -5.5, -29.6, 11.4), (-40, -6, -52, -6, -52, 12, -61, 20, -80, 20, -80, 23.4),
     (-36, 60, -44, 78, -48, 88), (-4, 78, -14, 71, -26, 68.6, -33, 70, -40.4, 70), (96, -20, 80, 6, 70, 26), (14, -33, 19, -12, 20, 2.6))]
+# short links to gates: paved like the roads, but unknown to the planting so that its random draws stay the same in every tile
+LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7)]
 # courts with their own soil: wall lines in local metres (half width, front, back)
 YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss_dark'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
 
@@ -55,7 +57,7 @@ def film(k, W):
     c = collection('景_' + k, W); R = np.random.default_rng; w, f, b, _ = YARD.get(k, (0, 0, 0, 0))
     if k == 'xiaoxiang': xiaoxiang.build(c, R(5), (float(xiaoxiang.path_x(-11.2)) + .10, -11.2, 1.42)); pl.gateway(c, -15, R(105), xiaoxiang.wall, 13, 2.7)
     if k == 'yihong': yihong.build(c, R(7), (-1, -14.6, 1.55)); r = R(107); pl.gateway(c, -17, r, xiaoxiang.wall, 11.4, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.4, 16), (11.4, 16), 3.0, r); q.build(c)
-    if k == 'hengwu': hengwu.build(c, R(20), (5.4, -16.2, 1.6)); r = R(120); pl.gateway(c, -18, r, xiaoxiang.wall, 11.6, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.6, 15), (11.6, 15), 3.0, r); q.build(c)
+    if k == 'hengwu': hengwu.build(c, R(20), (5.4, -16.2, 1.6)); r = R(120); pl.gateway(c, -18, r, xiaoxiang.wall, 11.6, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.6, 15), (11.6, 15), 3.0, r); [xiaoxiang.wall(q, (s * 11.6, -18), (s * 11.6, 15), 3.0, r) for s in (-1, 1)]; q.build(c)
     if k == 'daoxiang': daoxiang.build(c, R(16), (99, 99, 1)); w, f, b = 18.6, 23.4, 15
     if k == 'zhengdian': xingqin.build(c, R(18), (-10.6, -43, 1.9)); pl.thin_towers(c.all_objects); w, f, b = 34, 34.2, 34
     if k == 'zhengmen': zhengmen.build(c, R(14), (-6.0, -15.2, 1.35)); w, f, b = 35, 29, 41
@@ -103,26 +105,26 @@ def place(k, W):
 
 # ---------- roads, bridges, walls ----------
 def roads(c, inside, rng):
-    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []
-    for i, P in enumerate(G.PATHS):  # round paved landings where roads meet
+    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []; PATHS = G.PATHS + LINKS
+    for i, P in enumerate(PATHS):  # round paved landings where roads meet
         for e in (P[0], P[-1]):
-            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(G.PATHS) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(PATHS) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
     for h in hub:
         if not inside(*h) or float(G.water(*h)) < 1.6: continue
         a = np.linspace(0, 2 * math.pi, 33); q = h + np.linspace(0, 2.6, 6)[:, None, None] * np.stack([np.cos(a), np.sin(a)], 1); r.grid(np.dstack([q, height(q[..., 0], q[..., 1]) + .095]), pv, .5, False)
-    for pi, P in enumerate(G.PATHS):
-        others = [q for j, q in enumerate(G.PATHS) if j != pi]
+    for pi, P in enumerate(PATHS):
+        others = [q for j, q in enumerate(PATHS) if j != pi]
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); step = t[1]; Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
         d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = height(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); zc = ZC.mean(1)  # lies on the slope, across as well as along
-        ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(np.interp(o, off, ZC[i])) + h)
+        ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; near = lambda n: np.convolve(np.pad(steep.astype(float), n), np.ones(2 * n + 1), 'valid') > 0; lift = np.convolve(np.pad((np.maximum(ZC, Z + .04).max(1) - zc) * near(2), 1, 'edge'), np.ones(3) / 3, 'valid') * near(1); f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(np.interp(o, off, ZC[i])) + h)
         clear = lambda p: all(np.hypot(*(p - h)) > 2.5 for h in hub) and all(float(G.seg(p[0], p[1], q)) > 1.2 for q in others)  # no kerb across another road
         for i in range(len(Q) - 1):
             if not ok[i]: continue
             if not steep[i]: r.grid(np.array([[f(i, o) for o in off], [f(i + 1, o) for o in off]]), pv, .5, False, True); [r.beam(f(i, q * 1.24, .0), f(i + 1, q * 1.24, .0), .18, .16, st, tint=rng.uniform(), bevel=.018) for q in (-1, 1) if clear(Q[i] + S[i] * q * 1.24)]; continue
             n = max(1, int(np.ceil(abs(zc[i + 1] - zc[i]) / .16)))
             for a in range(n):  # 石磴
-                u = (a + .5) / n; m = Q[i] * (1 - u) + Q[i + 1] * u; z = zc[i] * (1 - u) + zc[i + 1] * u; r.beam((*(m - S[i] * 1.2), z - .19), (*(m + S[i] * 1.2), z - .19), step / n * 1.15, .42, st, bevel=.02, tint=rng.uniform())
+                u = (a + .5) / n; m = Q[i] * (1 - u) + Q[i + 1] * u; z = (zc[i] + lift[i]) * (1 - u) + (zc[i + 1] + lift[i + 1]) * u; h = .42 + 2 * lift[i]; r.beam((*(m - S[i] * 1.2), z + .02 - h / 2), (*(m + S[i] * 1.2), z + .02 - h / 2), step / n * 1.15, h, st, bevel=.02, tint=rng.uniform())
     if r.v: r.build(c)
     t = collection('橋', c); G.crossings(t, np.random.default_rng(5))
     q = Builder('接岸橋'); arch.archbody(q, 1.42, -7.2, 7.2, .84, [(-4.5, 1.5, .8), (0, 1.5, .8), (4.5, 1.5, .8)], mats.ashlar()); q.box((0, 0, .87), (2.96, 14.7, .08), mats.paving())  # from the north steps of 沁芳亭 to both banks of the stream
@@ -132,13 +134,16 @@ def roads(c, inside, rng):
         if not inside(np.array(o.location.x), np.array(o.location.y)): bpy.data.objects.remove(o)
 def wall_line(): e = 50.6, -145.06; return [((-180, -150), (-e[0], e[1])), ((e[0], e[1]), (180, -150)), ((-180, 150), (180, 150)), ((-180, -150), (-180, 150)), ((180, -150), (180, 150))]
 def walls(c, inside, rng):
-    b = Builder('園牆')
+    b, near = Builder('園牆'), Builder('園牆隣')
     for p, q in wall_line():
         p, q = V(*p), V(*q); n = round(np.linalg.norm(q - p) / 6)
         for i in range(n):
             a, e = p + (q - p) * i / n, p + (q - p) * (i + 1) / n; m = (a + e) / 2
-            if inside(*m) and float(G.water(*m)) > 3: kit.garden_wall(b, a, e, H(*m) - .1, rng, 3.4)
+            if float(G.water(*m)) < 1.2: continue
+            if inside(*m): kit.garden_wall(b, a, e, H(*m) - .1, rng, 3.4)
+            elif inside(*m, 4): kit.garden_wall(near, a, e, H(*m) - .1, np.random.default_rng(1), 3.4)  # belongs to the next tile, but stops a walker here too
     if b.v: b.build(c)
+    if near.v: near.build(c)['ghost'] = 1
 
 # ---------- planting: one list for the whole garden, the same whichever tile asks ----------
 def plan():

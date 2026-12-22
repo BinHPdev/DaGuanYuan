@@ -19,7 +19,7 @@ $('gate').querySelector('h1').textContent = title; document.title = `${title} ·
 const shown = (p) => { $('enter').textContent = `正在布景 ${Math.round(p * 100)}%`; }, W = yuan ? await loadGarden('./film/yuan/', renderer, shown, spot.at) : await load(`./film/${here}/`, renderer, shown); if (yuan) W.J.text = spot.text;
 const { J } = W; renderer.toneMappingExposure = 2 ** J.exposure; $('gate').querySelector('p').textContent = J.text; [me.x, me.z, me.yaw] = J.start;
 const audio = soundscape(), keys = new Set(), stick = { x: 0, y: 0 }; let walking = false, held = null;
-async function travel(s) { $('menu').textContent = '正在前往'; await W.around(s.at[0], s.at[1]); [me.x, me.z, me.yaw] = s.at; me.y = W.floor(me.x, me.z); me.pitch = .05; document.body.classList.remove('list'); $('menu').textContent = '去别处'; }
+async function travel(s) { $('menu').textContent = '正在前往'; await W.around(s.at[0], s.at[1], true); [me.x, me.z, me.yaw] = s.at; me.y = W.floor(me.x, me.z); me.pitch = .05; document.body.classList.remove('list'); $('menu').textContent = '去别处'; }
 $('menu').onclick = () => document.body.classList.toggle('list');
 addEventListener('keydown', (e) => { keys.add(e.code); if (/^Arrow|Space/.test(e.code)) e.preventDefault(); }); addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 const cv = renderer.domElement; cv.onpointerdown = (e) => { held = e.pointerId; cv.setPointerCapture(held); cv.style.cursor = 'grabbing'; }; cv.onpointerup = cv.onpointercancel = () => { held = null; cv.style.cursor = ''; };

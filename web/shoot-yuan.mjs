@@ -8,7 +8,7 @@ if (ok) {
   if (!views.length) views.push(...await p.evaluate(() => window.__walk.W.J.spots.map((s) => `${s.id}:s,${s.at}`)));
   for (const v of views) {
     const [n, c] = v.split(':'), a = c.split(',').map(Number);
-    const at = await p.evaluate(async (a) => { const { W, me } = window.__walk; if (Number.isNaN(a[0])) { const [, x, z, yaw] = a; await W.around(x, z); const y = W.floor(x, z); window.__walk.pose(x, y + 1.62, z, x - Math.sin(yaw), y + 1.72, z - Math.cos(yaw), 60); return y; } await W.around(a[0], a[2]); window.__walk.pose(...a); }, a.map((x) => (Number.isNaN(x) ? NaN : x)));
+    const at = await p.evaluate(async (a) => { const { W, me } = window.__walk; if (Number.isNaN(a[0])) { const [, x, z, yaw] = a; await W.around(x, z, true); const y = W.floor(x, z); window.__walk.pose(x, y + 1.62, z, x - Math.sin(yaw), y + 1.72, z - Math.cos(yaw), 60); return y; } await W.around(a[0], a[2], true); window.__walk.pose(...a); }, a.map((x) => (Number.isNaN(x) ? NaN : x)));
     await p.waitForTimeout(2200); console.log(n, 'floor', at?.toFixed?.(2), JSON.stringify(await p.evaluate(() => window.__walk.stats()))); await p.screenshot({ path: `${out}/${n}.png` });
   }
 }
