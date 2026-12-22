@@ -48,3 +48,4 @@
 
 - 瓦、椽、斗拱、栏板、兽面、柳、荷、竹、卵石：film/lib 与 film/world 的代码生成
 - 彩画贴图：film/gen_textures.py
+- 海棠、芭蕉、芦苇、仙鹤、鸟笼、竹桥：film/lib/plants.py、film/lib/kit.py 的代码生成

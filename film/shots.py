@@ -16,7 +16,19 @@ def xiaoxiang(a):
     eye = (float(x.path_x(-11.2)) + .10, -11.2, 1.42); w = collection('world'); x.build(w, np.random.default_rng(5), eye)
     stage.sky('kloppenheim_03_puresky', .55, 60, (-152, 42, 5.0, (1, .88, .68), .7)); stage.camera(eye, (.0, 1.0, 2.2), 32, 11, 4.0); stage.grade((9, 60), (.40, .50, .40), .16)
     return dict(exposure=1.25)
-SHOTS = {'qinfang': qinfang, 'xiaoxiang': xiaoxiang}
+def yihong(a):
+    """怡红院：入门望五间抱厦，海棠与芭蕉分列"""
+    from film.world import yihong as m
+    eye = (-1.0, -14.6, 1.55); w = collection('world'); m.build(w, np.random.default_rng(7), eye)
+    stage.sky('kloppenheim_03_puresky', .55, 120, (-68, 34, 5.0, (1, .88, .70), .8)); stage.camera(eye, (.75, 0, 2.95), 25, 11, 5.0); stage.grade((14, 70), (.52, .55, .54), .25)
+    return dict(exposure=.75)
+def ouxiang(a):
+    """藕香榭：秋日傍晚，竹桥引向水榭"""
+    from film.world import ouxiang as m
+    eye = (7.4, -20.6, 2.15); w = collection('world'); m.build(w, np.random.default_rng(9), eye)
+    stage.sky('kloppenheim_03_puresky', .42, 250, (222, 18, 6.0, (1, .76, .50), 1.0)); stage.camera(eye, (-.6, 0, 2.7), 30, 18, 5.6); stage.grade((24, 160), (.58, .55, .50), .30)
+    return dict(exposure=1.15)
+SHOTS = {'qinfang': qinfang, 'xiaoxiang': xiaoxiang, 'yihong': yihong, 'ouxiang': ouxiang}
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(); p.add_argument('shot'); p.add_argument('--w', type=int, default=960); p.add_argument('--h', type=int, default=540); p.add_argument('--s', type=int, default=32); p.add_argument('--name'); p.add_argument('--border'); a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])

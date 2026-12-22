@@ -193,3 +193,25 @@ def gauze(kind='green'):
 def reed(): g = G('reed'); c = g.mix(g.attr('tint'), (.16, .115, .050), (.30, .225, .11)); g.bsdf(c, .6); return g.m
 @mat
 def pebble(): g = G('pebble'); t = g.attr('tint'); c = g.mix(g.ramp(t, 0, .5), (.055, .055, .052), (.20, .185, .155)); c = g.mix(g.ramp(t, .5, 1), c, (.30, .27, .225)); c = g.mix(g.ramp(g.noise(22, 5), .4, .7, 0, .4), c, (.10, .10, .08)); c = g.mix(g.ramp(g.noise(1.3, 6), .52, .66, 0, .6), c, (.045, .060, .020)); g.bsdf(c, .45, g.bump(g.noise(90, 4), .002, .5)); return g.m
+@mat
+def cane():
+    g = G('cane'); c = g.mix(g.attr('tint'), (.13, .10, .055), (.27, .215, .12)); c = g.mix(g.ramp(g.noise(3, 7, .7), .42, .66, 0, .8), c, (.115, .11, .092)); z = g.xyz(g.pos())[2]; c = g.mix(g.ramp(z, .0, .35, .85, 0), c, (.035, .045, .022)); g.bsdf(c, .5, g.bump(g.noise(40, 4), .002, .5)); return g.m
+@mat
+def haitang(): return _leaf('haitang', (.82, .40, .46), (.50, .030, .055), (.80, .46, .52), .35, .55)
+@mat
+def tree_leaf(): return _leaf('tree_leaf', (.040, .095, .016), (.10, .165, .032), (.12, .17, .07), .42, .42)
+@mat
+def reed_leaf(): return _leaf('reed_leaf', (.085, .110, .028), (.30, .23, .085), (.22, .20, .09), .35, .55)
+@mat
+def plume(): return _leaf('plume', (.42, .33, .24), (.62, .54, .43), (.6, .5, .4), .5, .8)
+@mat
+def banana_leaf():
+    def vein(g, c):
+        u, v = g.xyz(g.n('ShaderNodeUVMap').outputs[0])[:2]; k = g.math('ABSOLUTE', g.math('SUBTRACT', g.math('FRACT', g.math('MULTIPLY', g.math('SUBTRACT', u, g.math('MULTIPLY', v, .06)), 46)), .5)); c = g.mix(g.math('MULTIPLY', g.ramp(k, 0, .16, 1, 0), .30), c, (.14, .22, .05)); c = g.mix(g.ramp(v, .0, .07, 1, 0), c, (.26, .32, .11)); return g.mix(g.math('MULTIPLY', g.ramp(v, .90, 1.0), g.ramp(g.noise(5, 5), .45, .62)), c, (.20, .12, .04))
+    return _leaf('banana_leaf', (.026, .080, .014), (.060, .135, .024), (.12, .19, .08), .48, .52, vein)
+@mat
+def plume_white(): return plain('crane_white', .72, .71, .67, .75)
+@mat
+def moss_dark():
+    """苍苔 over trodden earth: patchy, never a lawn."""
+    g = G('moss_dark'); a = g.hsv(g.tex('forrest_ground_01', 'diff', .45, True), s=.75, v=.75); c = g.mix(g.noise(11, 8, .7), (.014, .026, .008), (.050, .070, .018)); c = g.mix(g.ramp(g.noise(.8, 8, .7), .44, .60), c, a); h = g.math('ADD', g.noise(50, 6, .75), g.math('MULTIPLY', g.noise(5, 5), 1.5)); g.bsdf(c, .93, g.bump(h, .035, 1)); return g.m

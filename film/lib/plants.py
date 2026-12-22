@@ -93,3 +93,59 @@ def bamboo(name, seed, H=9.0, r=.026):
 def litter(name, seed, n=60, R=.5):
     """Fallen bamboo leaves lying flat, as a patch to instance."""
     rng = np.random.default_rng(seed); b = Builder(name); P = np.stack([rng.uniform(-R, R, n), rng.uniform(-R, R, n), rng.uniform(.004, .02, n)], 1); a = rng.uniform(0, 6.283, n); v, f = _leaves(P, np.stack([np.cos(a), np.sin(a), rng.uniform(-.03, .1, n)], 1), np.tile(V(0, 0, 1), (n, 1)), rng.uniform(.08, .15, n), rng.uniform(.011, .018, n), rng, .1, .3); b.add(v, f, mats.dry_leaf(), np.repeat(rng.uniform(0, 1, n), 8), True); return b.build(bpy.data.collections.new('_' + name))
+
+def _grow(b, m, rng, p, d, L, r, bend, seg=8, n=12, jit=.06, taper=.62, flare=False):
+    P = [p]
+    for i in range(n): d = unit(d + bend * (i / n) / n * 1.6 + rng.normal(0, jit, 3)); P.append(P[-1] + d * L / n)
+    P = np.array(P); R = r * (1 - taper * np.linspace(0, 1, n + 1) ** .9)
+    if flare: R[0] *= 1.7; R[1] *= 1.2
+    b.tube(P, R, m, seg, .5, True, .05 if seg > 7 else 0, rng); return P, R
+
+def haitang(name, seed, H=6.6, twigs=9):
+    """西府海棠：「其勢若傘，絲垂翠縷，葩吐丹砂」— spreading crown, drooping twigs, clusters from red bud to pale open flower."""
+    rng = np.random.default_rng(seed); b = Builder(name); bk = mats.bark(); T, R = _grow(b, bk, rng, V(0, 0, -.3), V(.08, .03, 1), H * .27, H * .030, V(.3, .1, 0), 14, flare=True); tw = []
+    for i in range(7):
+        a = i * 2 * math.pi / 7 + rng.uniform(-.3, .3); o = V(math.cos(a), math.sin(a), 0); q, r = _grow(b, bk, rng, T[int(rng.integers(8, 13))], unit(o + V(0, 0, rng.uniform(.75, 1.25))), H * rng.uniform(.44, .54), H * .015, o * .9 - V(0, 0, .75), 9)
+        for _ in range(11):
+            j = int(rng.integers(2, 13)); a2 = a + rng.normal(0, .95); o2 = V(math.cos(a2), math.sin(a2), 0); q2, r2 = _grow(b, bk, rng, q[j], unit(o2 + V(0, 0, rng.uniform(.3, 1.5))), H * rng.uniform(.17, .30), r[j] * .55, o2 * .6 - V(0, 0, .9), 6)
+            for _ in range(twigs): j2 = int(rng.integers(3, 13)); a3 = a2 + rng.normal(0, 1.1); o3 = V(math.cos(a3), math.sin(a3), 0); q3, _ = _grow(b, bk, rng, q2[j2], unit(o3 + V(0, 0, rng.uniform(-.1, .9))), H * rng.uniform(.07, .15), .006, o3 * .2 - V(0, 0, 2.6), 4, 8); tw.append(q3)
+    tw = np.array(tw); N = len(tw); k = 78; i = np.repeat(np.arange(N), k); f = rng.uniform(1.5, 7.95, N * k); i0 = f.astype(int); w = (f - i0)[:, None]; C = tw[i, i0] * (1 - w) + tw[i, i0 + 1] * w; C = C + rng.normal(0, .035, C.shape) - V(0, 0, 1) * rng.uniform(.01, .07, len(C))[:, None]; keep = rng.uniform(size=len(C)) < np.repeat(rng.uniform(.45, 1, N), k); C = C[keep]; n = len(C)
+    ax = unit(rng.normal(0, .8, (n, 3)) + V(0, 0, -.25)); u = unit(np.cross(ax, rng.normal(0, 1, (n, 3)))); v = np.cross(ax, u); age = np.clip(rng.beta(1.6, 1.8, n), 0, 1); op = .25 + 1.05 * age; S = rng.uniform(.021, .030, n) * (.55 + .45 * age); VV, tt = [], []
+    for j in range(5):
+        a = 2 * math.pi * j / 5; D = np.cos(a) * u + np.sin(a) * v; E = -np.sin(a) * u + np.cos(a) * v; d = D * np.sin(op)[:, None] + ax * np.cos(op)[:, None]; s = S[:, None]; VV.append(np.stack([C, C + d * s * .62 + E * s * .46 + ax * s * .10, C + d * s, C + d * s * .62 - E * s * .46 + ax * s * .10], 1)); tt.append(np.repeat(1 - age, 4))
+    P = np.concatenate(VV).reshape(-1, 3); b.add(P, np.arange(len(P)).reshape(-1, 4), mats.haitang(), np.concatenate(tt), True)
+    m = int(n * .22); q = C[rng.integers(0, n, m)] + rng.normal(0, .045, (m, 3)); v_, f_ = _leaves(q, rng.normal(0, 1, (m, 3)) - V(0, 0, .5), rng.normal(0, .5, (m, 3)) + V(0, 0, 1), rng.uniform(.045, .08, m), rng.uniform(.022, .036, m), rng, .15, .6); b.add(v_, f_, mats.tree_leaf(), np.repeat(rng.uniform(.4, 1, m), 8), True); return b.build(bpy.data.collections.new('_' + name))
+
+def banana(name, seed, H=2.3):
+    """芭蕉: sheathed stem, arching paddle leaves torn along the side veins."""
+    rng = np.random.default_rng(seed); b = Builder('s'); P_, F_, U_ = [], [], []; n0 = 0; z = np.linspace(-.15, H * .62, 12); b.tube(np.stack([.05 * np.sin(z), 0 * z, z], 1), np.linspace(.115, .062, 12) * (1 + .05 * np.sin(z * 9)), None, 14); top = V(.05 * math.sin(H * .62), 0, H * .62)
+    for li in range(10):
+        a = li * 2.4 + rng.normal(0, .25); age = li / 9; L = H * rng.uniform(.72, .95) * (1 - .30 * (age > .85)); el = 1.42 - 1.05 * (1 - age) ** 1.1 + rng.normal(0, .06); o = V(math.cos(a), math.sin(a), 0); S = V(-math.sin(a), math.cos(a), 0); t = np.linspace(0, 1, 49); th = el - (1.0 + .9 * (1 - age)) * t ** 1.6; dl = L * 1.22 / 48; M = top - V(0, 0, .25 * (1 - age)) + np.cumsum((o[None] * np.cos(th)[:, None] + V(0, 0, 1) * np.sin(th)[:, None]) * dl, 0); T = o[None] * np.cos(th)[:, None] + V(0, 0, 1) * np.sin(th)[:, None]; N = np.cross(T, S); N = np.where(N[:, 2:] < 0, -N, N); b.tube(M[::3], np.linspace(.026, .006, 17), None, 7)
+        s0 = 9; wd = .29 * H / 2.3 * np.sin(np.pi * np.clip((t - .17) / .83, 0, 1) ** .62) ** .55
+        for sg in (-1, 1):
+            c = np.unique(np.concatenate([[s0, 48], rng.choice(np.arange(13, 46), int(rng.integers(3, 9)), False)]))
+            for g0, g1 in zip(c[:-1], c[1:]):
+                r = np.arange(g0, g1 + 1); x = np.linspace(0, 1, 7); fo = rng.uniform(-.15, .45) if g1 - g0 < 9 else .28; cur = rng.uniform(.4, 1.5) * (1.5 - age); ph = fo - cur * x ** 1.5; dx = np.concatenate([[0], np.diff(x)]); cx, cz = np.cumsum(np.cos(ph) * dx), np.cumsum(np.sin(ph) * dx); sh = np.where((r == g1) & (g1 < 48), .012, 0) / dl
+                Q = (M[r] - T[r] * (sh * dl)[:, None])[:, None] + S[None, None] * (sg * wd[r][:, None] * cx[None])[..., None] + N[r][:, None] * (wd[r][:, None] * cz[None] + .010 * np.sin(r * 1.9)[:, None] * x[None])[..., None] + T[r][:, None] * (.07 * x[None] ** 1.3)[..., None]; h, w = Q.shape[:2]; i = np.arange(h * w).reshape(h, w) + n0; P_.append(Q.reshape(-1, 3)); U_.append(np.stack(np.broadcast_arrays(t[r][:, None], x[None]), -1).reshape(-1, 2)); F_ += np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)[:, ::sg].tolist(); n0 += h * w
+    vs = np.concatenate(b.v); F_ += [[j + n0 for j in f] for f in b.f]; return uvmesh(name, np.concatenate(P_ + [vs]), F_, np.concatenate(U_ + [np.full((len(vs), 2), .03)]), mats.banana_leaf(), .5)
+
+def reeds(name, seed, n=34, H=2.3, R=.55):
+    """芦苇 clump: stalks, long arching blades, feathery plumes."""
+    rng = np.random.default_rng(seed); b = Builder(name); lf = mats.reed_leaf(); LP, LD, LL, LW = [], [], [], []
+    for _ in range(n):
+        p = V(rng.normal(0, R * .5), rng.normal(0, R * .5), -.5); h = H * rng.uniform(.7, 1.1) + .5; a = rng.uniform(0, 6.283); o = V(math.cos(a), math.sin(a), 0); k = np.linspace(0, 1, 12); q = p + V(0, 0, 1) * (h * k)[:, None] + o * (h * .13 * rng.uniform(.3, 1.4) * k ** 2.4)[:, None]; tn = rng.uniform(0, 1); b.tube(q, .0055 * (1 - .6 * k), lf, 5, tn, False)
+        for j in range(4, 11):
+            aa = rng.uniform(0, 6.283); d = V(math.cos(aa), math.sin(aa), 0); L = rng.uniform(.35, .65); u = np.linspace(0, 1, 9); c = q[j] + d * (L * u * .8)[:, None] + V(0, 0, 1) * (L * (.85 * u - 1.0 * u ** 2.3))[:, None]; s = V(-d[1], d[0], 0); w = .013 * np.sin(np.pi * np.clip(u * .93 + .07, 0, 1)) ** .7; b.grid(np.stack([c - s * w[:, None], c + s * w[:, None]], 0), lf, np.clip(tn + rng.normal(0, .15), 0, 1))
+        if rng.uniform() < .62: m = 130; t = rng.uniform(0, 1, m); LP.append(q[-1] + o * (t * .10)[:, None] + V(0, 0, 1) * (t * .27 - .05)[:, None]); aa = rng.uniform(0, 6.283, m); LD.append(np.stack([np.cos(aa), np.sin(aa), rng.uniform(.3, 1.6, m)], 1) + o * 1.1); LL.append(rng.uniform(.05, .12, m) * (1.15 - t)); LW.append(np.full(m, .0035))
+    P, D, L, W = map(np.concatenate, (LP, LD, LL, LW)); v, f = _leaves(P, D, rng.normal(0, 1, (len(P), 3)), L, W, rng); b.add(v, f, mats.plume(), np.repeat(rng.uniform(0, 1, len(P)), 8), True); return b.build(bpy.data.collections.new('_' + name))
+
+def crane(coll, loc, rot=0.0, pose='preen', s=1.0):
+    """仙鹤，preening or alert."""
+    b = Builder('仙鹤'); w, k, rd = mats.plume_white(), mats.plain('crane_black', .012, .012, .014, .5), mats.plain('crane_red', .45, .02, .015, .6); u = np.linspace(0, 1, 13); body = np.stack([-.34 + .66 * u, 0 * u, .80 + .10 * u + .03 * np.sin(u * 3.1)], 1); b.tube(body, .118 * np.sin(np.pi * np.clip(u * .90 + .07, 0, 1)) ** .75, w, 16)
+    for sg in (-1, 1):
+        for r in range(5):
+            for c_ in range(7): x = .20 - c_ * .075 - r * .012; h = .905 - r * .030 + .03 * math.sin((x + .34) * 4); y = sg * (.045 + .078 * math.sin(min(1.45, .35 + r * .27))); b.tube([(x, y, h), (x - .05, y + sg * .008, h - .008), (x - .115, y + sg * .004, h - .022)], [.012, .020, .003], w, 6)
+    for i in range(16): a = (i - 7.5) / 7.5; b.tube([(-.10, a * .09, .90 - abs(a) * .05), (-.32, a * .105, .86 - abs(a) * .07), (-.52 - .05 * math.cos(a * 2), a * .07, .66 - abs(a) * .05)], [.012, .022, .004], k, 6)
+    for sg in (-1, 1): b.tube([(-.02, sg * .05, .74), (.00, sg * .06, .55), (-.035, sg * .06, .40), (0, sg * .06, .02)], [.026, .013, .015, .009], k, 8); [b.tube([(0, sg * .06, .02), (.10 * math.cos(q), sg * .06 + .10 * math.sin(q), .005)], [.009, .004], k, 5) for q in (-.5, 0, .5, 3.1)]
+    N = [(.28, 0, .90), (.42, 0, 1.02), (.45, 0, 1.18), (.38, 0, 1.32), (.38, 0, 1.44), (.45, 0, 1.51)] if pose == 'alert' else [(.28, 0, .90), (.43, .02, 1.00), (.47, .06, 1.15), (.38, .12, 1.27), (.24, .17, 1.24), (.13, .17, 1.12)]
+    t = np.linspace(0, 5, 26); N = np.stack([np.interp(t, range(6), [p[i] for p in N]) for i in range(3)], 1); N[1:-1] = (N[:-2] + N[1:-1] * 2 + N[2:]) / 4; r = np.interp(t, [0, .6, 2, 4.4, 4.8, 5], [.075, .048, .030, .026, .036, .022]); b.tube(N[:9], r[:9], w, 12); b.tube(N[8:23], r[8:23], k, 12); b.tube(N[22:], r[22:], w, 12); d = unit(N[-1] - N[-4]); b.tube([N[-1], N[-1] + d * .07, N[-1] + d * .17], [.016, .010, .002], mats.plain('beak', .20, .19, .13, .5), 8); b.lathe(N[-2] + V(0, 0, .022), [(.022, 0), (.018, .010), (.004, .014)], rd, 10); o = b.build(coll, loc, rot); o.scale = (s, s, s); return o

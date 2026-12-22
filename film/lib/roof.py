@@ -125,7 +125,7 @@ def hipgable(b, L, D, rise, z, rng, lift=.55, out=.38, beasts=4, rolled=False):
         S = Slope((0, -sg * hy, z), (sg, 0, 0), (0, sg, 0), hx, hy, rise, 0, lift, out, min(2.2, hx * .4)); g = hx - ti
         S.tmax = lambda s, g=g: np.where(np.abs(s) <= g, hy, np.clip(hx - np.abs(s), 0, ti)); tiles(b, S, rng=rng); under(b, S, rng)
         for e in (-1, 1):
-            t = np.linspace(ti, hy, 14); p = S.P(np.full(14, e * g), t); ridge(b, p + V(0, 0, .03), .15, .20, 0, .15, rng); t = np.linspace(.02, ti, 14); p = S.P(e * (hx - t), t); ridge(b, p + V(0, 0, .03), .14, .19, beasts, .38, rng)
+            t = np.linspace(ti, hy, 14); p = S.P(np.full(14, e * g), t); ridge(b, p + V(0, 0, .03), .15, .20, 0, .15, rng); t = np.linspace(.02, ti, 14); p = S.P(e * (hx - t), t); ridge(b, p - V(0, 0, .12), .20, .32, beasts, .38, rng)
         E = Slope((sg * hx, 0, z), (0, sg, 0), (-sg, 0, 0), hy, hy, rise, 0, lift, out, min(2.2, hx * .4)); E.tmax = lambda s: np.minimum(np.clip(hy - np.abs(s), 0, None), ti); tiles(b, E, rng=rng); under(b, E, rng)
         t = np.linspace(ti, hy, 12); zz = z + zt(t); y = hy - t; x = sg * (g - .16); poly = [(x, -a, c) for a, c in zip(y, zz)] + [(x, a, c) for a, c in zip(y[::-1][1:], zz[::-1][1:])]; b.add(poly, [list(range(len(poly)))[::sg]], mats.lacquer('red')); ridge(b, np.stack([np.full(12, sg * (g - .1)), np.linspace(-hy + ti, hy - ti, 12), np.full(12, z + zt(ti) + .02)], 1), .14, .16, 0, 0, rng)
     r = np.linspace(-hx + ti, hx - ti, 30); ridge(b, np.stack([r, 0 * r, np.full(30, z + rise)], 1), .24, .42, 0, 0, rng)
