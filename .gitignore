@@ -15,3 +15,6 @@ film/out/
 *.blend
 *.blend1
 __pycache__/
+
+# walkable scene data, made by film/web/qinfang.py (about 4 minutes)
+web/public/film/

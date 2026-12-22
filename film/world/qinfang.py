@@ -60,6 +60,7 @@ def bridge(coll, rng):
             arch.balustrade(b, [(sx * x, s * (SPAN + 3.6), .72), (sx * x, s * SPAN, D), (sx * x, s * q, D), (sx * q, s * q, D)], rng=rng)
         arch.stairs(b, -HALF + .25, HALF - .25, s * (SPAN + 3.5), .35, .70, DECK, 9 if False else 10, w, -s, .0)
         b.box((0, s * (SPAN + 1.7), -.2), (2 * HALF - .05, 3.5, 1.7), M)
+    b.box((0, 0, DECK + .335), (6.7, 6.7, .03), mats.paving())  # 方砖墁地, framed by the white kerb
     for sx in (-1, 1): arch.balustrade(b, [(sx * (PLAT - .12), -PLAT + .12, DECK + .03), (sx * (PLAT - .12), PLAT - .12, DECK + .03)], rng=rng)
     b.build(coll)
 

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="./garden.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>沁芳亭 · 游园</title>
+<style>
+:root { --paper: #f1ebdd; --ink: #1f2420; --cinnabar: #9b3a2a; --kai: "STXingkai", "Kaiti SC", "KaiTi", serif; --song: "Songti SC", "SimSun", serif; color-scheme: light; }
+html, body { height: 100%; margin: 0; background: #27332f; color: var(--paper); font-family: var(--song); overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+[hidden] { display: none !important; }
+#gate { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; text-align: center; padding: 24px; background: rgba(18, 26, 23, .5); transition: opacity .8s; }
+#gate.gone { opacity: 0; pointer-events: none; }
+#gate h1 { margin: 0; font: 400 64px/1.1 var(--kai); letter-spacing: .12em; }
+#gate p { margin: 0; max-width: 30em; font-size: 16px; line-height: 1.9; text-wrap: balance; }
+button { font: 16px var(--song); color: var(--paper); background: var(--cinnabar); border: 0; border-radius: 3px; padding: 11px 26px; cursor: pointer; }
+button:disabled { background: #55605a; cursor: default; }
+button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
+#hud { position: fixed; left: 16px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); font-size: 13px; line-height: 1.7; text-shadow: 0 1px 3px rgba(0, 0, 0, .75); pointer-events: none; }
+#sound { position: fixed; right: 16px; top: calc(14px + env(safe-area-inset-top, 0px)); font-size: 14px; padding: 8px 14px; background: rgba(24, 34, 30, .62); }
+#stick { position: fixed; right: 26px; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); width: 116px; height: 116px; border-radius: 50%; background: rgba(241, 235, 221, .16); border: 1px solid rgba(241, 235, 221, .4); touch-action: none; }
+#stick i { position: absolute; left: 36px; top: 36px; width: 44px; height: 44px; border-radius: 50%; background: rgba(241, 235, 221, .65); }
+</style>
+</head>
+<body>
+<div id="gate">
+  <h1>沁芳亭</h1>
+  <p>白石為欄，環抱池沿，石橋三港，獸面銜吐。橋上有亭。</p>
+  <button id="enter" disabled>正在布景</button>
+</div>
+<div id="hud" hidden>WASD 或方向键行走，按住 Shift 快走，拖动画面环顾</div>
+<button id="sound" hidden aria-pressed="true">水声：开</button>
+<div id="stick" hidden><i></i></div>
+<script type="module" src="./src/film/walk.js"></script>
+</body>
+</html>
