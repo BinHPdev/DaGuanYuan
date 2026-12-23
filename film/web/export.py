@@ -14,7 +14,7 @@ from film.web.places import PLACES, tile
 ARG = sys.argv[sys.argv.index('--') + 1:]; NAME = ARG[0]; P_ = PLACES.get(NAME) or tile(NAME); TILE = P_.tile
 OUT = os.path.join(ROOT, 'web/public/film', *(['yuan', NAME] if TILE else [NAME])); SHARE = '../common/' if TILE else ''; COMMON = os.path.join(OUT, SHARE); os.makedirs(OUT, exist_ok=True); os.makedirs(COMMON, exist_ok=True)  # tiles share plants, detail maps and sky
 have = lambda f: TILE and os.path.exists(os.path.join(COMMON, f)); T0 = time.time(); MEM = lambda: re.search(r'Footprint: (\S+ \S+)', os.popen(f'footprint -p {os.getpid()} 2>/dev/null').read()); log = lambda *a: print(f'EXP {time.time() - T0:5.0f}s', *a, '|', (MEM() or ['', '?'])[1], flush=True)
-DET = {'stone_white': (.55, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.42, .3), 'tile_grey': (.68, 0), 'tile_gold': (.36, 0), 'tile_green': (.36, 0), 'pebble': (.45, 0), 'glaze': (.18, 0), 'dye': (.88, 0), 'inkwash': (.92, 0), 'mirror': (.05, 0), 'gilt': (.36, 0), 'gauze_warm': (.85, 0), 'gauze_green': (.85, 0), 'crane_white': (.75, 0)}  # roughness, metal
+DET = {'stone_white': (.55, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.42, .3), 'tile_grey': (.68, 0), 'tile_gold': (.36, 0), 'tile_green': (.36, 0), 'pebble': (.45, 0), 'glaze': (.18, 0), 'dye': (.88, 0), 'inkwash': (.92, 0), 'mirror': (.05, 0), 'gilt': (.36, 0), 'gesso': (.36, .35), 'jinzhuan': (.32, 0), 'bronze': (.42, .35), 'gauze_warm': (.85, 0), 'gauze_green': (.85, 0), 'crane_white': (.75, 0)}  # roughness, metal
 ATLAS = {'ashlar', 'paving', 'caihua', 'plaque', 'mouth', 'plaster', 'brick', 'rubble'}      # large faces with a pattern: textures
 base = lambda n: re.sub(r'\.\d+$', '', n)
 SKY, ROT, SUN, *TINT = P_.sky; TINT = TINT[0] if TINT else None     # same light as the film shot
@@ -278,7 +278,11 @@ if not FAST:
       k = np.isin(A['mat'], [j for j, x in enumerate(vn) if x == n])
       if k.any() and vn.index(n) == i: emit(n, A, k, L_); MATS[n] = dict(vertex=1, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
   if A2:
-      l2 = fill(A2, calm(A2, A2['sky'] + A2['bounce'], 5, 16))
+      l2 = fill(A2, calm(A2, A2['sky'] + A2['bounce'], 5, 16)); y_ = (A2['alb'] * l2) @ np.array([.2126, .7152, .0722]); t_ = A2['pos'].reshape(-1, 3, 3); w_ = np.repeat(np.linalg.norm(np.cross(t_[:, 1] - t_[:, 0], t_[:, 2] - t_[:, 0]), axis=1), 3); all_ = ROOMS
+      for q in all_:   # what the eye gets used to in there
+          ROOMS = [q]; k = indoors(A2['pos'][:, 0], A2['pos'][:, 1], A2['pos'][:, 2]) & (y_ > 1e-4); ROOMS = all_
+          if k.any(): q['lum'] = float(np.exp(np.average(np.log(y_[k]), weights=w_[k])))
+      log('rooms', [(q['name'], round(q.get('lum', 0), 4)) for q in ROOMS])
       for i, n in enumerate(vn):
           k = np.isin(A2['mat'], [j for j, x in enumerate(vn) if x == n])
           if k.any() and vn.index(n) == i: emit('室' + n, A2, k, l2, .6); MATS['室' + n] = dict(vertex=1, range=.6, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
@@ -411,4 +415,4 @@ if not have('sky.hdr'):
   hd = bpy.data.images.new('sky', w, h, float_buffer=True, is_data=True);  # data: otherwise the file is written sRGB-encoded
   a4 = np.ones((h, w, 4), 'f4'); a4[..., :3] = sky; hd.pixels.foreach_set(a4.ravel()); hd.file_format = 'HDR'; hd.filepath_raw = os.path.join(COMMON, 'sky.hdr'); hd.save()
 MATS.get('lacquer_dark', {})['gain'] = 1.5; MATS.get('lacquer_gold', {})['gain'] = 1.8;  # leaf is rough: as pure metal it would miss the baked lamp light
-az, el = math.radians(SUN[0]), math.radians(SUN[1]); open(os.path.join(OUT, 'scene.bin'), 'wb').write(blob); json.dump(dict(range=R_, sky0=sky0, meshes=MESH, materials=MATS, instances=INST, walk=walk, sun=dict(dir=[math.cos(az) * math.cos(el), math.sin(el), -math.sin(az) * math.cos(el)], color=SUN[3], strength=SUN[2], half=P_.shadow), water=bool(site.shore and not TILE), rooms=[{k: [round(x, 3) for x in v] if isinstance(v, list) else v if isinstance(v, (str, bool)) else round(v, 3) for k, v in q.items()} for q in ROOMS], **P_.page), open(os.path.join(OUT, 'scene.json'), 'w'), ensure_ascii=False, separators=(',', ':')); log('done', len(blob) // 1000000, 'MB')
+az, el = math.radians(SUN[0]), math.radians(SUN[1]); open(os.path.join(OUT, 'scene.bin'), 'wb').write(blob); json.dump(dict(range=R_, sky0=sky0, meshes=MESH, materials=MATS, instances=INST, walk=walk, sun=dict(dir=[math.cos(az) * math.cos(el), math.sin(el), -math.sin(az) * math.cos(el)], color=SUN[3], strength=SUN[2], half=P_.shadow), water=bool(site.shore and not TILE), rooms=[{k: [round(x, 3) for x in v] if isinstance(v, list) else v if isinstance(v, (str, bool)) else round(v, 4) for k, v in q.items()} for q in ROOMS], **P_.page), open(os.path.join(OUT, 'scene.json'), 'w'), ensure_ascii=False, separators=(',', ':')); log('done', len(blob) // 1000000, 'MB')

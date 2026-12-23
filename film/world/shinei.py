@@ -153,25 +153,48 @@ def mosaic(p, K, cell, o, u, w, m=None):
             n = len(V_); V_ += [o + u * ((x - nx / 2) * cell) + w * (y * cell) for x, y in ((a, j), (b, j), (b, j + 1), (a, j + 1))]; F.append([n, n + 1, n + 2, n + 3]); C += [(r[a] + .5) / len(mats.DYES)] * 4
     p.add(np.array(V_), F, m or mats.dye(), np.array(C))
 ix = lambda k: list(mats.DYES).index(k)
-def weave(p, f, W, D, z, dy=.022, dx=.004):
-    """A flat coloured pattern f(X, Y) -> dye numbers, cut into strips whose slanting sides follow the outlines."""
-    x = np.arange(int(W / dx) + 1) * dx - W / 2; n = int(D / dy); Y = np.linspace(-D / 2, D / 2, n + 1); K = f(*np.meshgrid(x, np.clip(Y, -D / 2 + 1e-4, D / 2 - 1e-4))); M = f(*np.meshgrid(x, (Y[1:] + Y[:-1]) / 2)); V_, C = [], []
-    def runs(r): c = np.flatnonzero(np.diff(r)) + 1; return r[np.concatenate([[0], c])], np.concatenate([[-W / 2], (x[c] + x[c - 1]) / 2, [W / 2]])
-    R = [runs(r) for r in K]
-    for j in range(n):
-        (ka, a), (kb, b) = R[j], R[j + 1]
-        if len(ka) != len(kb) or (ka != kb).any() or np.abs(a - b).max() > .09: ka, a = runs(M[j]); b = a
-        for i, k in enumerate(ka): V_ += [(a[i], Y[j], z), (a[i + 1], Y[j], z), (b[i + 1], Y[j + 1], z), (b[i], Y[j + 1], z)]; C += [(k + .5) / len(mats.DYES)] * 4
-    p.add(np.array(V_), np.arange(len(V_)).reshape(-1, 4).tolist(), mats.dye(), np.array(C))
-def rug(p, W, D, ground='crimson', edge='navy', fig='gold', second='rose'):
-    """團花地毯: a field of roundels inside a key border."""
+def weave(p, f, W, D, z, dy=.022, dx=.003, least=.0056):
+    """A flat coloured pattern f(X, Y) -> dye numbers, cut into strips whose slanting sides follow the outlines; rows get finer where the outline changes."""
+    x = np.arange(int(W / dx) + 1) * dx - W / 2; n = int(D / dy); V_, C = [], []; row = lambda y: f(*np.meshgrid(x, [min(max(y, -D / 2 + 1e-4), D / 2 - 1e-4)]))[0]; g = np.random.default_rng(int(W * 100 + D * 10)); N = len(mats.DYES)
+    def runs(y): r = row(y); c = np.flatnonzero(np.diff(r)) + 1; return r[np.concatenate([[0], c])], np.concatenate([[-W / 2], (x[c] + x[c - 1]) / 2, [W / 2]])
+    def strip(y0, y1, A, B, v):
+        (ka, a), (kb, b) = A, B; same = len(ka) == len(kb) and (ka == kb).all()
+        if (not same or np.abs(a - b).max() > max(.012, 2.2 * (y1 - y0))) and y1 - y0 > least: m = (y0 + y1) / 2; M = runs(m); strip(y0, m, A, M, v); strip(m, y1, M, B, v); return
+        if not same: ka, a = runs((y0 + y1) / 2); b = a
+        for i, k in enumerate(ka): V_.extend([(a[i], y0, z), (a[i + 1], y0, z), (b[i + 1], y1, z), (b[i], y1, z)]); C.extend([(k + v) / N] * 4)
+    Y = np.linspace(-D / 2, D / 2, n + 1); R = [runs(y) for y in Y]; v = .5
+    for j in range(n): v = .5 + .8 * (v - .5) + g.normal(0, .07); v = min(max(v, .25), .75); strip(Y[j], Y[j + 1], R[j], R[j + 1], v)   # 色差 of one batch of yarn after another
+    p.add(np.array(V_), np.arange(len(V_)).reshape(-1, 4), mats.dye(), np.array(C))
+def rug(p, W, D, ground='wine', edge='navy', fig='gold', second='crimson'):
+    """團花地毯: scrolls and small roundels round one medallion, inside a key border."""
     def f(X, Y):
-        K = np.full(X.shape, ix(ground)); e = np.minimum(W / 2 - np.abs(X), D / 2 - np.abs(Y)); s = .62; q = np.round(Y / (s * .87)); u = X - s * np.round((X - (q % 2) * s / 2) / s) - (q % 2) * s / 2; v = Y - q * s * .87; r, a = np.hypot(u, v), np.arctan2(v, u)
-        K[(r < .20 + .02 * np.cos(8 * a)) & (r > .175 + .02 * np.cos(8 * a))] = ix(fig); K[r < .14 * (.62 + .38 * np.abs(np.cos(3 * a)))] = ix(second); K[r < .07 * (.7 + .3 * np.abs(np.cos(3 * a + 1.57)))] = ix(edge); K[r < .03] = ix(fig)
-        r = np.hypot(X, Y); a = np.arctan2(Y, X); R = min(W, D) * .30; h = np.abs(np.cos(4 * a)); g = np.abs(np.cos(4 * a + 1.57)); K[r < R * 1.10] = ix(ground); K[r < R * (1. + .03 * np.cos(24 * a))] = ix(fig); K[r < R * .94] = ix(edge); K[(r < R * .90) & (r > R * .885)] = ix(fig)
-        K[r < R * (.48 + .30 * g ** .6)] = ix('teal' if edge != 'teal' else 'navy'); K[r < R * (.44 + .30 * h ** .6)] = ix(fig); K[r < R * (.42 + .295 * h ** .6)] = ix(second); K[r < R * (.30 + .18 * h)] = ix(ground); K[r < R * .24] = ix(fig); K[r < R * .21] = ix(edge); K[r < R * (.10 + .05 * np.abs(np.cos(3 * a)))] = ix(fig)
-        c = .035; K[e < .30] = ix(edge); t = np.where(W / 2 - np.abs(X) < D / 2 - np.abs(Y), Y, X); g = np.floor(t / c).astype(int) % 8; h = (e / c).astype(int); K[(e > .10) & (e < .25) & (((h == 3) | (h == 6)) & (g < 6) | (g == 0) | (g == 5) & (h > 3))] = ix(fig); K[e < .06] = ix(fig); K[e < .035] = ix(ground); K[(e > .272) & (e < .30)] = ix(fig); return K
+        K = np.full(X.shape, ix(ground)); e = np.minimum(W / 2 - np.abs(X), D / 2 - np.abs(Y)); s = .46; q = np.round(Y / (s * .87)); o = (q % 2) * s / 2; u = X - s * np.round((X - o) / s) - o; v = Y - q * s * .87; r, a = np.hypot(u, v), np.arctan2(v, u)
+        K[np.abs(r - .186 - .016 * np.cos(6 * a)) < .0055] = ix('rust' if ground in ('wine', 'crimson') else second)   # 纏枝 between the roundels
+        l = .118 * (.80 + .20 * np.abs(np.cos(4 * a))); K[r < l] = ix(fig); K[r < l - .009] = ix(second); l = .080 * (.66 + .34 * np.abs(np.cos(4 * a + .785))); K[r < l] = ix(fig); K[r < l - .008] = ix(edge); K[r < .026] = ix(fig); K[r < .015] = ix(second)
+        r = np.hypot(X, Y); a = np.arctan2(Y, X); R = min(W, D) * .27; w = max(.006, .012 * R); lobe = lambda n, k, ph=0.: (1 - k) + k * np.abs(np.cos(n * a / 2 + ph)); B = R * 1.06 * lobe(16, .07); K[r < B + .04] = ix(ground); K[r < B] = ix(fig); K[r < B - w] = ix(edge)
+        c = 24; t = (a / (2 * np.pi) * c + .5) % 1 - .5; K[np.hypot(r - R * .905, t * 2 * np.pi * R * .905 / c) < R * .030] = ix(fig); K[np.abs(r - R * .84) < w * .6] = ix(fig)
+        for q_, n, k, ph, col in ((.78, 12, .22, 0., 'teal' if edge != 'teal' else 'navy'), (.62, 12, .26, 1.571, second), (.45, 8, .24, 0., 'rust'), (.31, 8, .28, 1.571, ground)): l = R * q_ * lobe(n, k, ph); K[r < l] = ix(fig); K[r < l - w] = ix(col)
+        K[r < R * .13] = ix(fig); K[r < R * .10] = ix(edge); K[r < R * .05] = ix(fig)
+        c = .026; K[e < .27] = ix(edge); t = np.where(W / 2 - np.abs(X) < D / 2 - np.abs(Y), Y, X); g = np.floor(t / c).astype(int) % 8; h = (e / c).astype(int); K[(e > .078) & (e < .208) & (((h == 3) | (h == 6)) & (g < 6) | (g == 0) | (g == 5) & (h > 3))] = ix(fig); K[e < .052] = ix(fig); K[e < .042] = ix(second); K[(e > .250) & (e < .27)] = ix(fig); return K
     p.box((0, 0, .008), (W, D, .014), mats.dye(), tint=T(edge)); weave(p, f, W, D, .0165)
+def floor(b, r, s=.56):
+    """方磚墁地: ground tiles laid close, courses broken by half."""
+    m = mats.jinzhuan(); g = np.random.default_rng(int(abs(r.cx) * 10) + 3); w, d = r.x1 - r.x0, r.y1 - r.y0; ny = max(2, round(d / s)); dy = d / ny; nx = max(2, round(w / s)); dx = w / nx; k = 4; b.box((r.cx, r.cy, r.z), (w, d, .006), mats.lacquer('dark'))
+    for j in range(ny):
+        for i in range(nx + j % 2):
+            x0 = r.x0 + (i - .5 * (j % 2)) * dx; x1 = min(x0 + dx, r.x1) - .0015; x0 = max(x0, r.x0) + .0015; y0 = r.y0 + j * dy + .0015; X, Y = np.meshgrid(np.linspace(x0, x1, k), np.linspace(y0, y0 + dy - .003, k), indexing='ij'); b.grid(np.stack([X, Y, np.full(X.shape, r.z + .005)], -1), m, float(np.clip(g.normal(.5, .22), 0, 1)), False)
+def coiled(b, x, y, z0, z1, R=.19, dx=.0125):
+    """瀝粉貼金雲龍柱: carved dragons in gilt gesso, two round the column and several up it, waves at the foot, clouds at the head."""
+    from ..lib import relief
+    arch.column(b, x, y, z0, z1, R - .004, 'red', 'white'); W = math.pi * R; n = int(W / dx) + 1; h0, h1, g = z0 + .23, z1 - .05, .035; foot, head = .26, .30; k = max(1, round((h1 - h0 - foot - head) / (W / .735))); hh = (h1 - h0 - foot - head - g * (k + 1)) / k; rows, z = [], h0
+    for t, (crop, h) in enumerate([(relief.WAVES, foot)] + [(relief.WHOLE, hh)] * k + [(relief.CLOUD, head)]):
+        m = int(h / dx) + 1; e = np.minimum(np.arange(m), np.arange(m)[::-1])[:, None]; f = np.minimum(np.arange(n), np.arange(n)[::-1])[None]; rows.append((np.concatenate([(q := relief.cut(crop, n, m, bool((t + s) % 2)) * np.clip(np.minimum(e, f) / 3, 0, 1))[:, (1 if s else 0):] for s in (0, 1)], 1), np.linspace(z, z + h, m))); z += h + g
+    for Z, h in rows:
+        c = Z.copy()
+        for _ in range(10): c = np.pad(c, 1, 'edge'); c = (c[1:-1, 1:-1] + c[:-2, 1:-1] + c[2:, 1:-1] + c[1:-1, :-2] + c[1:-1, 2:]) / 5
+        a = np.linspace(-math.pi, math.pi, Z.shape[1]); q = R + .024 * Z; b.grid(np.stack([x + q * np.cos(a), y + q * np.sin(a), np.repeat(h[:, None], len(a), 1)], -1), mats.gesso(), np.clip(.20 + .52 * Z + (Z - c) * 4.2, .02, 1).ravel(), True, True)
+    z = h0 - g / 2
+    for h in [foot] + [hh] * k + [head, 0]: b.lathe((x, y, z - .012), [(R, 0), (R + .014, .004), (R + .014, .020), (R, .024)], wood('gold'), 32); z += h + g
 def fbm(x, y, s, n=5): return sum(np.sin(x * f * 1.7 + s + 1.9 * np.sin(y * f * 1.3 + s * k)) * np.cos(y * f * 1.9 - s * 1.3 + 1.7 * np.sin(x * f * 1.1 + k)) / f ** .9 for k, f in ((k, 1.93 ** k) for k in range(n))) / 1.9
 def landscape(W, H, seed=1, rain=True, d=.0125):
     """Ink landscape as heights of ink 0..1. rain: soft horizontal dabs, cloud-wrapped hills after 米芾's 煙雨."""
@@ -199,14 +222,16 @@ def couplet(c, b, text, x, y, z, h=1.9, w=.30, size=None, ground='paper', col='i
     b.box((x, y - .012, z + h / 2), (w, .012, h), mats.dye(), tint=T(ground)); [b.tube([(x - w / 2 - .03, y - .015, z + q), (x + w / 2 + .03, y - .015, z + q)], .014, wood(), 8) for q in (0, h)]; s = size or h * .92 / (len(text) * 1.16)
     kit.text(c, text, (x, y - .022, z + h / 2), s, mats.plain('ink', .012, .012, .013, .8) if col == 'ink' else mats.lacquer('gold'), font='Kaiti', vertical=True, gap=1.16, extrude=.0015)
 def window_wall(b, r): pass
-def coffer(b, r, z, cell=.62, fields=('jade', 'gold', 'teal')):
+def coffer(b, r, z, cell=.62, fields=('pine', 'gold', 'navy')):
     """井口天花: painted panels between a grid of ribs."""
     nx, ny = max(3, round((r.x1 - r.x0) / cell)), max(3, round((r.y1 - r.y0) / cell)); X, Y = np.linspace(r.x0, r.x1, nx + 1), np.linspace(r.y0, r.y1, ny + 1); a, d = X[1] - X[0], Y[1] - Y[0]; g = mats.dye(); b.box(((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, z + .05), (r.x1 - r.x0, r.y1 - r.y0, .02), g, tint=T(fields[0]))
-    [b.box((x, (r.y0 + r.y1) / 2, z), (.075, r.y1 - r.y0, .09), wood('green'), bevel=.012) for x in X]; [b.box(((r.x0 + r.x1) / 2, y, z + .004), (r.x1 - r.x0, .075, .082), wood('green'), bevel=.012) for y in Y]; t = np.linspace(0, 6.283, 21)[:-1]
+    [b.box((x, (r.y0 + r.y1) / 2, z), (.075, r.y1 - r.y0, .09), wood('green'), bevel=.012) for x in X]; [b.box(((r.x0 + r.x1) / 2, y, z + .004), (r.x1 - r.x0, .075, .082), wood('green'), bevel=.012) for y in Y]; t = np.linspace(0, 6.283, 33)[:-1]
     for i in range(nx):
         for j in range(ny):
             c = V((X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2, z + .038); f = min(a, d) / 2
-            for k, (q, col) in enumerate(((.68, fields[1]), (.61, fields[2]), (.40, fields[1]), (.33, 'crimson'))): rr = f * q * (1 if k < 2 else 1 + .16 * np.cos(6 * t)); b.add(np.stack([c[0] + rr * np.cos(t), c[1] - rr * np.sin(t), np.full(20, c[2] - .002 * k)], 1), [list(range(20))], g, T(col))
+            for k, (q, w, col) in enumerate(((.70, 0, fields[1]), (.655, 0, fields[2]), (.50, .10, fields[1]), (.455, .10, 'teal'), (.30, .22, fields[1]), (.25, .22, 'crimson'), (.08, 0, fields[1]))): rr = f * q * (1 - w + w * np.cos(8 * t) ** 2); b.add(np.stack([c[0] + rr * np.cos(t), c[1] - rr * np.sin(t), np.full(32, c[2] - .0015 * k)], 1), [list(range(32))], g, T(col))   # 圓光
+            for sx in (-1, 1):
+                for sy in (-1, 1): [b.add([c + V(sx * f * u, sy * f * v, -.0015 * k) for u, v in (((.84, .84), (.84, o), (.70, .70), (o, .84)) if sx * sy < 0 else ((.84, .84), (o, .84), (.70, .70), (.84, o)))], [[0, 1, 2, 3]], g, T(col)) for k, (o, col) in enumerate(((.44, fields[1]), (.52, 'teal')))]   # 岔角
 def ceiling(b, r, z, kind='paper'):
     c = ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, z + .03); w, d = r.x1 - r.x0, r.y1 - r.y0
     if kind == 'coffer': return coffer(b, r, z)
@@ -234,6 +259,10 @@ def screen(b, x, y, z, n, w, h, rng, art=None, col='navy', fold=.16, frame='dark
     pts = [V(x - n * w / 2 * .98 + i * w * .98, y + (fold if i % 2 else 0), z) for i in range(n + 1)]
     for i, (p, q) in enumerate(zip(pts[:-1], pts[1:])):
         d = q - p; L = np.linalg.norm(d); o = On(b, (p + q) / 2, math.atan2(d[1], d[0])); m = wood(frame); [o.box((s * (L / 2 - .025), 0, h / 2), (.045, .04, h), m, bevel=.008) for s in (-1, 1)]; [o.box((0, 0, q_), (L, .036, .05), m, bevel=.008) for q_ in (.10, h * .24, h * .80, h - .025)]
+        if art == 'long':
+            from ..lib import relief
+            for z0, z1, c_, dx in ((.265, .775, (0, 1, .10, .90), .0105), (.115, .225, relief.WAVES, .010), (.825, .965, relief.CLOUD, .010)): relief.panel(o, c_, L - .09, h * (z1 - z0), .030, dx, (0, -.004, h * z0), (1, 0, 0), (0, 0, 1), mats.gesso(), 1, .55)
+            o.box((0, .004, h * .53), (L - .08, .012, h * .86), m); continue
         o.box((0, 0, h * .17), (L - .08, .018, h * .13), m); o.box((0, 0, h * .89), (L - .08, .018, h * .15), mats.dye(), tint=T('gold' if gold else 'paper')); o.box((0, 0, h * .52), (L - .08, .014, h * .53), mats.dye(), tint=T(col))
         if art: I, s = art(L - .16, h * .50, i); ny, nx = I.shape; X, Z = np.meshgrid((np.arange(nx) / (nx - 1) - .5) * (L - .16), h * .27 + np.arange(ny) / (ny - 1) * h * .50); o.grid(np.stack([X, np.full(X.shape, -.0095), Z], -1), mats.inkwash(), I.ravel(), False, True)
         elif gold: cl = V(0, -.009, h * .52); t = np.linspace(0, 6.283, 25)[:-1]; [o.add(np.stack([r * f(t) * np.cos(t), np.full(24, cl[1] - .002 * k), cl[2] + g * h + r * f(t) * np.sin(t)], 1), [list(range(24))], mats.dye(), T(c)) for g in (-.17, 0, .17) for k, (r, f, c) in enumerate(((.105, lambda t: 1 + .1 * np.cos(8 * t), 'gold'), (.075, lambda t: 1 + .18 * np.cos(6 * t), 'crimson'), (.035, lambda t: 1 + 0 * t, 'gold')))]
@@ -254,13 +283,13 @@ def throne(p, rng):
 def zhengdian(r, b, g):
     cx, z = r.cx, r.z; ceiling(b, r, z + r.h, 'coffer'); rug(On(b, (cx, r.y0 + 2.45, z)), 5.0, 4.0); y = r.y1 - 1.75
     for i, (w, d) in enumerate(((5.2, 3.0), (4.7, 2.7))): b.box((cx, r.y1 - d / 2 - .05, z + .09 + .16 * i), (w, d, .17), wood('red'), bevel=.02); b.box((cx, r.y1 - d / 2 - .05, z + .165 + .16 * i), (w + .04, d + .04, .03), wood('gold'), bevel=.01)
-    q = z + .34; throne(On(b, (cx, y + .25, q)), g); screen(b, cx, r.y1 - .55, q, 5, .78, 2.25, g, col='crimson', frame='gold'); [fan(On(b, (cx + s * 1.95, y + .35, q))) for s in (-1, 1)]; rug(On(b, (cx, y - .55, q)), 1.9, .75, 'navy', 'crimson')
+    q = z + .34; throne(On(b, (cx, y + .25, q)), g); screen(b, cx, r.y1 - .55, q, 5, .78, 2.25, g, 'long', frame='gold'); [fan(On(b, (cx + s * 1.95, y + .35, q))) for s in (-1, 1)]; rug(On(b, (cx, y - .55, q)), 1.9, .75, 'navy', 'wine')
     for s in (-1, 1):
-        p = On(b, (cx + s * 1.35, y - .35, q)); table(p, .42, .42, .74, wood('red'), None, False, .09); burner(On(p, (0, 0, .74)), 1.15); burner(On(b, (cx + s * 2.95, r.y0 + 3.2, z)), 2.7); candle(On(b, (cx + s * 2.25, y - .75, q)), 1.5)
-        for k in (0, 1): arch.column(b, cx + s * 3.15, r.y0 + 1.55 + k * 3.3, z, z + r.h, .17, 'red', 'white'); [b.tube([(cx + s * 3.15 + .176 * math.cos(a), r.y0 + 1.55 + k * 3.3 + .176 * math.sin(a), z + .4 + (r.h - .7) * a / 25) for a in np.linspace(0, 25, 100)], .017, wood('gold'), 6, .6, False)]
+        p = On(b, (cx + s * 1.35, y - .35, q)); table(p, .42, .42, .74, wood('red'), None, False, .09); burner(On(p, (0, 0, .74)), 1.15); burner(On(b, (cx + s * 2.95, r.y0 + 3.2, z)), 2.2); candle(On(b, (cx + s * 2.25, y - .75, q)), 1.5)
+        for k in (0, 1): coiled(b, cx + s * 3.15, r.y0 + 1.55 + k * 3.3, z, z + r.h)
         x = r.x1 if s > 0 else r.x0; p = On(b, (x - s * .55, r.cy, z), s * math.pi / 2 * -1); altar(p, 2.6, .46, .9, wood('red')); vase(On(p, (0, 0, .9)), 'gu', 'blue', 1.5); vase(On(p, (-.75, 0, .9)), 'jar', 'yellow', 1.2); vase(On(p, (.75, 0, .9)), 'jar', 'yellow', 1.2)
         for j in (0, 1, 2): chair(On(b, (cx + s * (3.95 + .82 * (j % 3)), r.y0 + .62, z), math.pi), 'official', wood('red'), 'yellow') if j < 2 else None
-        hang(r, cx + s * 2.0, r.y0 + 1.5, 1.45); hang(r, cx + s * 4.9, r.cy, 1.3); lamp(r, cx + s * 2.0, y - .5, 1.9, 24)
+        hang(r, cx + s * 2.0, r.y0 + 1.5, 1.45); hang(r, cx + s * 4.9, r.cy, 1.3); lamp(r, cx + s * 2.0, y - .5, 1.9, 9)
         [rolled_blind(b, cx + s * a, cx + s * c_, r.y0 + .10, z + 2.62) for a, c_ in ((1.6, 3.3), (3.7, 5.4))]
     couplet(r.c, b, '天地啟宏慈赤子蒼頭同感戴', cx + 2.55, r.y1 - .42, z + .55, 2.6, .34, None, 'navy', 'gold'); couplet(r.c, b, '古今垂曠典九州萬國被恩榮', cx - 2.55, r.y1 - .42, z + .55, 2.6, .34, None, 'navy', 'gold')
 
@@ -420,7 +449,8 @@ def mark(c, name, lo, hi, z, h, rot=0., at=None):
     """An empty box that tells the exporter: this is indoors. It moves with the building."""
     import bpy
     e = bpy.data.objects.new('室', None); e.location = at or ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, z); e.rotation_euler[2] = rot; e.scale = ((hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, h); e['room'] = name; c.objects.link(e)
+TILED = {'顧恩思義', '有鳳來儀', '秋爽齋', '蘅芷清芬', '怡紅快綠', '怡紅後', '苦海慈航', '暖香塢', '紫菱洲', '凸碧山莊', '嘉蔭堂'}   # the others have earth or boards
 def furnish(name, c, x0, x1, y0, y1, z, h, back=True, sides=True, b=None):
     if name not in ROOMS: return
-    r = NS(c=c, x0=x0, x1=x1, y0=y0, y1=y1, z=z, h=h, cx=(x0 + x1) / 2, cy=(y0 + y1) / 2, back=back, sides=sides); own = b or Builder('室內'); ROOMS[name](r, own, np.random.default_rng(sum(map(ord, name))))
+    r = NS(c=c, x0=x0, x1=x1, y0=y0, y1=y1, z=z, h=h, cx=(x0 + x1) / 2, cy=(y0 + y1) / 2, back=back, sides=sides); own = b or Builder('室內'); name in TILED and floor(own, r); ROOMS[name](r, own, np.random.default_rng(sum(map(ord, name))))
     if b is None: own.build(c); mark(c, name, (x0, y0), (x1, y1), z, h)

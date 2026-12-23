@@ -284,10 +284,18 @@ def _dyed(g):
     r = g.n('ShaderNodeValToRGB'); r.color_ramp.interpolation = 'CONSTANT'; E = r.color_ramp.elements; C = list(DYES.values())
     while len(E) < len(C): E.new(1)
     for i, c in enumerate(C): E[i].position = i / len(C); E[i].color = (*c, 1)
-    g.t.links.new(g.attr('tint'), r.inputs[0]); return r.outputs[0]
+    t = g.attr('tint'); g.t.links.new(t, r.inputs[0]); k = g.math('ADD', .55, g.math('MULTIPLY', .9, g.math('FRACT', g.math('MULTIPLY', t, float(len(C)))))); return g.hsv(r.outputs[0], v=k)  # where in its band the number lies: paler or deeper yarn
 @mat
 def dye(): g = G('dye'); c = _dyed(g); c = g.mix(g.noise(3, 5), g.hsv(c, v=.86), g.hsv(c, v=1.12)); g.bsdf(c, .88, g.bump(g.noise(130, 3), .0015, .5)); return g.m
 @mat
 def glaze(): g = G('glaze'); g.bsdf(_dyed(g), .16); return g.m
+@mat
+def gesso():
+    """瀝粉貼金: gold leaf over raised lacquer; tint is the height, the ground stays dark red."""
+    g = G('gesso'); t = g.attr('tint'); c = g.mix(g.ramp(t, .26, .50), (.085, .010, .007), (.50, .29, .070)); c = g.mix(g.ramp(t, .62, .95), c, (.74, .47, .14)); c = g.mix(g.ramp(g.noise(9, 6, .7), .60, .72, 0, .35), c, (.16, .065, .022)); g.bsdf(c, .34, g.bump(g.noise(60, 4), .0015, .4)); return g.m
+@mat
+def jinzhuan():
+    """金磚: fine dark palace floor tile, oiled and worn smooth."""
+    g = G('jinzhuan'); t = g.attr('tint'); c = g.mix(t, (.052, .050, .046), (.092, .088, .080)); c = g.mix(g.ramp(g.noise(2.2, 7, .65), .42, .70, 0, .5), c, (.115, .108, .095)); g.bsdf(c, .30, g.bump(g.noise(40, 5), .001, .3)); return g.m
 @mat
 def inkwash(): g = G('inkwash'); g.bsdf(g.mix(g.attr('tint'), (.62, .56, .43), (.016, .017, .019)), .92); return g.m

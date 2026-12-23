@@ -197,13 +197,14 @@ def sources():
         'SH': lambda: plants.scan('searsia_lucida', '_[a-e]_LOD0') + plants.scan('shrub_02'), 'RK': lambda: plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'), 'RD': lambda: [plants.reeds('岸葦%d' % i, i, 34, h) for i, h in enumerate((2.0, 2.4))], 'GR': lambda: plants.scan('grass_medium_01', 'large|mid|tall') + plants.scan('grass_medium_02'), 'FE': lambda: plants.scan('fern_02') + plants.scan('weed_plant_02')}
     return lambda k: memo.setdefault(k, None) or memo.__setitem__(k, X[k]()) or memo[k]
 
+def paved(x, y): u, v = G.local(x, y, PL['zhengdian']); return (np.abs(u) < 12.8) & (v > -52.4) & (v < 1)   # the flagged court with the archway
 def turf(c, b, src, rng, n=11000):
     """Grass where people walk: thick beside the roads, thin elsewhere."""
     x, y = rng.uniform(b[0], b[1], 60000), rng.uniform(b[2], b[3], 60000); d = np.full(len(x), 99.)
     for P in G.PATHS: d = np.minimum(d, G.seg(x, y, P))
     ok = (d > 1.45) & (G.water(x, y) > .35) & (rng.uniform(size=len(x)) < np.clip(1.25 - d / 13, .06, 1))
     for k in G.FOOT: ok &= rect(x, y, k) > (.3 if k != 'zhengmen' else -2)
-    x, y = x[ok][:n], y[ok][:n]; g, f = src('GR'), src('FE')
+    ok &= ~paved(x, y); x, y = x[ok][:n], y[ok][:n]; g, f = src('GR'), src('FE')
     for a, e, z in zip(x, y, height(x, y)): S = f if rng.uniform() < .12 else g; plants.put(c, S[rng.integers(len(S))], (a, e, z - .015), rng.uniform(0, 6.28), rng.uniform(.6, 1.5))
 
 def build(W, name, log, margin=14.0):

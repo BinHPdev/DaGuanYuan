@@ -55,6 +55,10 @@ def leafed(b, p, q, z0, z1, kind='dark', panes=2, glass='green', apron=.30, patt
                 for z in (z0 + (za - z0) * .27, z0 + (za - z0) * .73): b.beam(a + d * .15 + n * .036 + up(z), c - d * .15 + n * .036 + up(z), .012, .014, mats.lacquer('gold'))
         pane(b, (a + d * .07)[:2], (c - d * .07)[:2], za + .09, z1 - .08, kind, pattern); b.grid(np.stack([np.stack([a - n * .02 + up(z), c - n * .02 + up(z)]) for z in (za, z1)]), mats.gauze(glass), .5, False)
 
+def paper(b, p, q, z0, z1, glass='warm'):
+    """Paper behind a fixed window, on the room side."""
+    p, q = V(*p[:2], 0), V(*q[:2], 0); d = unit(q - p); n = V(d[1], -d[0], 0) * .022; b.grid(np.stack([np.stack([p - n + V(0, 0, z), q - n + V(0, 0, z)]) for z in (z0, z1)]), mats.gauze(glass), .5, False)
+
 def opened(b, p, q, z0, z1, kind='dark', glass='green', apron=.30, pattern='step', swing=1.38):
     """Four leaves of which the middle two stand open to the inside (+y side of a wall running along x)."""
     p, q = V(*p[:2]), V(*q[:2]); d = (q - p) / 4; w = float(np.linalg.norm(d)); u = d / w; n = V(-u[1], u[0]); leafed(b, p, p + d, z0, z1, kind, 1, glass, apron, pattern); leafed(b, q - d, q, z0, z1, kind, 1, glass, apron, pattern); a, c = p + d * 1.02, q - d * 1.02; f = lambda s: u * math.cos(swing) * s + n * math.sin(swing); leafed(b, a, a + f(1) * w, z0, z1, kind, 1, glass, apron, pattern); leafed(b, c + f(-1) * w, c, z0, z1, kind, 1, glass, apron, pattern)
@@ -122,6 +126,7 @@ def hall(coll, X, y0, y1, y2, F0, H, rng, kind='red', leaf='red', pattern='flowe
         if isd: (opened if room else leafed)(b, (a + .14, y1), (c - .14, y1), F0 + (.03 if room else .06), z1, leaf, *((glass, .34, pattern) if room else (pn, glass, .34, pattern)))
         else: b.beam((a + .1, y1, F0 + .43), (c - .1, y1, F0 + .43), .24, .86, mats.brick()); b.beam((a + .1, y1 - .03, F0 + .89), (c - .1, y1 - .03, F0 + .89), .34, .07, w, bevel=.01); leafed(b, (a + .14, y1), (c - .14, y1), F0 + .93, z1, leaf, pn, glass, 0.0, pattern)
         pane(b, (a + .14, y1), (c - .14, y1), z1 + .05, top + .12, leaf, 'lantern' if pattern != 'step' else 'step')
+        if room: paper(b, (a + .10, y1), (c - .10, y1), z1, top + .14, glass)
         if seats and not isd: bench(b, (a, y0), (c, y0), (0, -1), F0, kind, False)
     for x, s in ((x0, -1), (x1, 1)):
         b.box((x + s * .1, (y1 + y2) / 2, F0 + H / 2 + .2), (.34, y2 - y1 + .2, H + .5), mats.plaster(F0)); b.box((x + s * .1, (y1 + y2) / 2, F0 + .45), (.40, y2 - y1 + .26, .95), mats.brick()); frieze(b, (x, y0), (x, y1), top)
@@ -202,6 +207,7 @@ def tower(coll, loc, levels, rng, F=0.0, nb=5, ny=3, glass='lit', plaq=None, ris
                 if door: (opened(b, a2, c2, z + .03, zt, 'red', glass, .33, pattern) if room else leafed(b, a2, c2, z + .06, zt, 'red', 4, glass, .33, pattern))
                 else: b.beam((*a2, z + .40), (*c2, z + .40), .16, .80, mats.lacquer('red'), bevel=.012); leafed(b, a2, c2, z + .82, zt, 'red', 4 if np.linalg.norm(c2 - a2) > 1.9 else 2, glass, 0, pattern)
                 pane(b, a2, c2, zt + .06, top - .05, 'red', 'lantern')
+                if i == 0 and room: paper(b, a2, c2, zt, top + .02, glass)
                 if i > 0: bench(b, p, q, o, z, 'red', False); b.beam((*(V(*p) + V(*o) * .02), z + .95), (*(V(*q) + V(*o) * .02), z + .95), .09, .08, mats.lacquer('red'), bevel=.015); arch.lattice(b, V(*p) + d * .15, V(*q) - d * .15, z + .5, z + .92, 'red', .2)
             else: arch.painted(b, (*p, top - .20), (*q, top - .20), .18, .38); b.beam((*p, (z + top - .4) / 2), (*q, (z + top - .4) / 2), .12, H - .4, mats.lacquer('red'))
             L = np.linalg.norm(V(*q) - V(*p)); n = max(2, round(L / .82)); b.beam((*p, top + .04), (*q, top + .04), .28, .10, mats.lacquer('red')); [arch.dougong(b, (*(V(*p) + (V(*q) - V(*p)) * m / n), top + .09), o, 2, .95) for m in range(n)]

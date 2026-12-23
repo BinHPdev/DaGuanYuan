@@ -38,9 +38,10 @@ function step(dt) {
   if (can(me.x + dx, me.z + dz)) { me.x += dx; me.z += dz; } else if (can(me.x + dx, me.z)) me.x += dx; else if (can(me.x, me.z + dz)) me.z += dz;
   const went = Math.hypot(me.x - ox, me.z - oz); me.y += (W.floor(me.x, me.z) - me.y) * (1 - Math.exp(-dt * 11)); me.bob += went * 4.1; return went;
 }
-// Indoors the eye opens up: how far inside a room the walker stands, 0 at the door, 1 a step beyond it.
-const rooms = W.rooms || J.rooms || [], inside = (p) => { let k = 0; for (const { at, u, half, h } of rooms) { const dx = p.x - at[0], dy = -p.z - at[1], y = p.y - at[2]; if (y < 0 || y > h) continue; k = Math.max(k, Math.min(half[0] - Math.abs(dx * u[0] + dy * u[1]), half[1] - Math.abs(dy * u[0] - dx * u[1])) + .4); } return Math.min(1, k); };
-let ev = 0; const adapt = (dt) => { ev += (inside(camera.position) * 1.5 - ev) * (1 - Math.exp(-dt * 2.2)); renderer.toneMappingExposure = 2 ** (J.exposure + ev); };
+// Indoors the eye opens up, more in a dim study than in a hall full of lamps. How far inside a room the walker stands: 0 at the door, 1 a step beyond it.
+const rooms = W.rooms || J.rooms || [], gain = (lum) => Math.min(1.7, Math.max(0, Math.log2(ROOM / (lum || .02)))), ROOM = .055;
+const indoors = (p) => { let e = 0; for (const { at, u, half, h, lum } of rooms) { const dx = p.x - at[0], dy = -p.z - at[1], y = p.y - at[2]; if (y < 0 || y > h) continue; const k = Math.min(1, Math.min(half[0] - Math.abs(dx * u[0] + dy * u[1]), half[1] - Math.abs(dy * u[0] - dx * u[1])) + .4); if (k > 0) e = Math.max(e, k * gain(lum)); } return e; };
+let ev = 0; const adapt = (dt) => { ev += (indoors(camera.position) - ev) * (1 - Math.exp(-dt * 2.2)); renderer.toneMappingExposure = 2 ** (J.exposure + ev); };
 let open = null; $('door').onclick = () => go(open[0]); addEventListener('keydown', (e) => { if (e.code === 'KeyE' && open) go(open[0]); });
 let tick = 0, last = performance.now(), slow = 0, n = 0, acc = 0, fps = 0, frozen = false;
 function frame(now) {
@@ -54,4 +55,4 @@ function frame(now) {
 }
 W.cull(camera); renderer.render(W.scene, camera); renderer.setAnimationLoop(frame);
 $('enter').textContent = '入园'; $('enter').disabled = false;
-window.__walk = { me, W, renderer, camera, can, step, stats: () => ({ fps: Math.round(fps), ratio, tris: renderer.info.render.triangles, calls: renderer.info.render.calls }), pose(x, y, z, tx, ty, tz, fov) { frozen = true; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); if (fov) { camera.fov = fov; camera.updateProjectionMatrix(); } }, free() { frozen = false; size(); } };
+window.__walk = { me, W, ev: () => ev, renderer, camera, can, step, stats: () => ({ fps: Math.round(fps), ratio, tris: renderer.info.render.triangles, calls: renderer.info.render.calls }), pose(x, y, z, tx, ty, tz, fov) { frozen = true; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); if (fov) { camera.fov = fov; camera.updateProjectionMatrix(); } }, free() { frozen = false; size(); } };
