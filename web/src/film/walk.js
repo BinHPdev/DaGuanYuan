@@ -11,13 +11,15 @@ renderer.toneMapping = THREE.AgXToneMapping; renderer.shadowMap.enabled = true; 
 const camera = new THREE.PerspectiveCamera(55, 1, .1, 3200), me = { x: 0, z: 0, y: 0, yaw: 0, pitch: .05, vx: 0, vz: 0, bob: 0 }, top = Math.min(devicePixelRatio, 1.5); let ratio = top;
 const size = () => { camera.aspect = innerWidth / innerHeight; camera.fov = camera.aspect < 1 ? 72 : 55; camera.updateProjectionMatrix(); renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); }; addEventListener('resize', size); size();
 
-const NAMES = { zhengmen: '正門', qinfang: '沁芳亭', xiaoxiang: '瀟湘館', yihong: '怡紅院', xingqin: '省親別墅·元宵夜' }, ask = new URLSearchParams(location.search), single = ask.get('at') in NAMES ? ask.get('at') : null, go = (k) => { location.search = `?at=${k}`; };
+const NAMES = { zhengmen: '正門', qinfang: '沁芳亭', xiaoxiang: '瀟湘館', yihong: '怡紅院', xingqin: '省親別墅·元宵夜' }, ask = new URLSearchParams(location.search), single = ask.get('at') in NAMES ? ask.get('at') : null, go = (k) => { location.search = k === 'night' || k === 'day' ? `?${k === 'night' ? 'at' : 'to'}=xingqin&from=${[me.x + (k === 'night' ? -10 : 10), me.z + (k === 'night' ? 114 : -114), me.yaw].map((v) => v.toFixed(2))}` : `?at=${k}`; };
+// 省親別墅 can be seen by day, in the garden, or on the night of the visit, a scene of its own on the same ground: one steps from one to the other where one stands.
+const from = ask.get('from')?.split(',').map(Number), stood = from?.length === 3 && from.every(Number.isFinite) ? from : null, COURT = (x, z) => Math.abs(x - 10) < 21 && z > -145 && z < -70;
 const yuan = single ? null : await fetch('./film/yuan/index.json').then((r) => (r.headers.get('content-type')?.includes('json') ? r.json() : null)).catch(() => null), here = yuan ? 'yuan' : single || 'qinfang', spot = yuan && (yuan.spots.find((s) => s.id === ask.get('to')) || yuan.spots[0]);
 const link = (n, href, on) => { const a = document.createElement('a'); a.textContent = n; a.href = href; if (on) a.setAttribute('aria-current', 'page'); $('places').append(a); return a; }, title = yuan ? spot.name : NAMES[here];
-if (yuan) { for (const s of yuan.spots) link(s.name, `?to=${s.id}`, s === spot).onclick = (e) => { if (walking) { e.preventDefault(); travel(s); } }; link(NAMES.xingqin, '?at=xingqin'); } else for (const [k, n] of Object.entries(NAMES)) link(n, `?at=${k}`, k === here);
+if (yuan) { for (const s of yuan.spots) link(s.name, `?to=${s.id}`, s === spot).onclick = (e) => { if (walking) { e.preventDefault(); travel(s); } }; link(NAMES.xingqin, '?at=xingqin'); } else for (const [k, n] of Object.entries(NAMES)) link(n, here === 'xingqin' && k !== here ? `?to=${k}` : `?at=${k}`, k === here);
 $('gate').querySelector('h1').textContent = title; document.title = `${title} · 游园`;
-const shown = (p) => { $('enter').textContent = `正在布景 ${Math.round(p * 100)}%`; }, W = yuan ? await loadGarden('./film/yuan/', renderer, shown, spot.at) : await load(`./film/${here}/`, renderer, shown); if (yuan) W.J.text = spot.text;
-const { J } = W; renderer.toneMappingExposure = 2 ** J.exposure; $('gate').querySelector('p').textContent = J.text; [me.x, me.z, me.yaw] = J.start;
+const shown = (p) => { $('enter').textContent = `正在布景 ${Math.round(p * 100)}%`; }, W = yuan ? await loadGarden('./film/yuan/', renderer, shown, stood || spot.at) : await load(`./film/${here}/`, renderer, shown); if (yuan) W.J.text = spot.text;
+const { J } = W; renderer.toneMappingExposure = 2 ** J.exposure; $('gate').querySelector('p').textContent = J.text; [me.x, me.z, me.yaw] = stood && W.floor(stood[0], stood[1]) > -5 ? stood : J.start;
 const audio = soundscape(), keys = new Set(), stick = { x: 0, y: 0 }; let walking = false, held = null;
 async function travel(s) { $('menu').textContent = '正在前往'; await W.around(s.at[0], s.at[1], true); [me.x, me.z, me.yaw] = s.at; me.y = W.floor(me.x, me.z); me.pitch = .05; document.body.classList.remove('list'); $('menu').textContent = '去别处'; }
 $('menu').onclick = () => document.body.classList.toggle('list');
@@ -42,7 +44,7 @@ function step(dt) {
 const rooms = W.rooms || J.rooms || [], gain = (lum) => Math.min(1.5, Math.max(0, 1 + .85 * Math.log2(.021 / (lum || .021))));
 const indoors = (p) => { let e = 0, in_ = 0; for (const { at, u, half, h, lum } of rooms) { const dx = p.x - at[0], dy = -p.z - at[1], y = p.y - at[2]; if (y < 0 || y > h) continue; const k = Math.min(1, Math.min(half[0] - Math.abs(dx * u[0] + dy * u[1]), half[1] - Math.abs(dy * u[0] - dx * u[1])) + .4); if (k > in_) { in_ = k; e = k * gain(lum); } } return [e, in_]; };
 let ev = 0, day = 0; const adapt = (dt) => { const [e, k] = indoors(camera.position), f = 1 - Math.exp(-dt * 2.2); ev += (e - ev) * f; day += (k - day) * f; W.paper?.setRGB(.8, .8, .75).multiplyScalar(.05 + .12 * day); renderer.toneMappingExposure = 2 ** (J.exposure + ev); };
-let open = null; $('door').onclick = () => go(open[0]); addEventListener('keydown', (e) => { if (e.code === 'KeyE' && open) go(open[0]); });
+const NIGHT = ['night', '入夜，看元宵灯火（E）'], DAY = ['day', '天亮，回到园中（E）']; let open = null; $('door').onclick = () => go(open[0]); addEventListener('keydown', (e) => { if (e.code === 'KeyE' && open) go(open[0]); });
 let tick = 0, last = performance.now(), slow = 0, n = 0, acc = 0, fps = 0, frozen = false;
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000), raw = now - last; last = now; time.value += dt; const went = walking && !frozen ? step(dt) : 0;
@@ -50,9 +52,9 @@ function frame(now) {
   if (yuan && !(tick++ % 20)) W.around(camera.position.x, camera.position.z);
   adapt(frozen ? 9 : dt); W.cull(camera); renderer.render(W.scene, camera);
   if (walking) audio.update({ x: camera.position.x + J.at[0], z: camera.position.z + J.at[1] }, me.yaw, went, here === 'qinfang' && Math.abs(me.x) < 3.4 && Math.abs(me.z) < 3.4 ? .3 : 0, {}, 'summer');
-  const door = walking && J.links.find(([, x, z, r]) => Math.hypot(me.x - x, me.z - z) < r) || null; if (door !== open) { open = door; $('door').hidden = !door; if (door) $('door').textContent = `往${NAMES[door[0]]}`; }
+  const door = !walking ? null : here === 'xingqin' ? DAY : yuan ? (COURT(me.x, me.z) ? NIGHT : null) : J.links.find(([, x, z, r]) => Math.hypot(me.x - x, me.z - z) < r) || null; if (door !== open) { open = door; $('door').hidden = !door; if (door) $('door').textContent = door[1].at ? door[1] : `往${NAMES[door[0]]}`; $('door').classList.toggle('hour', door === DAY || door === NIGHT); }
   acc += raw; if (++n === 40) { fps = 40000 / acc; if (!frozen) { slow = fps < 33 ? slow + 1 : fps > 56 ? slow - 1 : 0; if (slow >= 2 && ratio > .7) { ratio = Math.max(.7, ratio * .85); slow = 0; size(); } else if (slow <= -8 && ratio < top) { ratio = Math.min(top, ratio * 1.1); slow = 0; size(); } } n = acc = 0; }
 }
 W.cull(camera); renderer.render(W.scene, camera); renderer.setAnimationLoop(frame);
-$('enter').textContent = '入园'; $('enter').disabled = false;
+$('enter').textContent = '入园'; $('enter').disabled = false; if (stood) $('enter').click();
 window.__walk = { me, W, ev: () => ev, renderer, camera, can, step, stats: () => ({ fps: Math.round(fps), ratio, tris: renderer.info.render.triangles, calls: renderer.info.render.calls }), pose(x, y, z, tx, ty, tz, fov) { frozen = true; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); if (fov) { camera.fov = fov; camera.updateProjectionMatrix(); } }, free() { frozen = false; size(); } };

@@ -28,6 +28,7 @@ body.list > #places { display: grid; }
 #places a[aria-current], #places a:hover { opacity: 1; border-bottom: 1px solid currentColor; }
 #places a:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
 #door { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); font-size: 18px; }
+#door.hour { bottom: calc(20px + env(safe-area-inset-bottom, 0px)); font-size: 15px; padding: 8px 18px; background: rgba(24, 34, 30, .62); }
 #stick { position: fixed; right: 26px; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); width: 116px; height: 116px; border-radius: 50%; background: rgba(241, 235, 221, .16); border: 1px solid rgba(241, 235, 221, .4); touch-action: none; }
 #stick i { position: absolute; left: 36px; top: 36px; width: 44px; height: 44px; border-radius: 50%; background: rgba(241, 235, 221, .65); }
 </style>
