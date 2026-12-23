@@ -22,9 +22,10 @@ def cottage(name, L, D, rng):
     c = bpy.data.collections.new('_' + name); b = Builder(name); H = 2.35; md, wd = mats.mud(), mats.lacquer('raw'); hx, hy = L / 2, D / 2; dw = .62; wall = lambda x0, x1, z0, z1: b.box(((x0 + x1) / 2, -hy, (z0 + z1) / 2), (x1 - x0, .32, z1 - z0), md)
     for sg in (-1, 1):
         ww = (sg * 1.5, sg * (hx - .7)); a, d = min(ww), max(ww); wall(min(sg * dw, a if sg > 0 else d), max(sg * dw, a if sg > 0 else d), 0, H); wall(min(d if sg > 0 else a, sg * hx), max(d if sg > 0 else a, sg * hx), 0, H); wall(a, d, 0, .95); wall(a, d, 1.95, H)
-        b.beam((a, -hy + .02, .98), (d, -hy + .02, .98), .22, .07, wd); b.beam((a, -hy + .02, 1.93), (d, -hy + .02, 1.93), .22, .07, wd); arch.lattice(b, (a, -hy), (d, -hy), 1.0, 1.92, 'raw', .19, .022, .05); b.grid(np.stack([np.array([(a, -hy + .03, z), (d, -hy + .03, z)]) for z in (1.0, 1.92)]), mats.paper(), .5, False)
-        g = [(sg * hx, -hy - .16), (sg * hx, hy)]; b.box((sg * (hx - .02), 0, H / 2), (.34, D, H), md); b.add([(sg * (hx + .13), -hy, H - .02), (sg * (hx + .13), hy, H - .02), (sg * (hx + .13), 0, H + 1.65), (sg * (hx - .2), -hy, H - .02), (sg * (hx - .2), hy, H - .02), (sg * (hx - .2), 0, H + 1.65)], [[0, 1, 2][::sg], [3, 5, 4][::sg]], md)
-    wall(-dw, dw, 2.05, H); b.box((0, hy, H / 2), (L, .3, H), md)
+        b.beam((a, -hy + .02, .98), (d, -hy + .02, .98), .22, .07, wd); b.beam((a, -hy + .02, 1.93), (d, -hy + .02, 1.93), .22, .07, wd); arch.lattice(b, (a, -hy), (d, -hy), 1.0, 1.92, 'raw', .19, .022, .05); b.grid(np.stack([np.array([(a, -hy + .002, z), (d, -hy + .002, z)]) for z in (1.0, 1.92)]), mats.paper(), .5, False)
+        b.box((sg * (hx - .02), 0, H / 2), (.34, D, H), md); ys = np.linspace(-hy, hy, 15); up = H + .10 + 2.0 * (1 - (np.abs(ys) / (D / 2 + 1.05)) ** 1.18)   # the gable goes up into the straw
+        for x, f in ((hx + .13, sg), (hx - .2, -sg)): b.grid(np.stack([np.stack([np.full(15, sg * x), ys, np.full(15, H - .02)], -1), np.stack([np.full(15, sg * x), ys, up], -1)]), md, .5, False, f > 0)
+    wall(-dw, dw, 2.05, H); b.box((0, hy, H / 2), (L, .3, H), md); [b.box((0, s * hy, H + .40), (L, .26, .84), md) for s in (-1, 1)]
     from . import shinei
     lived = name in shinei.ROOMS
     for k in range(5): t = rng.uniform(); b.box(*(((-dw - .02, -hy + .20 + k * .245, 1.02), (.05, .235, 2.02)) if lived else ((-dw + .12 + k * .25 + .0, -hy + .03, 1.02), (.235, .05, 2.02))), wd, tint=t)  # the door, open or shut
@@ -75,9 +76,9 @@ def build(coll, rng, eye):
     A = [plants.haitang('杏%d' % i, i + 60, h, 6, mats.haitang() if i == 1 else mats.xinghua(), p, .04, 1.55) for i, (h, p) in enumerate(((5.6, 60), (4.9, 66), (6.3, 56)))]; n = 0; Q = []
     while n < 330:
         x, y = rng.uniform(-48, 48), rng.uniform(-3.5, 52)
-        if abs(x) < 16 and y < 11.5 and not (y > 9.6) or (abs(x) < 18 and y < -1) or any((x - a) ** 2 + (y - b_) ** 2 < 5.0 for a, b_ in Q): continue
+        if abs(x) < 16 and y < 9.6 or -10 < x < 5 and y < 12 or (abs(x) < 18 and y < -1) or any((x - a) ** 2 + (y - b_) ** 2 < 5.0 for a, b_ in Q): continue
         Q.append((x, y)); plants.put(c, A[rng.integers(3)], P(x, y), rng.uniform(0, 6.28), rng.uniform(.8, 1.2)); n += 1
-    for x, y, k, s in ((3.6, .8, 1, .95), (-7.0, -.3, 0, .85), (12.2, 2.0, 2, .85), (-14.0, 1.6, 1, .9), (2.6, 9.6, 2, 1.0), (-7.4, 9.4, 0, 1.0)): plants.put(c, A[k], P(x, y), rng.uniform(0, 6.28), s)
+    for x, y, k, s in ((3.6, .8, 1, .95), (-7.0, -.3, 0, .85), (12.2, 2.0, 2, .85), (-14.0, 1.6, 1, .9), (4.6, 12.0, 2, 1.0), (-10.4, 11.8, 0, 1.0)): plants.put(c, A[k], P(x, y), rng.uniform(0, 6.28), s)
     hd = plants.scan('shrub_02') + plants.scan('searsia_lucida', '_[c-g]_LOD0')  # 兩溜青籬: living hedges of young shoots
     for off in (-3.75, -4.9):
         for x in np.arange(-34, 34, .26):
@@ -86,7 +87,7 @@ def build(coll, rng, eye):
     gr = plants.scan('grass_medium_01', 'large|mid|tall') + plants.scan('grass_medium_02'); wd = plants.scan('weed_plant_02')
     for _ in range(9000):
         x, y = rng.uniform(-40, 40), rng.uniform(-6.4, 26)
-        if abs(x) < 1.1 and y < 3 or abs(x) < 15 and -2 < y < 10 and rng.uniform() < .8: continue
+        if abs(x) < 1.1 and y < 3 or -7.2 < x < 2 and 3.4 < y < 9 or abs(x) < 15 and -2 < y < 10 and rng.uniform() < .8: continue
         S = wd if rng.uniform() < .1 else gr; plants.put(c, S[rng.integers(len(S))], P(x, y, -.015), rng.uniform(0, 6.28), rng.uniform(.6, 1.3))
     for _ in range(3000):  # grass on the baulks between plots
         i = rng.integers(len(COLS) - 1); x = (COLS[i][1] + COLS[i + 1][0]) / 2 + rng.normal(0, .22); y = rng.uniform(-33, -7)

@@ -88,7 +88,7 @@ export async function loadGarden(base, renderer, progress, start) {
   async function open(t) {
     t.state = 1; const dirn = `${t.name}/`, [J, bin] = await Promise.all([get(base + dirn + 'scene.json', 'json'), get(base + dirn + 'scene.bin', 'arrayBuffer')]), set = new THREE.Group(), own = [];
     await Promise.all(Object.entries(J.materials).filter(([k]) => J.meshes[k]).map(async ([k, m]) => { let mt; if (m.vertex) { if (!vertexMats.has(k)) vertexMats.set(k, material(m, '')); mt = await vertexMats.get(k); } else { mt = await material(m, dirn); own.push(mt); } await new Promise((ok) => uploads.push(() => {
-      if (k.includes('gauze')) mt.emissive = paper; const g = unpack(J, bin, k), add = (g) => { const o = new THREE.Mesh(g, mt); o.receiveShadow = true; o.castShadow = k[0] !== '室'; if (!o.castShadow) inner.push(o); o.name = k; set.add(o); return o; }, B = J.meshes[k].parts;
+      if (/gauze|^(室)?paper$/.test(k)) mt.emissive = paper; const g = unpack(J, bin, k), add = (g) => { const o = new THREE.Mesh(g, mt); o.receiveShadow = true; o.castShadow = k[0] !== '室'; if (!o.castShadow) inner.push(o); o.name = k; set.add(o); return o; }, B = J.meshes[k].parts;
       if (!B) add(g); else for (const [at, n, x, y, z, r, few] of B) { const h = new THREE.BufferGeometry(); for (const [a, v] of Object.entries(g.attributes)) h.setAttribute(a, v); h.setIndex(g.index); h.setDrawRange(at, n); h.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), r); const o = add(h); if (few) thin.push({ o, n, few }); }  // blocks share one set of buffers
       ok(); })); }));
     for (const e of J.instances) if (!wide.has(e.p)) (await group(e.p)).lists.set(t.name, list(bin, ...e.m));
