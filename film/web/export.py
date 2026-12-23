@@ -278,6 +278,8 @@ if not FAST:
       k = np.isin(A['mat'], [j for j, x in enumerate(vn) if x == n])
       if k.any() and vn.index(n) == i: emit(n, A, k, L_); MATS[n] = dict(vertex=1, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
   if A2:
+      k = np.isin(A2['mat'], [j for j, x in enumerate(vn) if x == 'gesso'])   # the bake gives every face one colour: on carved gilding let them run into each other
+      if k.any(): _, v_ = np.unique(np.round(A2['pos'][k] * 2000).astype(np.int64), axis=0, return_inverse=True); v_ = v_.ravel(); c_ = A2['alb'][k]; A2['alb'][k] = np.stack([np.bincount(v_, c_[:, i]) / np.bincount(v_) for i in range(3)], 1)[v_]
       l2 = fill(A2, calm(A2, A2['sky'] + A2['bounce'], 5, 16)); y_ = (A2['alb'] * l2) @ np.array([.2126, .7152, .0722]); t_ = A2['pos'].reshape(-1, 3, 3); w_ = np.repeat(np.linalg.norm(np.cross(t_[:, 1] - t_[:, 0], t_[:, 2] - t_[:, 0]), axis=1), 3); all_ = ROOMS
       for q in all_:   # what the eye gets used to in there
           ROOMS = [q]; k = indoors(A2['pos'][:, 0], A2['pos'][:, 1], A2['pos'][:, 2]) & (y_ > 1e-4); ROOMS = all_
