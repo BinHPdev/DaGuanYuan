@@ -64,7 +64,7 @@ def film(k, W):
     bpy.context.view_layer.update(); tilt = lambda x, y: abs(x) < w + .7 and -f - .7 < y < b + .7
     for o in list(c.all_objects):
         n = o.name.split('.')[0]; m = [x.name for x in o.data.materials if x] if o.type == 'MESH' else []
-        if o.type == 'LIGHT' or n in ('水', '坡地', '苔地') or any('jacaranda' in x for x in m) or (n in ('地', '院地') and not bare(o)): bpy.data.objects.remove(o); continue
+        if o.type == 'LIGHT' and not o.get('room') or n in ('水', '坡地', '苔地') or any('jacaranda' in x for x in m) or (n in ('地', '院地') and not bare(o)): bpy.data.objects.remove(o); continue
         plant = m and all(pl.GREEN.search(x) for x in m)
         if plant and not tilt(o.location.x, o.location.y) and 'ivy' not in m: bpy.data.objects.remove(o); continue
         if n == '地': o.name = o.data.name = '鋪地'
@@ -100,7 +100,7 @@ def place(k, W):
         if k == 'dicui': G.deck_bridge(c, [(0, -13.8), (0, -4.0)], 1.12, rng, 'red', 1.8)
     M = frame(k)
     for o in c.all_objects:
-        o.matrix_basis = M @ o.matrix_basis
+        if not o.parent: o.matrix_basis = M @ o.matrix_basis  # letters move with their board
     return c
 
 # ---------- roads, bridges, walls ----------

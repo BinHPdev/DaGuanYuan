@@ -4,7 +4,7 @@ import json, math, os, re, time, bpy
 import numpy as np
 from ..lib.core import Builder, V, FILM, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, paifang
+from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, paifang, shinei
 L = json.load(open(os.path.join(os.path.dirname(FILM), 'research', 'layout.json'))); PL = {p['id']: p for p in L['places']}
 sm = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1)); G0 = 1.0
 STREAMS = [(np.array(s['pts'], float) * [1, -1], s['width'] / 2) for s in L['water']['streams']]; POND = L['water']['pond']; HILLS = [(h['x'], -h['z'], h['r'], h['h']) for h in L['hills']]; PATHS = [np.array(p, float) * [1, -1] for p in L['paths']]
@@ -64,7 +64,7 @@ def compounds(rng, only=None):
     if want('cuizhang'): cuizhang.screen(K('cuizhang'), np.random.default_rng(12), 21)
     if want('qinfangting'): q = K('qinfangting'); qinfang.bridge(q, rng); qinfang.pavilion(q, qinfang.DECK + .24, rng)
     if want('xiaoxiang'): c = K('xiaoxiang'); xiaoxiang.house(c, rng); yard(c, 13, -15, 13, rng); [kit.gallery(c, (s * 7.6, -13), (s * 7.6, 2), .35, rng, 1.6, 2.6, 'green', (s > 0, s < 0)) for s in (1,)]
-    if want('yihong'): c = K('yihong'); kit.hall(c, X(5, 2.55), .6, 2.1, 5.8, .62, 3.25, rng, 'red', 'red', 'step', 'hipgable', 2.35, over=1.25, plaq='怡紅快綠'); kit.hall(c, X(5, 3.3), 6.4, 7.4, 13.4, .62, 4.5, rng, 'red', 'red', 'step', 'gable', 3.4, over=1.2, seats=False); yard(c, 12, -17, 16, rng, 2.9); [kit.gallery(c, (s * 9.6, -15), (s * 9.6, .9), .42, rng, 1.8, 2.75, 'red', (s > 0, s < 0)) for s in (-1, 1)]
+    if want('yihong'): c = K('yihong'); kit.hall(c, X(5, 2.55), .6, 2.1, 5.8, .62, 3.25, rng, 'red', 'red', 'step', 'hipgable', 2.35, over=1.25, plaq='怡紅快綠'); kit.hall(c, X(5, 3.3), 6.4, 7.4, 13.4, .62, 4.5, rng, 'red', 'red', 'step', 'gable', 3.4, over=1.2, seats=False, room='怡紅後'); yard(c, 12, -17, 16, rng, 2.9); [kit.gallery(c, (s * 9.6, -15), (s * 9.6, .9), .42, rng, 1.8, 2.75, 'red', (s > 0, s < 0)) for s in (-1, 1)]
     if want('ouxiang'): c = K('ouxiang'); ouxiang.waterhall(c, rng); A = [(-6.4, 0), (-12, 0), (-15.4, 3.4), (-22.5, 4.2), (-28, 4.2)]; B = [(6.4, 0), (12.5, 0), (15.5, 5), (15.5, 14), (18.5, 21), (19.5, 27.4), (24.6, 28.6)]; [kit.gallery(c, a, b_, ouxiang.F, rng, 1.9, 2.75, 'red', (True, True), True, 1.7, 0, .55) for P in (A, B) for a, b_ in zip(P[:-1], P[1:])]; kit.bamboo_bridge(c, [(-3.4, -24.5), (-3.4, -17), (2.6, -13.5), (-.9, -9), (0, -4.0)], .86, rng)
     if want('daoxiang', 'luxue'): g0 = daoxiang.ground; daoxiang.ground = lambda x, y: 0 * np.asarray(x, float); h1, h2 = daoxiang.cottage('茅堂', 8.4, 4.4, rng), daoxiang.cottage('茅屋', 6.2, 3.8, rng); daoxiang.ground = g0
     if want('daoxiang'):
@@ -84,8 +84,8 @@ def compounds(rng, only=None):
     if want('qiushuang'): c = K('qiushuang'); kit.hall(c, X(3, 3.2), 0, 1.6, 7, .6, 3.4, rng, 'red', 'dark', 'step', 'hipgable', 2.6, plaq='秋爽齋'); yard(c, 11, -13, 10, rng); kit.gallery(c, (-8.8, -11.5), (-8.8, 3), .4, rng, 1.8, 2.7, 'red', (False, True))
     if want('zhuijin'): kit.tower(K('zhuijin'), (0, 0, 0), [(11.4, 8.6, 3.9, 'full'), (9.0, 6.2, 3.5, 'full')], rng, .8, 3, 3, 'warm', ('紫菱洲', 1), 2.7, pattern='step'); b = Builder('臺'); b.box((0, 0, .3), (13.5, 10.7, .98), mats.ashlar()); [b.box((-6.75 - .17 - .34 * i, 2.5, .53 - .265 * i - .25), (.36, 2.8, .5), mats.stone('grey')) for i in range(2)]; b.build(C['zhuijin'])
     if want('liaofeng'): c = K('liaofeng'); kit.hall(c, X(3, 3.0), 0, 1.5, 6.4, .6, 3.2, rng, 'red', 'dark', 'step', 'rolled', 2.3, plaq='暖香塢'); yard(c, 10, -11, 8.6, rng); kit.gallery(c, (8, -9.5), (8, 2), .4, rng, 1.7, 2.6, 'red', (True, False))
-    if want('luxue'): c = K('luxue'); plants.put(c, h1, (0, 0, .05), 0, 1.15); plants.put(c, h2, (8.8, 2.2, .05), -.4)
-    if want('longcui'): c = K('longcui'); kit.hall(c, X(5, 2.4), 9, 10.4, 16, .75, 3.6, rng, 'red', 'dark', 'step', 'hipgable', 2.8, plaq='苦海慈航'); kit.hall(c, X(3, 2.3) + 8.6, 3.5, 4.4, 7.6, .4, 2.8, rng, 'green', 'dark', 'step', 'rolled', 1.6, over=.8, seats=False); yard(c, 13.2, -5, 18, rng, 2.8)
+    if want('luxue'): c = K('luxue'); q = daoxiang.cottage('蘆雪', 8.4, 4.4, rng); plants.put(c, q, (0, 0, .05), 0, 1.15); shinei.mark(c, '蘆雪', (-4.0 * 1.15, -2.04 * 1.15), (4.0 * 1.15, 2.05 * 1.15), .05 + .08 * 1.15, 3.2); plants.put(c, h2, (8.8, 2.2, .05), -.4)
+    if want('longcui'): c = K('longcui'); kit.hall(c, X(5, 2.4), 9, 10.4, 16, .75, 3.6, rng, 'red', 'dark', 'step', 'hipgable', 2.8, plaq='苦海慈航'); kit.hall(c, X(3, 2.3) + 8.6, 3.5, 4.4, 7.6, .4, 2.8, rng, 'green', 'dark', 'step', 'rolled', 1.6, over=.8, seats=False, room='耳房'); yard(c, 13.2, -5, 18, rng, 2.8)
     if want('tubi'): kit.hall(K('tubi'), X(5, 2.5), -3.5, -2, 3.5, .7, 3.5, rng, 'red', 'red', 'step', 'hipgable', 2.8, plaq='凸碧山莊')
     if want('jiayin'): kit.hall(K('jiayin'), X(5, 3.2), -3, -1.4, 5, .7, 3.9, rng, 'red', 'red', 'step', 'hipgable', 3.1, plaq='嘉蔭堂')
     if want('aojing'): c = K('aojing'); kit.hall(c, X(3, 2.7), -2.4, -1.2, 2.8, 1.25, 2.9, rng, 'green', 'green', 'step', 'rolled', 1.9, over=1.0, plaq='凹晶溪館'); b = Builder('水臺'); b.box((0, 0, -.3), (10.4, 8.2, 2.9), mats.ashlar()); arch.balustrade(b, [(-5, -3.9, 1.16), (5, -3.9, 1.16)], rng=rng); b.build(c)

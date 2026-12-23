@@ -25,7 +25,10 @@ def cottage(name, L, D, rng):
         b.beam((a, -hy + .02, .98), (d, -hy + .02, .98), .22, .07, wd); b.beam((a, -hy + .02, 1.93), (d, -hy + .02, 1.93), .22, .07, wd); arch.lattice(b, (a, -hy), (d, -hy), 1.0, 1.92, 'raw', .19, .022, .05); b.grid(np.stack([np.array([(a, -hy + .03, z), (d, -hy + .03, z)]) for z in (1.0, 1.92)]), mats.paper(), .5, False)
         g = [(sg * hx, -hy - .16), (sg * hx, hy)]; b.box((sg * (hx - .02), 0, H / 2), (.34, D, H), md); b.add([(sg * (hx + .13), -hy, H - .02), (sg * (hx + .13), hy, H - .02), (sg * (hx + .13), 0, H + 1.65), (sg * (hx - .2), -hy, H - .02), (sg * (hx - .2), hy, H - .02), (sg * (hx - .2), 0, H + 1.65)], [[0, 1, 2][::sg], [3, 5, 4][::sg]], md)
     wall(-dw, dw, 2.05, H); b.box((0, hy, H / 2), (L, .3, H), md)
-    for k in range(5): b.box((-dw + .12 + k * .25 + .0, -hy + .03, 1.02), (.235, .05, 2.02), wd, tint=rng.uniform())
+    from . import shinei
+    lived = name in shinei.ROOMS
+    for k in range(5): t = rng.uniform(); b.box(*(((-dw - .02, -hy + .20 + k * .245, 1.02), (.05, .235, 2.02)) if lived else ((-dw + .12 + k * .25 + .0, -hy + .03, 1.02), (.235, .05, 2.02))), wd, tint=t)  # the door, open or shut
+    if lived: shinei.furnish(name, c, -hx + .19, hx - .19, -hy + .17, hy - .15, .08, H, b=b)
     for x in (-dw - .04, dw + .04): b.beam((x, -hy - .06, 0), (x, -hy - .06, 2.1), .12, .12, wd, up=(1, 0, 0), bevel=.02)
     b.beam((-dw - .2, -hy - .06, 2.08), (dw + .2, -hy - .06, 2.08), .13, .13, wd, bevel=.02); b.box((0, -hy - .45, .05), (1.7, .6, .16), mats.stone('grey'), bevel=.03); b.box((0, 0, -.05), (L + .9, D + 1.0, .24), mats.mud())
     for i in range(int(L / 1.6) + 1): x = -hx + .1 + i * (L - .2) / int(L / 1.6); b.tube([(x, -hy - .85, H + .02), (x, 0, H + 1.72)], .05, wd, 8); b.tube([(x, -hy - .62, 0), (x + rng.normal(0, .02), -hy - .62, H + .16)], .062, wd, 9, .5, True, .06, rng)
@@ -65,7 +68,8 @@ def build(coll, rng, eye):
                     u, v = x + rng.normal(0, .025), y + rng.normal(0, .025); plants.put(c, S[rng.integers(3)], (u, v, float(field_z(np.array(u), np.array(v))) - .01), rng.uniform(0, 6.28), rng.uniform(.8, 1.2), rng.normal(0, .06, 2))
     w.build(c); H = [cottage('茅堂', 8.4, 4.4, rng), cottage('茅屋', 6.2, 3.8, rng)]
     for o, x, y, r in ((H[0], -2.6, 6.2, .06), (H[1], -11.2, 5.0, .55), (H[1], 7.6, 7.0, -.42)): plants.put(c, o, P(x, y, .02), r)
-    mud_wall(c, [(-17.5, 3.5), (-15.5, -1.2), (-9, -2.6), (-1.6, -2.4)], rng); mud_wall(c, [(1.5, -2.4), (7, -2.7), (13.4, -1.4), (15.6, 4)], rng); well(c, P(7.2, -5.1), rng); banner(c, P(2.5, -3.3)); b = Builder('柴門')
+    from . import shinei
+    shinei.mark(c, '茅堂', (-4.0, -2.04), (4.0, 2.05), 0, 3.2, .06, P(-2.6, 6.2, .10)); mud_wall(c, [(-17.5, 3.5), (-15.5, -1.2), (-9, -2.6), (-1.6, -2.4)], rng); mud_wall(c, [(1.5, -2.4), (7, -2.7), (13.4, -1.4), (15.6, 4)], rng); well(c, P(7.2, -5.1), rng); banner(c, P(2.5, -3.3)); b = Builder('柴門')
     for x in (-1.55, 1.45): b.tube([(x, -2.4, .3), (x, -2.4, 3.0)], .085, mats.lacquer('raw'), 10, .5, True, .06, rng)
     b.beam((-1.8, -2.4, 2.72), (1.7, -2.4, 2.72), .12, .12, mats.lacquer('raw'), bevel=.03); kit.thatched(b, 3.9, 1.5, .5, 2.85, rng, .16, 800, (-.05, -2.4)); b.build(c, (0, 0, P(0, -2.4)[2] - .05)); s = Builder('石碣'); s.box((0, 0, .72), (.74, .20, 1.44), mats.stone('grey'), bevel=.05); s.box((0, 0, .08), (1.0, .46, .22), mats.stone('grey'), bevel=.04); q = P(-3.2, -4.0); s.build(c, q, .12); kit.text(c, '稻香村', (q[0] + .01, q[1] - .106, q[2] + .78), .34, mats.plain('cinnabar', .20, .018, .012, .7), (math.pi / 2, 0, .12), 'Libian', True)
     A = [plants.haitang('杏%d' % i, i + 60, h, 6, mats.haitang() if i == 1 else mats.xinghua(), p, .04, 1.55) for i, (h, p) in enumerate(((5.6, 60), (4.9, 66), (6.3, 56)))]; n = 0; Q = []

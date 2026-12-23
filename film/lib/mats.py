@@ -93,7 +93,7 @@ def lacquer(kind='red'):
 @mat
 def stone(kind='white'):
     g = G('stone_' + kind); tint = g.attr('tint')
-    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24), 'jade': (.62, .60, .55), 'carved': (.50, .505, .485)}[kind]; dirt = 1.15 if kind == 'jade' else 1.0  # 漢白玉: whiter, less weathered
+    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24), 'jade': (.62, .60, .55), 'carved': (.50, .505, .485), 'marble': (.74, .735, .70)}[kind]; dirt = {'jade': 1.15, 'marble': .42}.get(kind, 1.0)  # 漢白玉: whiter, less weathered
     d = g.hsv(g.tex('concrete_floor_worn_001', 'diff', .55, True), s=.4, v=1.35); c = g.mix(.6, base, d, 'OVERLAY')
     c = g.mix(1, c, g.mix(tint, *(((.085, .080, .066), (1.22, 1.21, 1.17)) if kind == 'carved' else ((.80, .79, .76), (1.12, 1.10, 1.05)))), 'MULTIPLY')  # carved: tint is the depth of the cut, hollows hold dirt
     streak = g.ramp(g.noise(1, 7, .65, g.scale(g.co, (5.5, 5.5, .35))), .48, .72)
@@ -262,7 +262,7 @@ def berry(): g = G('berry'); g.bsdf((.50, .022, .014), .25); return g.m
 @mat
 def bronze(): g = G('bronze'); c = g.mix(g.ramp(g.noise(4, 7, .7), .42, .65), (.13, .085, .035), (.05, .10, .075)); g.bsdf(c, .42, g.bump(g.noise(25, 5), .004, .5), Metallic=.7); return g.m
 @mat
-def glow(r=1.0, gr=.50, b=.16, s=6.0): g = G('glow'); e = g.n('ShaderNodeEmission'); g.set(e.inputs[0], (r, gr, b)); e.inputs[1].default_value = s; g.t.links.new(e.outputs[0], g.out.inputs[0]); return g.m
+def glow(r=1.0, gr=.50, b=.16, s=6.0): g = G('glow' if (r, gr, b, s) in ((1., .42, .13, 7.), (1., .5, .16, 6.)) else 'glow_%g_%g_%g' % (gr * 100, b * 100, s * 10)); e = g.n('ShaderNodeEmission'); g.set(e.inputs[0], (r, gr, b)); e.inputs[1].default_value = s; g.t.links.new(e.outputs[0], g.out.inputs[0]); return g.m
 
 def snow_all(skip=('snow', 'hongmei', 'water', 'glow', 'gauze', 'gold')):
     """Lay snow on every up-facing surface of every material in the scene."""
@@ -275,3 +275,19 @@ def snow_all(skip=('snow', 'hongmei', 'water', 'glow', 'gauze', 'gold')):
 def park():
     """Garden floor seen from the air: grass, trodden earth and moss in broad patches."""
     g = G('park'); co = g.pos(); a = g.hsv(g.tex('forrest_ground_01', 'diff', .30, True), s=.8, v=.8); c = g.mix(g.noise(.35, 8, .7, co), (.030, .050, .012), (.085, .110, .030)); c = g.mix(g.ramp(g.noise(.055, 8, .65, co), .52, .66), c, a); z = g.xyz(co)[2]; c = g.mix(g.ramp(z, .05, .55, .8, 0), c, (.055, .045, .030)); g.bsdf(c, .95, g.bump(g.math('ADD', g.noise(1.5, 9, .75, co), g.math('MULTIPLY', g.noise(9, 6, .7, co), .4)), .25, 1)); return g.m
+
+# ---------- things indoors: one material for many colours, picked by the vertex tint ----------
+DYES = dict(paper=(.66, .60, .47), white=(.70, .69, .64), bone=(.58, .50, .36), ink=(.012, .012, .013), crimson=(.30, .016, .018), rose=(.52, .13, .13), wine=(.12, .010, .016), gold=(.60, .36, .075), amber=(.42, .20, .035), yellow=(.72, .46, .05), moss=(.10, .15, .035), onion=(.22, .30, .15), jade=(.13, .24, .18), celadon=(.33, .48, .41), azure=(.22, .32, .37), blue=(.030, .070, .24), navy=(.014, .028, .080), indigo=(.05, .085, .16), violet=(.13, .06, .17), grey=(.21, .21, .20), ash=(.40, .39, .36), brown=(.12, .060, .028), tan=(.33, .22, .12), leaf=(.045, .13, .030), pine=(.018, .060, .030), pink=(.68, .33, .34), rust=(.28, .075, .025), slate=(.09, .11, .12), black=(.018, .015, .014), straw=(.44, .32, .15), silver=(.50, .52, .53), teal=(.030, .16, .17))
+DYES = {k: tuple(.90 * (g + (x - g) * .74) for x in c) for k, c in DYES.items() for g in (.21 * c[0] + .72 * c[1] + .07 * c[2],)}  # vegetable dyes, some years old
+def tone(k): return (list(DYES).index(k) + .5) / len(DYES)
+def _dyed(g):
+    r = g.n('ShaderNodeValToRGB'); r.color_ramp.interpolation = 'CONSTANT'; E = r.color_ramp.elements; C = list(DYES.values())
+    while len(E) < len(C): E.new(1)
+    for i, c in enumerate(C): E[i].position = i / len(C); E[i].color = (*c, 1)
+    g.t.links.new(g.attr('tint'), r.inputs[0]); return r.outputs[0]
+@mat
+def dye(): g = G('dye'); c = _dyed(g); c = g.mix(g.noise(3, 5), g.hsv(c, v=.86), g.hsv(c, v=1.12)); g.bsdf(c, .88, g.bump(g.noise(130, 3), .0015, .5)); return g.m
+@mat
+def glaze(): g = G('glaze'); g.bsdf(_dyed(g), .16); return g.m
+@mat
+def inkwash(): g = G('inkwash'); g.bsdf(g.mix(g.attr('tint'), (.62, .56, .43), (.016, .017, .019)), .92); return g.m

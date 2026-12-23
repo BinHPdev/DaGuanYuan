@@ -10,7 +10,7 @@ def ground(x, y): return .05 * np.sin(x * .8 + 1) * np.sin(y * .6) + .10 * np.cl
 def build(coll, rng, eye):
     c = collection('怡红院', coll); X = np.arange(6) * 2.55 - 6.375
     kit.hall(c, X, .6, 2.1, 5.8, .62, 3.25, rng, 'red', 'red', 'flower', 'hipgable', 2.35, over=1.25, plaq='怡紅快綠')
-    kit.hall(c, np.arange(6) * 3.3 - 8.25, 6.4, 7.4, 13.4, .62, 4.5, rng, 'red', 'red', 'rhomb', 'gable', 3.4, over=1.2, seats=False)
+    kit.hall(c, np.arange(6) * 3.3 - 8.25, 6.4, 7.4, 13.4, .62, 4.5, rng, 'red', 'red', 'rhomb', 'gable', 3.4, over=1.2, seats=False, room='怡紅後')
     for s in (-1, 1): kit.gallery(c, (s * 8.7, -14.2), (s * 8.7, .9), .42, rng, 1.8, 2.75, "red", (s > 0, s < 0), cages=6)
     g = Builder('院地'); x, y = np.meshgrid(np.linspace(-24, 24, 240), np.linspace(-26, 24, 240), indexing='ij'); g.grid(np.stack([x, y, ground(x, y)], -1), mats.moss_dark()); g.box((0, -9.0, .0), (2.5, 17, .10), mats.paving()); g.box((0, -1.65, .0), (15.5, 1.5, .10), mats.paving())
     for s in (-1, 1):

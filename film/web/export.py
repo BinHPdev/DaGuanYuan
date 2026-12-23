@@ -14,7 +14,7 @@ from film.web.places import PLACES, tile
 ARG = sys.argv[sys.argv.index('--') + 1:]; NAME = ARG[0]; P_ = PLACES.get(NAME) or tile(NAME); TILE = P_.tile
 OUT = os.path.join(ROOT, 'web/public/film', *(['yuan', NAME] if TILE else [NAME])); SHARE = '../common/' if TILE else ''; COMMON = os.path.join(OUT, SHARE); os.makedirs(OUT, exist_ok=True); os.makedirs(COMMON, exist_ok=True)  # tiles share plants, detail maps and sky
 have = lambda f: TILE and os.path.exists(os.path.join(COMMON, f)); T0 = time.time(); MEM = lambda: re.search(r'Footprint: (\S+ \S+)', os.popen(f'footprint -p {os.getpid()} 2>/dev/null').read()); log = lambda *a: print(f'EXP {time.time() - T0:5.0f}s', *a, '|', (MEM() or ['', '?'])[1], flush=True)
-DET = {'stone_white': (.55, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.42, .3), 'tile_grey': (.68, 0), 'tile_gold': (.36, 0), 'tile_green': (.36, 0), 'pebble': (.45, 0), 'gauze_warm': (.85, 0), 'gauze_green': (.85, 0), 'crane_white': (.75, 0)}  # roughness, metal
+DET = {'stone_white': (.55, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.42, .3), 'tile_grey': (.68, 0), 'tile_gold': (.36, 0), 'tile_green': (.36, 0), 'pebble': (.45, 0), 'glaze': (.18, 0), 'dye': (.88, 0), 'inkwash': (.92, 0), 'mirror': (.05, 0), 'gilt': (.36, 0), 'gauze_warm': (.85, 0), 'gauze_green': (.85, 0), 'crane_white': (.75, 0)}  # roughness, metal
 ATLAS = {'ashlar', 'paving', 'caihua', 'plaque', 'mouth', 'plaster', 'brick', 'rubble'}      # large faces with a pattern: textures
 base = lambda n: re.sub(r'\.\d+$', '', n)
 SKY, ROT, SUN, *TINT = P_.sky; TINT = TINT[0] if TINT else None     # same light as the film shot
@@ -28,6 +28,14 @@ if TILE:  # neighbours stay only where they can shade this tile
     for o in [o for o in W.all_objects if o.get('ghost')]:
         q = np.array([o.matrix_world @ mathutils.Vector(v) for v in o.bound_box]); lo, hi = q.min(0), q.max(0)
         if lo[0] > P_.box[1] + 6 or hi[0] < P_.box[0] - 6 or lo[1] > P_.box[3] + 6 or hi[1] < P_.box[2] - 6: bpy.data.objects.remove(o)
+ROOMS = []; bpy.context.view_layer.update()
+for o in [o for o in W.all_objects if o.name.startswith('室') and o.type == 'EMPTY']:  # where one is indoors: centre of the floor, unit axis along the front, half width and depth, height
+    m = o.matrix_world; a = m.col[0].xyz; w_, d_ = a.length, m.col[1].xyz.length; ROOMS.append(dict(name=o['room'], at=[m.translation.x, m.translation.y, m.translation.z], u=[a.x / w_, a.y / w_], half=[w_, d_], h=m.col[2].xyz.length, own=not o.get('ghost'))); bpy.data.objects.remove(o)
+def indoors(x, y, z=None, e=0.):
+    r = np.zeros(np.shape(x), bool)
+    for q in ROOMS: dx, dy, (c_, s_) = np.asarray(x) - q['at'][0], np.asarray(y) - q['at'][1], q['u']; k = (np.abs(dx * c_ + dy * s_) < q['half'][0] + e) & (np.abs(dy * c_ - dx * s_) < q['half'][1] + e); r |= k if z is None else k & (np.asarray(z) > q['at'][2] - .03) & (np.asarray(z) < q['at'][2] + q['h'] + .1)
+    return r
+def centres(me): q = np.empty(len(me.polygons) * 3, 'f4'); me.polygons.foreach_get('center', q); return q.reshape(-1, 3)
 objs = [o for o in W.all_objects]
 for o in objs:
     if o.type == 'FONT': o.data.resolution_u = 2; o.data.bevel_depth = 0
@@ -219,7 +227,7 @@ def split(keep):
             D = [f for f in bmesh.ops.duplicate(bm, geom=F)['geom'] if isinstance(f, bmesh.types.BMFace)]
             for v in {v for f in D for v in f.verts}: v.co -= v.link_faces[0].normal * .004
             bmesh.ops.reverse_faces(bm, faces=D)
-        jade = names.index('stone_jade') if 'stone_jade' in names else -1
+        jade = next((names.index(q) for q in ('stone_marble', 'stone_jade') if q in names), -1)
         for _ in range(5):
             E = [e for e in bm.edges if e.calc_length() > (.30 if any(f.material_index == jade for f in e.link_faces) else .55)]
             if not E: break
@@ -238,7 +246,12 @@ if not FAST:
   if U.data.uv_layers: U.data.uv_layers[0].active_render = True  # the beam painting reads its own UVs
   U.data.uv_layers.active = U.data.uv_layers.new(name='bake', do_init=False); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=.0012); bpy.ops.object.mode_set(mode='OBJECT')
   if TILE: P_.atlas = int(np.clip(2 ** math.ceil(math.log2(max(sum(f.area for f in U.data.polygons), 1) ** .5 * 48)), 1024, 4096)); log('atlas', P_.atlas)
-  B = ibake(U, P_.atlas, P_.atlas // (4 if TILE else 2), 96 if P_.device == 'GPU' else 64); L_ = B['sky'] + B['bounce']; save(srgb(B['alb']), 'atlas', 90); save(B['nor'], 'atlas_n', 88); save(np.sqrt(np.clip(L_ / R_, 0, 1)), 'atlas_l', 90); FARM = far_soup(U.data, B['alb'], L_) if TILE else None; del B, L_; A = arrays(U.data); emit('atlas', A, np.ones(len(A['mat']), bool)); MATS['atlas'] = dict(map='atlas.webp', normal='atlas_n.webp', light='atlas_l.webp', rough=.62, **(dict(detail=GRAIN + '_d.webp', detailN=GRAIN + '_dn.webp') if P_.grain else {})); log('atlas baked')
+  B = ibake(U, P_.atlas, P_.atlas // (4 if TILE else 2), 96 if P_.device == 'GPU' else 160 if ROOMS else 64); L_ = B['sky'] + B['bounce']; save(srgb(B['alb']), 'atlas', 90); save(B['nor'], 'atlas_n', 88); save(np.sqrt(np.clip(L_ / R_, 0, 1)), 'atlas_l', 90); FARM = far_soup(U.data, B['alb'], L_) if TILE else None; del B, L_; A = arrays(U.data); emit('atlas', A, np.ones(len(A['mat']), bool)); MATS['atlas'] = dict(map='atlas.webp', normal='atlas_n.webp', light='atlas_l.webp', rough=.62, **(dict(detail=GRAIN + '_d.webp', detailN=GRAIN + '_dn.webp') if P_.grain else {})); log('atlas baked')
+  A2 = None
+  if ROOMS:  # indoors the light comes in through doors and windows: bake it apart, with more rays
+    q = centres(Vv.data); k = indoors(q[:, 0], q[:, 1], q[:, 2], .02)
+    if k.any():
+        me = Vv.data.copy(); [(bm := bmesh.new(), bm.from_mesh(m_), bm.faces.ensure_lookup_table(), bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.flatnonzero(x)], context='FACES'), bm.to_mesh(m_), bm.free()) for m_, x in ((me, ~k), (Vv.data, k))]; Vi = mesh_ob('I', me); log('indoors', int(k.sum()), 'faces'); vbake(Vi, 224); A2 = arrays(me)
   vbake(Vv, 96 if P_.device == 'GPU' else 32 if TILE else 48); A = arrays(Vv.data); L_ = A['sky'] + A['bounce']; vn = [m.name for m in Vv.data.materials]
   def fill(A, L):
       """Vertices buried in a joint bake black; lift them toward the faces around them."""
@@ -255,6 +268,11 @@ if not FAST:
   for i, n in enumerate(vn):
       k = np.isin(A['mat'], [j for j, x in enumerate(vn) if x == n])
       if k.any() and vn.index(n) == i: emit(n, A, k, L_); MATS[n] = dict(vertex=1, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
+  if A2:
+      l2 = fill(A2, A2['sky'] + A2['bounce'])
+      for i, n in enumerate(vn):
+          k = np.isin(A2['mat'], [j for j, x in enumerate(vn) if x == n])
+          if k.any() and vn.index(n) == i: emit('室' + n, A2, k, l2); MATS['室' + n] = dict(vertex=1, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
   if TILE: far_out(FARM, A, L_); FARM = None
   del A, L_; [Vv.data.color_attributes.remove(Vv.data.color_attributes[a]) for a in ('alb', 'sky', 'bounce')]; log('vertices baked')
   # detail patches: the film material on a 2 m wall, divided by its own low frequencies, made tileable
@@ -358,12 +376,14 @@ if P_.cliffs:  # stacked rocks carry and stop a walker like walls do
     class Both:
         def ray_cast(self, *a): x, y = arch_tree.ray_cast(*a), rocky.ray_cast(*a); return x if y[0] is None or (x[0] is not None and x[3] < y[3]) else y
     arch_tree, tree = tree, Both()
-g = .15; nx, ny = round((X1 - X0) / g), round((Y1 - Y0) / g); xs, ys = X0 + (np.arange(nx) + .5) * g, Y0 + (np.arange(ny) + .5) * g; XX, YY = np.meshgrid(xs, ys); gz = site.ground(XX, YY); wet = site.shore or (lambda x, y: np.full(np.shape(x), 99.)); fl = np.where((wet(XX, YY) > .35) & P_.walk(XX, YY), gz, -9.0); D = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
+g = .15; nx, ny = round((X1 - X0) / g), round((Y1 - Y0) / g); xs, ys = X0 + (np.arange(nx) + .5) * g, Y0 + (np.arange(ny) + .5) * g; XX, YY = np.meshgrid(xs, ys); gz = site.ground(XX, YY); wet = site.shore or (lambda x, y: np.full(np.shape(x), 99.)); inn = indoors(XX, YY, e=.1); fz = np.full(XX.shape, -9.)
+for q in ROOMS: a_ = ROOMS; ROOMS = [q]; fz[indoors(XX, YY, e=.1)] = q['at'][2]; ROOMS = a_
+fl = np.where((wet(XX, YY) > .35) & P_.walk(XX, YY), gz, -9.0); D = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
 for j in range(ny):
     for i in range(nx):
         x, y = xs[i], ys[j]
         if abs(x) > P_.reach[0] or abs(y) > P_.reach[1] or fl[j, i] < -5 and P_.reach[2] is None and not TILE: continue
-        h = tree.ray_cast((x, y, P_.reach[2] or (gz[j, i] + 2.35 if fl[j, i] > -5 else 3.5)), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
+        h = tree.ray_cast((x, y, P_.reach[2] or (fz[j, i] + 2.1 if inn[j, i] else gz[j, i] + 2.35 if fl[j, i] > -5 else 3.5)), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
         if z < .3 and wet(np.array(x), np.array(y)) < .35: z = -9
         if z > -5 and any((r := tree.ray_cast((x, y, z + hh), d, .24))[0] for hh in (.55, 1.1) for d in D): z = -9
         fl[j, i] = z
@@ -381,4 +401,4 @@ if not have('sky.hdr'):
   hd = bpy.data.images.new('sky', w, h, float_buffer=True, is_data=True);  # data: otherwise the file is written sRGB-encoded
   a4 = np.ones((h, w, 4), 'f4'); a4[..., :3] = sky; hd.pixels.foreach_set(a4.ravel()); hd.file_format = 'HDR'; hd.filepath_raw = os.path.join(COMMON, 'sky.hdr'); hd.save()
 MATS.get('lacquer_dark', {})['gain'] = 1.5; MATS.get('lacquer_gold', {})['gain'] = 1.8;  # leaf is rough: as pure metal it would miss the baked lamp light
-az, el = math.radians(SUN[0]), math.radians(SUN[1]); open(os.path.join(OUT, 'scene.bin'), 'wb').write(blob); json.dump(dict(range=R_, sky0=sky0, meshes=MESH, materials=MATS, instances=INST, walk=walk, sun=dict(dir=[math.cos(az) * math.cos(el), math.sin(el), -math.sin(az) * math.cos(el)], color=SUN[3], strength=SUN[2], half=P_.shadow), water=bool(site.shore and not TILE), **P_.page), open(os.path.join(OUT, 'scene.json'), 'w'), ensure_ascii=False, separators=(',', ':')); log('done', len(blob) // 1000000, 'MB')
+az, el = math.radians(SUN[0]), math.radians(SUN[1]); open(os.path.join(OUT, 'scene.bin'), 'wb').write(blob); json.dump(dict(range=R_, sky0=sky0, meshes=MESH, materials=MATS, instances=INST, walk=walk, sun=dict(dir=[math.cos(az) * math.cos(el), math.sin(el), -math.sin(az) * math.cos(el)], color=SUN[3], strength=SUN[2], half=P_.shadow), water=bool(site.shore and not TILE), rooms=[{k: [round(x, 3) for x in v] if isinstance(v, list) else v if isinstance(v, (str, bool)) else round(v, 3) for k, v in q.items()} for q in ROOMS], **P_.page), open(os.path.join(OUT, 'scene.json'), 'w'), ensure_ascii=False, separators=(',', ':')); log('done', len(blob) // 1000000, 'MB')

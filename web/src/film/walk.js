@@ -38,13 +38,16 @@ function step(dt) {
   if (can(me.x + dx, me.z + dz)) { me.x += dx; me.z += dz; } else if (can(me.x + dx, me.z)) me.x += dx; else if (can(me.x, me.z + dz)) me.z += dz;
   const went = Math.hypot(me.x - ox, me.z - oz); me.y += (W.floor(me.x, me.z) - me.y) * (1 - Math.exp(-dt * 11)); me.bob += went * 4.1; return went;
 }
+// Indoors the eye opens up: how far inside a room the walker stands, 0 at the door, 1 a step beyond it.
+const rooms = W.rooms || J.rooms || [], inside = (p) => { let k = 0; for (const { at, u, half, h } of rooms) { const dx = p.x - at[0], dy = -p.z - at[1], y = p.y - at[2]; if (y < 0 || y > h) continue; k = Math.max(k, Math.min(half[0] - Math.abs(dx * u[0] + dy * u[1]), half[1] - Math.abs(dy * u[0] - dx * u[1])) + .4); } return Math.min(1, k); };
+let ev = 0; const adapt = (dt) => { ev += (inside(camera.position) * 1.5 - ev) * (1 - Math.exp(-dt * 2.2)); renderer.toneMappingExposure = 2 ** (J.exposure + ev); };
 let open = null; $('door').onclick = () => go(open[0]); addEventListener('keydown', (e) => { if (e.code === 'KeyE' && open) go(open[0]); });
 let tick = 0, last = performance.now(), slow = 0, n = 0, acc = 0, fps = 0, frozen = false;
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000), raw = now - last; last = now; time.value += dt; const went = walking && !frozen ? step(dt) : 0;
   if (!frozen) { camera.position.set(me.x, me.y + EYE + Math.sin(me.bob) * .012, me.z); camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ'); } camera.updateMatrixWorld();
   if (yuan && !(tick++ % 20)) W.around(camera.position.x, camera.position.z);
-  W.cull(camera); renderer.render(W.scene, camera);
+  adapt(frozen ? 9 : dt); W.cull(camera); renderer.render(W.scene, camera);
   if (walking) audio.update({ x: camera.position.x + J.at[0], z: camera.position.z + J.at[1] }, me.yaw, went, here === 'qinfang' && Math.abs(me.x) < 3.4 && Math.abs(me.z) < 3.4 ? .3 : 0, {}, 'summer');
   const door = walking && J.links.find(([, x, z, r]) => Math.hypot(me.x - x, me.z - z) < r) || null; if (door !== open) { open = door; $('door').hidden = !door; if (door) $('door').textContent = `往${NAMES[door[0]]}`; }
   acc += raw; if (++n === 40) { fps = 40000 / acc; if (!frozen) { slow = fps < 33 ? slow + 1 : fps > 56 ? slow - 1 : 0; if (slow >= 2 && ratio > .7) { ratio = Math.max(.7, ratio * .85); slow = 0; size(); } else if (slow <= -8 && ratio < top) { ratio = Math.min(top, ratio * 1.1); slow = 0; size(); } } n = acc = 0; }
