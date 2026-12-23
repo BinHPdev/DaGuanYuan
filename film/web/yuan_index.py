@@ -19,10 +19,10 @@ d = .3; dx, dy = round(NX * S / d), round(NY * S / d); X, Q = np.meshgrid(X0 + (
 # turf where people walk, thick beside the roads
 def turf(t):
     b, rng = Y.box(t), np.random.default_rng(900 + Y.TILES.index(t)); x, y = rng.uniform(b[0], b[1], 70000), rng.uniform(b[2], b[3], 70000); r = np.full(len(x), 99.)
-    for P in G.PATHS: r = np.minimum(r, G.seg(x, y, P))
+    for P in Y.ROADS + list(G.PATHS): r = np.minimum(r, G.seg(x, y, P))
     patchy = .75 + .45 * np.sin(x * .9 + 1.3 * np.sin(y * .6)) * np.sin(y * 1.1 + np.sin(x * .5)); ok = (r > 1.5) & (G.water(x, y) > .3) & (rng.uniform(size=len(x)) < np.clip(1.3 - r / 12, .12, .8) * patchy)
     for k in G.FOOT: ok &= Y.rect(x, y, k) > (.3 if k != 'zhengmen' else -99)
-    ok &= ~((np.abs(x) < 7.2) & (y > -178) & (y < -137)) & ~Y.paved(x, y)
+    ok &= ~((np.abs(x) < 7.2) & (y > -178) & (y < -137)) & ~Y.paved(x, y) & (Y.hollow(x, y) > .2)
     x, y = x[ok], y[ok]; z = Y.height(x, y); n = len(x); L = read(f'{OUT}/{t}/ground_l.webp', 256).mean(-1) ** 2 * 3 / sky0; g_ = np.clip(L[((y - b[2]) / 60 * 256).astype(int).clip(0, 255), ((x - b[0]) / 60 * 256).astype(int).clip(0, 255)], .25, 1.25); a = rng.uniform(0, 6.283, n); kind = rng.integers(0, len(GR), n)
     q = np.stack([x, z - .015, -y, 0 * x, np.sin(a / 2), 0 * x, np.cos(a / 2), rng.uniform(.8, 1.9, n), g_], 1).astype('<f4'); B, E = bytearray(), []
     for i, p in enumerate(GR): s = q[kind == i]; E.append(dict(p=p, off=len(B), n=len(s))); B += s.tobytes()

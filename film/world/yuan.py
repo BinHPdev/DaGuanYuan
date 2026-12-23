@@ -23,8 +23,9 @@ def rect(x, y, k):
 G.rect = rect
 def gate_ground(u, v): return np.where(v > .2, cuizhang.ground(u + .9, v - 21.5) - .05, zhengmen.ground(u, np.minimum(v, .2)))
 RELIEF = {'zhengmen': gate_ground, 'xiaoxiang': xiaoxiang.ground, 'yihong': yihong.ground, 'hengwu': hengwu.ground, 'daoxiang': lambda u, v: np.where(v < -6.6, -.35, daoxiang.ground(u, v)), 'zhengdian': lambda u, v: 0 * u - .01}
+def hollow(x, y): u, v = G.local(x, y, PL['aojing']); return np.maximum(np.maximum(-7.6 - u, u - 5.9), np.maximum(-v - 4.6, v - 3.7))   # 凹晶溪館 lies in a hollow dug out of the foot of the hill
 def height(x, y):
-    x, y = np.asarray(x, float), np.asarray(y, float); z = G.height(x, y)
+    x, y = np.asarray(x, float), np.asarray(y, float); z = G.height(x, y); w = 1 - G.sm(hollow(x, y) / 4.5); z = z * (1 - w) + np.minimum(z, 1.0) * w
     for k, f in RELIEF.items():
         w = 1 - G.sm(rect(x, y, k) / 5)
         if np.any(w > 0): u, v = G.local(x, y, PL[k]); z = z + w * f(u, v)
@@ -43,6 +44,9 @@ G.PATHS[:] = [P_(*p) for p in (
     (-34, -70, -41, -56, -42, -30, -40, -6, -30.5, -5.5, -29.6, 11.4), (-40, -6, -52, -6, -52, 12, -61, 20, -80, 20, -80, 23.4),
     (-36, 60, -44, 78, -48, 88), (-4, 78, -14, 71, -26, 68.6, -33, 70, -40.4, 70), (96, -20, 80, 6, 70, 26), (14, -33, 19, -12, 20, 2.6))]
 # short links to gates: paved like the roads, but unknown to the planting so that its random draws stay the same in every tile
+OLD = {(-36., 60.): P_(-39.4, 59.1, -44, 58.6, -48.2, 61.4, -48.8, 70, -47.4, 79, -48, 88), (-4., 78.): P_(-4, 78, -14, 71, -26, 68.6, -31, 71.2, -37, 73.4, -48.4, 73.6)}   # laid anew round the west end of 凹晶溪館; the planting still knows the old line, so that nothing else moves
+ROADS = [OLD.get(tuple(p[0]), p) if len(p) in (3, 5) else p for p in G.PATHS]
+def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2
 LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7)]
 # courts with their own soil: wall lines in local metres (half width, front, back)
 YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss_dark'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
@@ -109,7 +113,7 @@ def soil(x, y, st=.4):
     u, v = (np.asarray(x, float) + 224) / st, (np.asarray(y, float) + 194) / st; i, j = np.floor(u), np.floor(v); u, v = u - i, v - j; a, b, c, d = (height((i + p) * st - 224, (j + q) * st - 194) for p, q in ((0, 0), (1, 0), (0, 1), (1, 1)))
     return np.maximum(np.where(u > v, a + u * (b - a) + v * (d - b), a + v * (c - a) + u * (d - c)), np.where(u + v < 1, a + u * (b - a) + v * (c - a), d + (1 - u) * (c - d) + (1 - v) * (b - d)))
 def roads(c, inside, rng):
-    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []; PATHS = G.PATHS + LINKS
+    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []; PATHS = ROADS + LINKS
     for i, P in enumerate(PATHS):  # round paved landings where roads meet
         for e in (P[0], P[-1]):
             if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(PATHS) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
@@ -204,7 +208,8 @@ def turf(c, b, src, rng, n=11000):
     for P in G.PATHS: d = np.minimum(d, G.seg(x, y, P))
     ok = (d > 1.45) & (G.water(x, y) > .35) & (rng.uniform(size=len(x)) < np.clip(1.25 - d / 13, .06, 1))
     for k in G.FOOT: ok &= rect(x, y, k) > (.3 if k != 'zhengmen' else -2)
-    ok &= ~paved(x, y); x, y = x[ok][:n], y[ok][:n]; g, f = src('GR'), src('FE')
+    for P in OLD.values(): d = np.minimum(d, G.seg(x, y, P))
+    ok &= (d > 1.45) & (hollow(x, y) > .2) & ~paved(x, y); x, y = x[ok][:n], y[ok][:n]; g, f = src('GR'), src('FE')
     for a, e, z in zip(x, y, height(x, y)): S = f if rng.uniform() < .12 else g; plants.put(c, S[rng.integers(len(S))], (a, e, z - .015), rng.uniform(0, 6.28), rng.uniform(.6, 1.5))
 
 def build(W, name, log, margin=14.0):
@@ -224,7 +229,7 @@ def build(W, name, log, margin=14.0):
     me.polygons.foreach_set('material_index', mi); w = Builder('水面'); w.grid(np.stack([*np.meshgrid([b[0] - m, b[1] + m], [b[2] - m, b[3] + m], indexing='ij'), np.zeros((2, 2))], -1).astype(float), mats.water(), .5, False); w.build(c)
     L = []
     for k, i, x, y, z, rz, s, t0, t1 in plan():
-        if not inside(x, y, m if k in ('T', 'PN', 'WL', 'HT', 'XH', 'BB') else 0): continue
+        if not inside(x, y, m if k in ('T', 'PN', 'WL', 'HT', 'XH', 'BB') else 0) or k != 'LOTUS' and not clear(x, y): continue
         if k == 'LOTUS': L.append((x, y)); continue
         S = src(k); plants.put(c, S[i % len(S)], (x, y, z), rz, s, (t0, t1))
     if L: plants.lotus_bed(c, L, rng, .6)
