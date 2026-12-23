@@ -280,10 +280,10 @@ if not FAST:
   if A2:
       k = np.isin(A2['mat'], [j for j, x in enumerate(vn) if x == 'gesso'])   # the bake gives every face one colour: on carved gilding let them run into each other
       if k.any(): _, v_ = np.unique(np.round(A2['pos'][k] * 2000).astype(np.int64), axis=0, return_inverse=True); v_ = v_.ravel(); c_ = A2['alb'][k]; A2['alb'][k] = np.stack([np.bincount(v_, c_[:, i]) / np.bincount(v_) for i in range(3)], 1)[v_]
-      l2 = fill(A2, calm(A2, A2['sky'] + A2['bounce'], 5, 16)); y_ = (A2['alb'] * l2) @ np.array([.2126, .7152, .0722]); t_ = A2['pos'].reshape(-1, 3, 3); w_ = np.repeat(np.linalg.norm(np.cross(t_[:, 1] - t_[:, 0], t_[:, 2] - t_[:, 0]), axis=1), 3); all_ = ROOMS
-      for q in all_:   # what the eye gets used to in there
+      l2 = fill(A2, calm(A2, A2['sky'] + A2['bounce'], 5, 16)); y_ = l2 @ np.array([.2126, .7152, .0722]); t_ = A2['pos'].reshape(-1, 3, 3); w_ = np.repeat(np.linalg.norm(np.cross(t_[:, 1] - t_[:, 0], t_[:, 2] - t_[:, 0]), axis=1), 3); all_ = ROOMS
+      for q in all_:   # mean light in there, what the eye gets used to
           ROOMS = [q]; k = indoors(A2['pos'][:, 0], A2['pos'][:, 1], A2['pos'][:, 2]) & (y_ > 1e-4); ROOMS = all_
-          if k.any(): q['lum'] = float(np.exp(np.average(np.log(y_[k]), weights=w_[k])))
+          if k.any(): q['lum'] = float(np.average(y_[k], weights=w_[k]))
       log('rooms', [(q['name'], round(q.get('lum', 0), 4)) for q in ROOMS])
       for i, n in enumerate(vn):
           k = np.isin(A2['mat'], [j for j, x in enumerate(vn) if x == n])
@@ -392,13 +392,13 @@ if P_.cliffs:  # stacked rocks carry and stop a walker like walls do
         def ray_cast(self, *a): x, y = arch_tree.ray_cast(*a), rocky.ray_cast(*a); return x if y[0] is None or (x[0] is not None and x[3] < y[3]) else y
     arch_tree, tree = tree, Both()
 g = .15; nx, ny = round((X1 - X0) / g), round((Y1 - Y0) / g); xs, ys = X0 + (np.arange(nx) + .5) * g, Y0 + (np.arange(ny) + .5) * g; XX, YY = np.meshgrid(xs, ys); gz = site.ground(XX, YY); wet = site.shore or (lambda x, y: np.full(np.shape(x), 99.)); inn = indoors(XX, YY, e=.1); fz = np.full(XX.shape, -9.)
-for q in ROOMS: a_ = ROOMS; ROOMS = [q]; fz[indoors(XX, YY, e=.1)] = q['at'][2]; ROOMS = a_
+for q in ROOMS: a_ = ROOMS; ROOMS = [q]; fz[indoors(XX, YY, e=.6)] = q['at'][2]; ROOMS = a_   # a little way out as well: rays must start below the lintel
 fl = np.where((wet(XX, YY) > .35) & P_.walk(XX, YY), gz, -9.0); D = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
 for j in range(ny):
     for i in range(nx):
         x, y = xs[i], ys[j]
         if abs(x) > P_.reach[0] or abs(y) > P_.reach[1] or fl[j, i] < -5 and P_.reach[2] is None and not TILE: continue
-        h = tree.ray_cast((x, y, P_.reach[2] or (fz[j, i] + 1.9 if inn[j, i] else gz[j, i] + 2.35 if fl[j, i] > -5 else 3.5)), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
+        h = tree.ray_cast((x, y, P_.reach[2] or (fz[j, i] + 1.9 if fz[j, i] > -9 else gz[j, i] + 2.35 if fl[j, i] > -5 else 3.5)), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
         if z < .3 and wet(np.array(x), np.array(y)) < .35: z = -9
         if z > -5 and any((r := tree.ray_cast((x, y, z + hh), d, .24))[0] for hh in (.55, 1.1) for d in D): z = -9
         if inn[j, i] and z > fz[j, i] + .36: z = -9  # seats and tables are not stairs
