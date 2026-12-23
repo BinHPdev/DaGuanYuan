@@ -53,7 +53,15 @@ def leafed(b, p, q, z0, z1, kind='dark', panes=2, glass='green', apron=.30, patt
             zm = (z0 + za) / 2; b.beam(a + up(zm), c + up(zm), .03, za - z0, m); b.beam(a + d * .13 + n * .02 + up(zm), c - d * .13 + n * .02 + up(zm), .025, (za - z0) * .55, m, bevel=.01)
             if kind == 'red':  # gilt 裙板 moulding
                 for z in (z0 + (za - z0) * .27, z0 + (za - z0) * .73): b.beam(a + d * .15 + n * .036 + up(z), c - d * .15 + n * .036 + up(z), .012, .014, mats.lacquer('gold'))
-        pane(b, (a + d * .07)[:2], (c - d * .07)[:2], za + .09, z1 - .08, kind, pattern); b.grid(np.stack([np.stack([a - n * .02 + up(z), c - n * .02 + up(z)]) for z in (za, z1)]), mats.gauze(glass), .5, False)
+        pane(b, (a + d * .07)[:2], (c - d * .07)[:2], za + .09, z1 - .08, kind, pattern); b.grid(np.stack([np.stack([a - n * .002 + up(z), c - n * .002 + up(z)]) for z in (za, z1)]), mats.gauze(glass), .5, False)
+
+def paper(b, p, q, z0, z1, glass='warm'):
+    """Paper in the middle of a fixed window: the bars show on both sides."""
+    p, q = V(*p[:2], 0), V(*q[:2], 0); d = unit(q - p); n = V(d[1], -d[0], 0) * .002; b.grid(np.stack([np.stack([p - n + V(0, 0, z), q - n + V(0, 0, z)]) for z in (z0, z1)]), mats.gauze(glass), .5, False)
+
+def opened(b, p, q, z0, z1, kind='dark', glass='green', apron=.30, pattern='step', swing=1.38):
+    """Four leaves of which the middle two stand open to the inside (+y side of a wall running along x)."""
+    p, q = V(*p[:2]), V(*q[:2]); d = (q - p) / 4; w = float(np.linalg.norm(d)); u = d / w; n = V(-u[1], u[0]); leafed(b, p, p + d, z0, z1, kind, 1, glass, apron, pattern); leafed(b, q - d, q, z0, z1, kind, 1, glass, apron, pattern); a, c = p + d * 1.02, q - d * 1.02; f = lambda s: u * math.cos(swing) * s + n * math.sin(swing); leafed(b, a, a + f(1) * w, z0, z1, kind, 1, glass, apron, pattern); leafed(b, c + f(-1) * w, c, z0, z1, kind, 1, glass, apron, pattern)
 
 def bench(b, p, q, out, z, kind='red', lean=True):
     """坐凳 with an optional 美人靠 leaning out over the edge. out: outward unit vector."""
@@ -103,9 +111,10 @@ def gallery(coll, p, q, z, rng, w=1.9, H=2.75, kind='green', sides=(1, 1), lean=
     R = lambda x, y: (loc[0] + x * math.cos(rot) - y * math.sin(rot), loc[1] + x * math.sin(rot) + y * math.cos(rot), top - .66)
     for k in range(cages): i = k % n; cage(coll, R((X[i] + X[i + 1]) / 2, -w / 2 if sides[1] else w / 2), k, 1.15)
 
-def hall(coll, X, y0, y1, y2, F0, H, rng, kind='red', leaf='red', pattern='flower', style='hipgable', rise=2.6, door=(None,), over=1.3, plaq=None, glass='warm', seats=True, front=.62):
+def hall(coll, X, y0, y1, y2, F0, H, rng, kind='red', leaf='red', pattern='flower', style='hipgable', rise=2.6, door=(None,), over=1.3, plaq=None, glass='warm', seats=True, front=.62, room=None):
     """厅堂 facing -y: columns at X, porch y0..y1, window wall at y1, back wall at y2, floor F0, column height H."""
-    b = Builder('厅堂'); X = list(X); top = F0 + H; x0, x1 = X[0], X[-1]; W = x1 - x0; w = mats.stone('white' if kind == 'red' else 'grey'); cy = (y0 + y2) / 2
+    from ..world import shinei
+    room = room or (plaq if plaq in shinei.ROOMS else None); b = Builder('厅堂'); X = list(X); top = F0 + H; x0, x1 = X[0], X[-1]; W = x1 - x0; w = mats.stone('white' if kind == 'red' else 'grey'); cy = (y0 + y2) / 2
     b.box(((x0 + x1) / 2, cy, F0 / 2 - .3), (W + 1.5, y2 - y0 + 1.2, F0 + .55), mats.brick()); n = max(3, int(W / 1.4)); ew = (W + 1.6) / n
     for i in range(n): b.box((x0 - .8 + ew * (i + .5), y0 - .42, F0 - .07), (ew - .008, front, .15), w, tint=rng.uniform(), bevel=.014)
     b.box(((x0 + x1) / 2, cy + .1, F0 - .01), (W + 1.4, y2 - y0 + .8, .04), mats.paving()); mid = len(X) // 2; dx = (X[mid - 1], X[mid]) if len(X) % 2 == 0 else (X[mid] - 1.2, X[mid] + 1.2)
@@ -114,13 +123,15 @@ def hall(coll, X, y0, y1, y2, F0, H, rng, kind='red', leaf='red', pattern='flowe
     for i in range(len(X) - 1):
         a, c = X[i], X[i + 1]; frieze(b, (a, y0), (c, y0), top); b.beam((a, y1, top + .30), (c, y1, top + .30), .16, .36, mats.lacquer('dark')); isd = a >= dx[0] - .01 and c <= dx[1] + .01
         z1 = F0 + min(2.65, H - .5); pn = 4 if c - a > 2.2 else 2
-        if isd: leafed(b, (a + .14, y1), (c - .14, y1), F0 + .06, z1, leaf, pn, glass, .34, pattern)
+        if isd: (opened if room else leafed)(b, (a + .14, y1), (c - .14, y1), F0 + (.03 if room else .06), z1, leaf, *((glass, .34, pattern) if room else (pn, glass, .34, pattern)))
         else: b.beam((a + .1, y1, F0 + .43), (c - .1, y1, F0 + .43), .24, .86, mats.brick()); b.beam((a + .1, y1 - .03, F0 + .89), (c - .1, y1 - .03, F0 + .89), .34, .07, w, bevel=.01); leafed(b, (a + .14, y1), (c - .14, y1), F0 + .93, z1, leaf, pn, glass, 0.0, pattern)
-        pane(b, (a + .14, y1), (c - .14, y1), z1 + .05, top + .12, leaf, 'lantern' if pattern != 'step' else 'step')
+        pane(b, (a + .14, y1), (c - .14, y1), z1 + .05, top + .12, leaf, pattern if room else 'lantern' if pattern != 'step' else 'step')
+        if room: paper(b, (a + .10, y1), (c - .10, y1), z1, top + .14, glass)
         if seats and not isd: bench(b, (a, y0), (c, y0), (0, -1), F0, kind, False)
     for x, s in ((x0, -1), (x1, 1)):
         b.box((x + s * .1, (y1 + y2) / 2, F0 + H / 2 + .2), (.34, y2 - y1 + .2, H + .5), mats.plaster(F0)); b.box((x + s * .1, (y1 + y2) / 2, F0 + .45), (.40, y2 - y1 + .26, .95), mats.brick()); frieze(b, (x, y0), (x, y1), top)
     b.box(((x0 + x1) / 2, y2, F0 + H / 2 + .2), (W, .3, H + .5), mats.brick()); b.box(((x0 + x1) / 2, cy, top + .52), (W - .1, y2 - y0 - .1, .05), mats.lacquer('dark')); b.beam((x0 - .3, y0, top + .05), (x1 + .3, y0, top + .05), .2, .16, mats.lacquer('dark'))
+    if room: shinei.furnish(room, coll, x0 + .08, x1 - .08, y1 + .10, y2 - .16, F0 + .012, H + .22)
     b.build(coll); arch.flush_painted(b, coll); r = Builder('厅堂屋面'); L, D = W + over * (2 if style == 'hipgable' else 1.1), y2 - y0 + over * 2
     if style == 'hipgable': roof.hipgable(r, L, D, rise, 0, rng)
     else: roof.gable(r, L, D, rise, 0, rng, style == 'rolled', bargeboard='red' if kind == 'red' else 'dark')
@@ -185,19 +196,22 @@ def thatched(b, L, D, rise, z, rng, thick=.24, dens=850, centre=(0, 0)):
 
 def tower(coll, loc, levels, rng, F=0.0, nb=5, ny=3, glass='lit', plaq=None, rise=2.9, over=1.3, pattern='flower', beasts=5):
     """樓閣 / 重檐殿. levels: [(W, D, H, 'full' | 'attic')], each narrower than the last by the same amount on both axes."""
-    b = Builder('樓閣'); r = Builder('樓閣屋面'); z = F
+    from ..world import shinei
+    room = plaq[0] if plaq and plaq[0] in shinei.ROOMS else None; b = Builder('樓閣'); r = Builder('樓閣屋面'); z = F
     for i, (W, D, H, kind) in enumerate(levels):
         hx, hy = W / 2, D / 2; X, Y = np.linspace(-hx, hx, nb + 1), np.linspace(-hy, hy, ny + 1); top = z + H; last = i == len(levels) - 1; ring = [((X[k], -hy), (X[k + 1], -hy), (0, -1)) for k in range(nb)] + [((hx, Y[k]), (hx, Y[k + 1]), (1, 0)) for k in range(ny)] + [((X[k + 1], hy), (X[k], hy), (0, 1)) for k in range(nb)] + [((-hx, Y[k + 1]), (-hx, Y[k]), (-1, 0)) for k in range(ny)]
         for k, (p, q, o) in enumerate(ring):
             arch.column(b, *p, z, top, .17 if i == 0 else .14, 'red', 'white')
             if kind == 'full':
                 frieze(b, p, q, top, drop=.34); ins = 1.45 if W > 9 else 1.1; s = lambda c: (c[0] * (hx - ins) / hx, c[1] * (hy - ins) / hy); a, c = s(p), s(q); door = i == 0 and o == (0, -1) and k == nb // 2; arch.column(b, *a, z, top, .12, 'red', 'grey'); d = unit(V(*c) - V(*a)); a2, c2 = V(*a) + d * .13, V(*c) - d * .13; zt = z + min(2.7, H - .75)
-                if door: leafed(b, a2, c2, z + .06, zt, 'red', 4, glass, .33, pattern)
+                if door: (opened(b, a2, c2, z + .03, zt, 'red', glass, .33, pattern) if room else leafed(b, a2, c2, z + .06, zt, 'red', 4, glass, .33, pattern))
                 else: b.beam((*a2, z + .40), (*c2, z + .40), .16, .80, mats.lacquer('red'), bevel=.012); leafed(b, a2, c2, z + .82, zt, 'red', 4 if np.linalg.norm(c2 - a2) > 1.9 else 2, glass, 0, pattern)
-                pane(b, a2, c2, zt + .06, top - .05, 'red', 'lantern')
+                pane(b, a2, c2, zt + .06, top - .05, 'red', pattern if i == 0 and room else 'lantern', .16)
+                if i == 0 and room: paper(b, a2, c2, zt, top + .02, glass)
                 if i > 0: bench(b, p, q, o, z, 'red', False); b.beam((*(V(*p) + V(*o) * .02), z + .95), (*(V(*q) + V(*o) * .02), z + .95), .09, .08, mats.lacquer('red'), bevel=.015); arch.lattice(b, V(*p) + d * .15, V(*q) - d * .15, z + .5, z + .92, 'red', .2)
             else: arch.painted(b, (*p, top - .20), (*q, top - .20), .18, .38); b.beam((*p, (z + top - .4) / 2), (*q, (z + top - .4) / 2), .12, H - .4, mats.lacquer('red'))
             L = np.linalg.norm(V(*q) - V(*p)); n = max(2, round(L / .82)); b.beam((*p, top + .04), (*q, top + .04), .28, .10, mats.lacquer('red')); [arch.dougong(b, (*(V(*p) + (V(*q) - V(*p)) * m / n), top + .09), o, 2, .95) for m in range(n)]
+        if i == 0 and room and kind == 'full': shinei.furnish(room, coll, loc[0] - hx + ins + .12, loc[0] + hx - ins - .12, loc[1] - hy + ins + .12, loc[1] + hy - ins - .12, loc[2] + z + .012, H - .10, False, False)
         b.box((0, 0, z - .04), (W + (.5 if i else .8), D + (.5 if i else .8), .10), mats.paving() if i == 0 else mats.lacquer('dark')); b.box((0, 0, top + .38), (W, D, .05), mats.lacquer('dark'))
         if last: roof.hipgable(r, W + over * 2, D + over * 2, rise, top + .30, rng, .6, .4, beasts)
         else:

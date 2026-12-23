@@ -42,6 +42,8 @@ def waterhall(c, rng):
             kit.pane(b, p, q, F + 2.62, top - .02, 'red', 'lantern')
     b.box((0, 0, top + .42), (9.5, 6.9, .05), mats.lacquer('dark')); n = 9
     for s in (-1, 1): b.beam((-5, s * 3.5, top + .04), (5, s * 3.5, top + .04), .26, .10, mats.lacquer('red')); b.beam((s * 4.8, -3.7, top + .04), (s * 4.8, 3.7, top + .04), .26, .10, mats.lacquer('red')); [arch.dougong(b, (-4.8 + 9.6 * k / 12, s * 3.5, top + .09), (0, s), 1, .9) for k in range(13)]; [arch.dougong(b, (s * 4.8, -3.5 + 7 * k / 9, top + .09), (s, 0), 1, .9) for k in range(1, 9)]
+    from . import shinei
+    shinei.furnish('藕香榭', c, -ix + .1, ix - .1, -iy + .1, iy - .1, F, H)
     b.build(c); arch.flush_painted(b, c); r = Builder('榭顶'); roof.hipgable(r, 12.3, 9.7, 3.0, 0, rng, .62, .42, 4); r.build(c, (0, 0, top + .16)); plaque(c, '藕香榭', (0, -3.74, top - .36), 0, 1.7, .52)
 
 def build(coll, rng, eye):

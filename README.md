@@ -6,6 +6,16 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![全园鸟瞰](docs/images/overview.jpg)
 
+## R12 · 推门而入，白天与元宵夜
+
+![牌坊，白天与元宵夜](docs/r12/paifang.jpg)
+
+![各处室内](docs/r12/rooms.jpg)
+
+[依据与说明](docs/r12/NOTES.md) · [怎样烘焙与运行](film/README.md)
+
+全园连成一片，用 Blender 建模烘焙，在 `web/walk.html` 里第一人称行走。十六处厅堂开着门，陈设依原著回目；走到省亲别墅的牌坊下按 E，白天换作元宵夜。烘焙数据约 2GB，不在仓库里，需按说明在本机生成。
+
 ## R9 · 从门前走到水边
 
 [十组同机位与 32 站逐景对照](docs/r9/index.html) · [原著、实景与复查说明](docs/r9/README.md)

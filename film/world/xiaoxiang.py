@@ -3,7 +3,8 @@ Origin = middle of the front step; the house stands north (+y), the path comes f
 import math, bpy
 import numpy as np
 from ..lib.core import Builder, V, collection, unit
-from ..lib import mats, arch, roof, plants
+from ..lib import mats, arch, roof, plants, kit
+from . import shinei
 from .qinfang import plaque
 F0 = .48   # floor level
 
@@ -36,13 +37,14 @@ def house(coll, rng):
     for i in range(3):
         a, c = X[i], X[i + 1]; arch.painted(b, (a, y0, top - .16), (c, y0, top - .16), .15, .28); arch.lattice(b, (a + .12, y0), (c - .12, y0), top - .62, top - .33, 'green', .15); b.beam((a, y1, top + .34), (c, y1, top + .34), .16, .30, mats.lacquer('dark'))
         for e, s in ((a + .12, 1), (c - .12, -1)): b.beam((e, y0, top - .95), (e + s * .40, y0, top - .62), .04, .045, mats.lacquer('green')); b.beam((e, y0, top - .62), (e, y0, top - .95), .045, .045, mats.lacquer('green'), up=(1, 0, 0))
-        if i == 1: leafed(b, (a + .14, y1), (c - .14, y1), F0 + .06, F0 + 2.62, 'dark', 4, 'green', .34); arch.lattice(b, (a + .14, y1), (c - .14, y1), F0 + 2.68, top + .16, 'dark', .14); blind(b, (-.78, y1 - .16), (.78, y1 - .16), F0 + 1.05, F0 + 2.66, rng)
+        if i == 1: kit.opened(b, (a + .14, y1), (c - .14, y1), F0 + .03, F0 + 2.62, 'dark', 'green', .34); arch.lattice(b, (a + .14, y1), (c - .14, y1), F0 + 2.68, top + .16, 'dark', .14); shinei.rolled_blind(b, -.78, .78, y1 - .16, F0 + 2.60)
         else:
             b.beam((a + .1, y1, F0 + .46), (c - .1, y1, F0 + .46), .26, .92, mats.brick()); b.beam((a + .1, y1 - .03, F0 + .955), (c - .1, y1 - .03, F0 + .955), .36, .07, w, bevel=.01); leafed(b, (a + .14, y1), (c - .14, y1), F0 + 1.0, F0 + 2.62, 'dark', 4, 'green', 0.0); arch.lattice(b, (a + .14, y1), (c - .14, y1), F0 + 2.68, top + .16, 'dark', .14)
             # 坐凳栏杆 along the veranda
             arch.lattice(b, (a + .12, y0), (c - .12, y0), F0 + .06, F0 + .40, 'green', .17); b.beam((a + .1, y0, F0 + .44), (c - .1, y0, F0 + .44), .34, .06, mats.lacquer('dark'), bevel=.012)
     for s in (-1, 1): b.box((s * 4.95, (y1 + y2) / 2, F0 + 1.9), (.36, y2 - y1 + .3, 3.9), mats.plaster(F0)); b.box((s * 4.95, (y1 + y2) / 2, F0 + .45), (.42, y2 - y1 + .36, .95), mats.brick()); b.beam((s * 4.75, y0, top - .16), (s * 4.75, y1, top - .10), .12, .24, mats.lacquer('dark'))
     b.box((0, y2, F0 + 1.9), (9.6, .3, 3.9), mats.brick()); b.beam((-5.2, y0, top + .07), (5.2, y0, top + .07), .2, .2, mats.lacquer('dark')); b.box((0, 4, top + .62), (9.6, 5.8, .05), mats.lacquer('dark')); ob = b.build(coll); arch.flush_painted(b, coll)
+    shinei.furnish('有鳳來儀', coll, -4.76, 4.76, y1 + .10, y2 - .16, F0 + .012, H + .22)
     r = Builder('正房屋面'); roof.gable(r, 11.4, 8.4, 2.55, 0, rng, True, bargeboard='dark'); r.build(coll, (0, 4.0, top + .02)); plaque(coll, '有鳳來儀', (0, y0 - .16, top - .40), 0, 1.75, .48)
     # the first line hangs on the viewer's right
     for x, t in ((1.65, '寶鼎茶閒煙尚綠'), (-1.65, '幽窗棋罷指猶涼')): couplet(coll, t, (x, y0 - .15, F0 + 1.62))

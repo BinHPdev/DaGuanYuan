@@ -26,7 +26,7 @@ export async function load(base, renderer, progress) {
   if (depth) { depth.generateMipmaps = false; depth.minFilter = THREE.LinearFilter; }
 
   const geometry = (k) => unpack(J, bin, k);
-  const material = (n, extra = {}) => { const m = J.materials[n], t = (k, s = '') => (m[k] ? T[m[k] + s] : undefined); return baked({ range: J.range, sky0: J.sky0, map: t('map', '|s'), normalMap: t('normal'), light: t('light'), detail: t('detail'), detailN: t('detailN'), rough: m.rough, metal: m.metal, vertex: m.vertex, plant: m.plant, leaf: m.leaf, cut: m.cut, gain: m.gain, emit: m.emit, ...extra }); };
+  const material = (n, extra = {}) => { const m = J.materials[n], t = (k, s = '') => (m[k] ? T[m[k] + s] : undefined); return baked({ range: m.range || J.range, sky0: J.sky0, map: t('map', '|s'), normalMap: t('normal'), light: t('light'), detail: t('detail'), detailN: t('detailN'), rough: m.rough, metal: m.metal, vertex: m.vertex, plant: m.plant, leaf: m.leaf, cut: m.cut, gain: m.gain, emit: m.emit, ...extra }); };
 
   const scene = new THREE.Scene(); sky.mapping = THREE.EquirectangularReflectionMapping; const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(sky).texture; scene.add(dome(sky));
   const sun = new THREE.DirectionalLight(new THREE.Color(...J.sun.color), J.sun.strength), dir = new THREE.Vector3(...J.sun.dir); sun.position.copy(dir).multiplyScalar(90); sun.castShadow = true; Object.assign(sun.shadow.camera, { left: -J.sun.half[0], right: J.sun.half[0], top: J.sun.half[1], bottom: -J.sun.half[1], near: 1, far: 190 }); sun.shadow.mapSize.setScalar(renderer.capabilities.maxTextureSize >= 16384 ? 8192 : 4096); sun.shadow.normalBias = .045; sun.shadow.bias = -.0006; sun.shadow.radius = 3; scene.add(sun);
