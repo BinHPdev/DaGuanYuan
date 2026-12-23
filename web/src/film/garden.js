@@ -18,7 +18,7 @@ export async function loadGarden(base, renderer, progress, start) {
   const pump = setInterval(() => flush(4), 8);  // until the walk begins
 
   const material = async (m, dir, extra = {}) => { const at = (f) => (f.startsWith('../common/') ? f.slice(3) : dir + f), t = (k) => (m[k] ? image(at(m[k]), k === 'map', !m.plant && !k.startsWith('detail')) : undefined), [map, normalMap, light, detail, detailN] = await Promise.all(['map', 'normal', 'light', 'detail', 'detailN'].map(t));
-    return baked({ range: I.range, sky0: I.sky0, map, normalMap, light, detail, detailN, rough: m.rough, metal: m.metal, vertex: m.vertex, plant: m.plant, leaf: m.leaf, cut: m.cut, gain: m.gain, emit: m.emit, ...extra }); };
+    return baked({ range: m.range || I.range, sky0: I.sky0, map, normalMap, light, detail, detailN, rough: m.rough, metal: m.metal, vertex: m.vertex, plant: m.plant, leaf: m.leaf, cut: m.cut, gain: m.gain, emit: m.emit, ...extra }); };
 
   // ---------- sky, sun, overview ----------
   const sky = await new HDRLoader().loadAsync(base + 'common/sky.hdr'); sky.mapping = THREE.EquirectangularReflectionMapping; scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(sky).texture; scene.add(dome(sky, true)); progress(.08);

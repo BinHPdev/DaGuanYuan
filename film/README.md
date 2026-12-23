@@ -38,4 +38,6 @@ cd web && node shoot-yuan.mjs <目录> [名:x,y,z,tx,ty,tz,fov …]   # 截图
 ```
 各格共用的花木在 `yuan/common/`，已有就不重做；改了某种花木，要先放一个同名的 `<编号>.redo`。
 
+室内陈设在 `film/world/shinei.py`：每间房一个函数，按匾额文字登记在 `ROOMS`；厅堂的匾额在表里，建筑就会开门并布置。导出时室内的光单独烘焙，房间范围写进 `scene.json` 的 `rooms`，网页据此在人进屋后提亮画面。
+
 内存：显卡烘焙固定多占约 7GB，单处峰值约 13GB；省亲别墅面数太多，改用 CPU 烘焙（峰值约 7GB，约 30 分钟）。新地点若吃紧，在 `places.py` 里加 `device='CPU'`。

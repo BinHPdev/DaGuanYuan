@@ -58,11 +58,11 @@ def real(o):
 # ---------- output buffer ----------
 blob, MESH, MATS = bytearray(), {}, {}
 srgb = lambda x: np.where(x < .0031308, x * 12.92, 1.055 * np.maximum(x, 1e-9) ** (1 / 2.4) - .055); R_ = 3.0  # light range
-def emit(name, A, k, light=None):
+def emit(name, A, k, light=None, top=None):
     """Quantise, weld and append the corners selected by k. Light is stored as sqrt(l / 3)."""
     p, n = A['pos'][k][:, [0, 2, 1]] * [1, 1, -1], A['nor'][k][:, [0, 2, 1]] * [1, 1, -1]; lo, hi = p.min(0), p.max(0); d = np.maximum(hi - lo, 1e-6); N = len(p)
     al = A.get('alb'); al = np.ones((N, 3)) if al is None else al[k]; li = light[k] if light is not None else np.ones((N, 3)); rec = np.zeros(N, dtype=[('p', '<u2', 4), ('u', '<f4', 2), ('n', 'i1', 4), ('c', 'u1', 4), ('l', 'u1', 4)])
-    rec['p'][:, :3] = np.round((p - lo) / d * 65535); rec['u'] = np.round(A['uv'][k], 4); rec['n'][:, :3] = np.round(np.clip(n, -1, 1) * 127); rec['c'][:, :3] = np.round(np.clip(srgb(al), 0, 1) * 255); rec['c'][:, 3] = np.round(np.clip(A['flex'][k], 0, 1) * 255) if 'flex' in A else 0; rec['l'][:, :3] = np.round(np.sqrt(np.clip(li / R_, 0, 1)) * 255)
+    rec['p'][:, :3] = np.round((p - lo) / d * 65535); rec['u'] = np.round(A['uv'][k], 4); rec['n'][:, :3] = np.round(np.clip(n, -1, 1) * 127); rec['c'][:, :3] = np.round(np.clip(srgb(al), 0, 1) * 255); rec['c'][:, 3] = np.round(np.clip(A['flex'][k], 0, 1) * 255) if 'flex' in A else 0; rec['l'][:, :3] = np.round(np.sqrt(np.clip(li / (top or R_), 0, 1)) * 255)
     u, inv = np.unique(rec.view(f'V{rec.dtype.itemsize}'), return_inverse=True); off = len(blob); b = u.tobytes(); blob.extend(b); ix = inv.astype('<u4').ravel(); io = len(blob); blob.extend(ix.tobytes()); MESH[name] = dict(v=[off, len(u)], i=[io, len(ix)], lo=lo.tolist(), size=d.tolist()); return len(ix) // 3
 def save(img, name, q=88):
     """numpy float (h, w, 3|4) bottom-up, already display-encoded, to webp."""
@@ -253,13 +253,22 @@ if not FAST:
     if k.any():
         me = Vv.data.copy(); [(bm := bmesh.new(), bm.from_mesh(m_), bm.faces.ensure_lookup_table(), bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.flatnonzero(x)], context='FACES'), bm.to_mesh(m_), bm.free()) for m_, x in ((me, ~k), (Vv.data, k))]; Vi = mesh_ob('I', me); log('indoors', int(k.sum()), 'faces'); vbake(Vi, 224); A2 = arrays(me)
   vbake(Vv, 96 if P_.device == 'GPU' else 32 if TILE else 48); A = arrays(Vv.data); L_ = A['sky'] + A['bounce']; vn = [m.name for m in Vv.data.materials]
+  def calm(A, L, n1, n2):
+      """Take the sampling noise out of baked vertex light: corners that meet on one face share a value, then it spreads along the surface; hue more than brightness."""
+      key = np.concatenate([np.round(A['pos'] * 1000), np.round(A['nor'] * 3)], 1).astype(np.int64) @ np.array([73856093, 19349663, 83492791, 49979687, 67867967, 86028121]); _, v = np.unique(key, return_inverse=True); n = v.max() + 1; p = A['pos'].reshape(-1, 3, 3); ar = np.repeat(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) + 1e-7, 3)
+      mean = lambda X, w: np.stack([np.bincount(v, X[:, i] * w, n) for i in range(X.shape[1])], 1) / np.maximum(np.bincount(v, w, n), 1e-12)[:, None]
+      lum = L.mean(1, keepdims=True); V = mean(L, 1e-4 + lum[:, 0]); Y = V.mean(1, keepdims=True); C = V.copy()  # buried, black corners weigh little
+      for i in range(n2):
+          f = np.repeat(C[v].reshape(-1, 3, 3).mean(1), 3, 0); C = .4 * C + .6 * mean(f, ar)
+          if i < n1: f = np.repeat(Y[v].reshape(-1, 3, 1).mean(1), 3, 0); Y = .5 * Y + .5 * mean(f, ar)
+      return (C / np.maximum(C.mean(1, keepdims=True), 1e-9) * Y)[v].astype('f4')
   def fill(A, L):
       """Vertices buried in a joint bake black; lift them toward the faces around them."""
       key = np.round(A['pos'] * 2000).astype(np.int64); _, v = np.unique(key[:, 0] * 73856093 ^ key[:, 1] * 19349663 ^ key[:, 2] * 83492791, return_inverse=True); n = v.max() + 1; L = L.copy()
       for _ in range(6):
           f = L.reshape(-1, 3, 3).max(1); fc = np.repeat(f, 3, 0); av = np.stack([np.bincount(v, fc[:, i], n) / np.bincount(v, minlength=n) for i in range(3)], 1)[v]; L = np.maximum(L, av * .82)
       return L
-  L_ = fill(A, L_)
+  L_ = fill(A, calm(A, L_, 1, 4))
   def shine(n):
       """Light a material gives off by itself: lanterns, coals, lit window gauze."""
       for x in bpy.data.materials[n].node_tree.nodes:
@@ -269,10 +278,10 @@ if not FAST:
       k = np.isin(A['mat'], [j for j, x in enumerate(vn) if x == n])
       if k.any() and vn.index(n) == i: emit(n, A, k, L_); MATS[n] = dict(vertex=1, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
   if A2:
-      l2 = fill(A2, A2['sky'] + A2['bounce'])
+      l2 = fill(A2, calm(A2, A2['sky'] + A2['bounce'], 5, 16))
       for i, n in enumerate(vn):
           k = np.isin(A2['mat'], [j for j, x in enumerate(vn) if x == n])
-          if k.any() and vn.index(n) == i: emit('室' + n, A2, k, l2); MATS['室' + n] = dict(vertex=1, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
+          if k.any() and vn.index(n) == i: emit('室' + n, A2, k, l2, .6); MATS['室' + n] = dict(vertex=1, range=.6, detail=SHARE + n + '_d.webp', detailN=SHARE + n + '_dn.webp', rough=DET.get(n, (.6, 0))[0], metal=DET.get(n, (.6, 0))[1], **({'emit': shine(n)} if shine(n) else {}))
   if TILE: far_out(FARM, A, L_); FARM = None
   del A, L_; [Vv.data.color_attributes.remove(Vv.data.color_attributes[a]) for a in ('alb', 'sky', 'bounce')]; log('vertices baked')
   # detail patches: the film material on a 2 m wall, divided by its own low frequencies, made tileable
@@ -386,6 +395,7 @@ for j in range(ny):
         h = tree.ray_cast((x, y, P_.reach[2] or (fz[j, i] + 2.1 if inn[j, i] else gz[j, i] + 2.35 if fl[j, i] > -5 else 3.5)), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
         if z < .3 and wet(np.array(x), np.array(y)) < .35: z = -9
         if z > -5 and any((r := tree.ray_cast((x, y, z + hh), d, .24))[0] for hh in (.55, 1.1) for d in D): z = -9
+        if inn[j, i] and z > fz[j, i] + .36: z = -9  # seats and tables are not stairs
         fl[j, i] = z
 rocks = [] if P_.cliffs else [(o[0].x, o[0].y, 0.35 * max(P['lod'][0].vertices[0].co.length * 0 + 1, .1) * o[2].x) for P in protos.values() if re.search('rock|boulder', P['mats'][0]) for o in P['M'] if o[2].x > .5]; trunks = [(o[0].x, o[0].y, .12 if 'culm' in P['mats'] else .45) for P in protos.values() if re.search('island|willow|bark|culm', ' '.join(P['mats'])) for o in P['M']]
 if TILE: rocks = [(o[0].x, o[0].y, .35 * o[2].x) for P in protos.values() if re.search('rock|boulder', P['mats'][0]) for o in P['all'] if .5 < o[2].x < .75]; trunks = [(o[0].x, o[0].y, .12 if 'culm' in P['mats'] else .40) for P in protos.values() if re.search('island|willow|bark|culm', ' '.join(P['mats'])) for o in P['all']]
