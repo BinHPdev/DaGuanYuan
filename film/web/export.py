@@ -251,7 +251,7 @@ if not FAST:
   if ROOMS:  # indoors the light comes in through doors and windows: bake it apart, with more rays
     q = centres(Vv.data); k = indoors(q[:, 0], q[:, 1], q[:, 2], .02)
     if k.any():
-        me = Vv.data.copy(); [(bm := bmesh.new(), bm.from_mesh(m_), bm.faces.ensure_lookup_table(), bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.flatnonzero(x)], context='FACES'), bm.to_mesh(m_), bm.free()) for m_, x in ((me, ~k), (Vv.data, k))]; Vi = mesh_ob('I', me); log('indoors', int(k.sum()), 'faces'); vbake(Vi, 224); A2 = arrays(me)
+        me = Vv.data.copy(); [(bm := bmesh.new(), bm.from_mesh(m_), bm.faces.ensure_lookup_table(), bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.flatnonzero(x)], context='FACES'), bm.to_mesh(m_), bm.free()) for m_, x in ((me, ~k), (Vv.data, k))]; Vi = mesh_ob('I', me); log('indoors', int(k.sum()), 'faces'); vbake(Vi, int(np.clip(224 * 160000 / k.sum(), 80, 224))); A2 = arrays(me)
   vbake(Vv, 96 if P_.device == 'GPU' else 32 if TILE else 48); A = arrays(Vv.data); L_ = A['sky'] + A['bounce']; vn = [m.name for m in Vv.data.materials]
   def calm(A, L, n1, n2):
       """Take the sampling noise out of baked vertex light: corners that meet on one face share a value, then it spreads along the surface; hue more than brightness."""

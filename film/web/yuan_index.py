@@ -48,5 +48,18 @@ spots = [  # id, name, x, z, yaw, line from the novel
 ROOMS = {}
 for t in tiles:
     for r in json.load(open(f'{OUT}/{t}/scene.json')).get('rooms', []): ROOMS[r['name'], round(r['at'][0]), round(r['at'][1])] = r
+def lum(r):
+    """Mean light falling on what stands in a room, from the baked files: how far the eye opens up in there."""
+    s = w = 0.; X, Z, y0 = r['at'][0], -r['at'][1], r['at'][2]; c, e = r['u']
+    for t in tiles:
+        b = Y.box(t); q = r['half'][0] + 1
+        if not (b[0] - q < r['at'][0] < b[1] + q and b[2] - q < r['at'][1] < b[3] + q): continue
+        J = json.load(open(f'{OUT}/{t}/scene.json')); f = np.memmap(f'{OUT}/{t}/scene.bin', 'u1', 'r')
+        for k, m in J['meshes'].items():
+            if k[0] != '室' or 'glow' in k: continue
+            v = np.frombuffer(f[m['v'][0]:m['v'][0] + 28 * m['v'][1]].tobytes(), np.dtype([('p', '<u2', 4), ('u', '<f4', 2), ('n', 'i1', 4), ('c', 'u1', 4), ('l', 'u1', 4)])); i = np.frombuffer(f[m['i'][0]:m['i'][0] + 4 * m['i'][1]].tobytes(), '<u4').reshape(-1, 3); p = v['p'][:, :3] / 65535 * m['size'] + m['lo']; P = p[i]; a = np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1); g = P.mean(1); dx, dy = g[:, 0] - X, Z - g[:, 2]; ok = (np.abs(dx * c + dy * e) < r['half'][0]) & (np.abs(dy * c - dx * e) < r['half'][1]) & (g[:, 1] > y0 - .05) & (g[:, 1] < y0 + r['h'])
+            L = ((v['l'][:, :3] / 255.) ** 2 * J['materials'][k].get('range', 3)) @ np.array([.2126, .7152, .0722]); s += (L[i].mean(1) * a * ok).sum(); w += (a * ok).sum()
+    return round(float(s / w), 5) if w else None
+for r in ROOMS.values(): r['lum'] = lum(r); print('room', r['name'], r['lum'])
 C = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))
 json.dump(dict(range=C['range'], sky0=C['sky0'], exposure=1.15, rooms=list(ROOMS.values()), haze=[40, 520, .50, .56, .60, .34], sun=C['sun'], courts=[dict(at=[PL['x'], PL['z']], rot=PL.get('rot') or 0, box=Y.YARD[k][:3]) for k in Y.YARD for PL in [G.PL[k]]], tiles={t: dict(box=Y.box(t), turf=TURF[t]) for t in tiles}, land=dict(x0=X0, y0=Y0, nx=nx, ny=ny, g=g), depth=dict(x0=X0, y0=Y0, nx=dx, ny=dy, g=d), trees=T, ridge=dict(n=x.shape[0], m=x.shape[1], p=np.round(np.stack([x, z, -y], -1), 1).ravel().tolist()), spots=[dict(id=i, name=n_, at=[x_, z_, round(w, 3)], text=s) for i, n_, x_, z_, w, s in spots]), open(f'{OUT}/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('INDEX', len(tiles), 'tiles', sum(t['n'] for t in T), 'trees')

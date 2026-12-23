@@ -53,11 +53,11 @@ def leafed(b, p, q, z0, z1, kind='dark', panes=2, glass='green', apron=.30, patt
             zm = (z0 + za) / 2; b.beam(a + up(zm), c + up(zm), .03, za - z0, m); b.beam(a + d * .13 + n * .02 + up(zm), c - d * .13 + n * .02 + up(zm), .025, (za - z0) * .55, m, bevel=.01)
             if kind == 'red':  # gilt 裙板 moulding
                 for z in (z0 + (za - z0) * .27, z0 + (za - z0) * .73): b.beam(a + d * .15 + n * .036 + up(z), c - d * .15 + n * .036 + up(z), .012, .014, mats.lacquer('gold'))
-        pane(b, (a + d * .07)[:2], (c - d * .07)[:2], za + .09, z1 - .08, kind, pattern); b.grid(np.stack([np.stack([a - n * .02 + up(z), c - n * .02 + up(z)]) for z in (za, z1)]), mats.gauze(glass), .5, False)
+        pane(b, (a + d * .07)[:2], (c - d * .07)[:2], za + .09, z1 - .08, kind, pattern); b.grid(np.stack([np.stack([a - n * .002 + up(z), c - n * .002 + up(z)]) for z in (za, z1)]), mats.gauze(glass), .5, False)
 
 def paper(b, p, q, z0, z1, glass='warm'):
-    """Paper behind a fixed window, on the room side."""
-    p, q = V(*p[:2], 0), V(*q[:2], 0); d = unit(q - p); n = V(d[1], -d[0], 0) * .022; b.grid(np.stack([np.stack([p - n + V(0, 0, z), q - n + V(0, 0, z)]) for z in (z0, z1)]), mats.gauze(glass), .5, False)
+    """Paper in the middle of a fixed window: the bars show on both sides."""
+    p, q = V(*p[:2], 0), V(*q[:2], 0); d = unit(q - p); n = V(d[1], -d[0], 0) * .002; b.grid(np.stack([np.stack([p - n + V(0, 0, z), q - n + V(0, 0, z)]) for z in (z0, z1)]), mats.gauze(glass), .5, False)
 
 def opened(b, p, q, z0, z1, kind='dark', glass='green', apron=.30, pattern='step', swing=1.38):
     """Four leaves of which the middle two stand open to the inside (+y side of a wall running along x)."""
@@ -125,7 +125,7 @@ def hall(coll, X, y0, y1, y2, F0, H, rng, kind='red', leaf='red', pattern='flowe
         z1 = F0 + min(2.65, H - .5); pn = 4 if c - a > 2.2 else 2
         if isd: (opened if room else leafed)(b, (a + .14, y1), (c - .14, y1), F0 + (.03 if room else .06), z1, leaf, *((glass, .34, pattern) if room else (pn, glass, .34, pattern)))
         else: b.beam((a + .1, y1, F0 + .43), (c - .1, y1, F0 + .43), .24, .86, mats.brick()); b.beam((a + .1, y1 - .03, F0 + .89), (c - .1, y1 - .03, F0 + .89), .34, .07, w, bevel=.01); leafed(b, (a + .14, y1), (c - .14, y1), F0 + .93, z1, leaf, pn, glass, 0.0, pattern)
-        pane(b, (a + .14, y1), (c - .14, y1), z1 + .05, top + .12, leaf, 'lantern' if pattern != 'step' else 'step')
+        pane(b, (a + .14, y1), (c - .14, y1), z1 + .05, top + .12, leaf, pattern if room else 'lantern' if pattern != 'step' else 'step')
         if room: paper(b, (a + .10, y1), (c - .10, y1), z1, top + .14, glass)
         if seats and not isd: bench(b, (a, y0), (c, y0), (0, -1), F0, kind, False)
     for x, s in ((x0, -1), (x1, 1)):
@@ -206,7 +206,7 @@ def tower(coll, loc, levels, rng, F=0.0, nb=5, ny=3, glass='lit', plaq=None, ris
                 frieze(b, p, q, top, drop=.34); ins = 1.45 if W > 9 else 1.1; s = lambda c: (c[0] * (hx - ins) / hx, c[1] * (hy - ins) / hy); a, c = s(p), s(q); door = i == 0 and o == (0, -1) and k == nb // 2; arch.column(b, *a, z, top, .12, 'red', 'grey'); d = unit(V(*c) - V(*a)); a2, c2 = V(*a) + d * .13, V(*c) - d * .13; zt = z + min(2.7, H - .75)
                 if door: (opened(b, a2, c2, z + .03, zt, 'red', glass, .33, pattern) if room else leafed(b, a2, c2, z + .06, zt, 'red', 4, glass, .33, pattern))
                 else: b.beam((*a2, z + .40), (*c2, z + .40), .16, .80, mats.lacquer('red'), bevel=.012); leafed(b, a2, c2, z + .82, zt, 'red', 4 if np.linalg.norm(c2 - a2) > 1.9 else 2, glass, 0, pattern)
-                pane(b, a2, c2, zt + .06, top - .05, 'red', 'lantern')
+                pane(b, a2, c2, zt + .06, top - .05, 'red', pattern if i == 0 and room else 'lantern', .16)
                 if i == 0 and room: paper(b, a2, c2, zt, top + .02, glass)
                 if i > 0: bench(b, p, q, o, z, 'red', False); b.beam((*(V(*p) + V(*o) * .02), z + .95), (*(V(*q) + V(*o) * .02), z + .95), .09, .08, mats.lacquer('red'), bevel=.015); arch.lattice(b, V(*p) + d * .15, V(*q) - d * .15, z + .5, z + .92, 'red', .2)
             else: arch.painted(b, (*p, top - .20), (*q, top - .20), .18, .38); b.beam((*p, (z + top - .4) / 2), (*q, (z + top - .4) / 2), .12, H - .4, mats.lacquer('red'))

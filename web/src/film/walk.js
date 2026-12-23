@@ -39,9 +39,9 @@ function step(dt) {
   const went = Math.hypot(me.x - ox, me.z - oz); me.y += (W.floor(me.x, me.z) - me.y) * (1 - Math.exp(-dt * 11)); me.bob += went * 4.1; return went;
 }
 // Indoors the eye opens up, more in a dim study than in a hall full of lamps. How far inside a room the walker stands: 0 at the door, 1 a step beyond it.
-const rooms = W.rooms || J.rooms || [], gain = (lum) => Math.min(1.5, Math.max(0, 1 + .6 * Math.log2(.0038 / (lum || .0038))));
-const indoors = (p) => { let e = 0; for (const { at, u, half, h, lum } of rooms) { const dx = p.x - at[0], dy = -p.z - at[1], y = p.y - at[2]; if (y < 0 || y > h) continue; const k = Math.min(1, Math.min(half[0] - Math.abs(dx * u[0] + dy * u[1]), half[1] - Math.abs(dy * u[0] - dx * u[1])) + .4); if (k > 0) e = Math.max(e, k * gain(lum)); } return e; };
-let ev = 0; const adapt = (dt) => { ev += (indoors(camera.position) - ev) * (1 - Math.exp(-dt * 2.2)); renderer.toneMappingExposure = 2 ** (J.exposure + ev); };
+const rooms = W.rooms || J.rooms || [], gain = (lum) => Math.min(1.5, Math.max(0, 1 + .85 * Math.log2(.021 / (lum || .021))));
+const indoors = (p) => { let e = 0, in_ = 0; for (const { at, u, half, h, lum } of rooms) { const dx = p.x - at[0], dy = -p.z - at[1], y = p.y - at[2]; if (y < 0 || y > h) continue; const k = Math.min(1, Math.min(half[0] - Math.abs(dx * u[0] + dy * u[1]), half[1] - Math.abs(dy * u[0] - dx * u[1])) + .4); if (k > in_) { in_ = k; e = k * gain(lum); } } return [e, in_]; };
+let ev = 0, day = 0; const adapt = (dt) => { const [e, k] = indoors(camera.position), f = 1 - Math.exp(-dt * 2.2); ev += (e - ev) * f; day += (k - day) * f; W.paper?.setRGB(.8, .8, .75).multiplyScalar(.05 + .12 * day); renderer.toneMappingExposure = 2 ** (J.exposure + ev); };
 let open = null; $('door').onclick = () => go(open[0]); addEventListener('keydown', (e) => { if (e.code === 'KeyE' && open) go(open[0]); });
 let tick = 0, last = performance.now(), slow = 0, n = 0, acc = 0, fps = 0, frozen = false;
 function frame(now) {
