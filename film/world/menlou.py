@@ -108,4 +108,4 @@ def passage(c, rng, z=0.):
     from mathutils import Matrix
     q = bpy.data.collections.new('_過街門'); brick(q, 0, rng, xiaoxiang.wall, 3.12, 2.6, '穿雲', '度月', 'red', 2.4); M = Matrix.Translation((10., -14.0, z)) @ Matrix.Rotation(math.pi / 2, 4, 'Z')
     for o in list(q.objects): o.matrix_basis = (M @ o.matrix_basis) if not o.parent else o.matrix_basis; c.objects.link(o)
-    w = Builder('夾道牆'); xiaoxiang.wall(w, (10., -16.9), (-3.0, -16.9), 2.6, rng); w.box((3.5, -16.9, -.40), (13.2, .46, .9), mats.stone('grey')); w.build(c, (0, 0, z))
+    w = Builder('夾道牆'); xiaoxiang.wall(w, (10., -16.9), (-3.0, -16.9), 2.6, rng); w.box((3.5, -16.9, -.52), (13.1, .42, .8), mats.stone('grey')); w.build(c, (0, 0, z))

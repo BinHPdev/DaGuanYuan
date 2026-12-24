@@ -30,7 +30,7 @@ def weed(t):
         a = np.frombuffer(raw, '<f4', e['m'][1] * 9, e['m'][0]).reshape(-1, 9).copy()
         if e['p'] in WEED: n += len(a); rng = np.random.default_rng(len(a)); a = a[inside(a) & (rng.uniform(size=len(a)) < .45)]; a[:, 7] = rng.uniform(.75, 1.15, len(a)); [E.setdefault(SEDGE[i], []).append(a[i::3]) for i in range(3)]   # inside the courts: cushions of 書帶草 where the weeds stood
         elif e['p'] in FERN and t != 'y30': rng = np.random.default_rng(len(a)); a = a[inside(a) | (off_road(a) > 6) & (rng.uniform(size=len(a)) < .35)]; E.setdefault(e['p'], []).append(a)   # none by the roads
-        elif e['p'] in WILD: n += len(a); a[:, 7] = np.clip(a[:, 7], .8, 1.25); h = (np.abs(a[:, 0] * 7 + a[:, 2] * 3)).astype(int) % 6; h[(Y.rect(a[:, 0], -a[:, 2], 'daoxiang') < 3) & np.isin(h, (1, 4))] = 0; [E.setdefault(SHRUB[i], []).append(a[h == i]) for i in range(6)]   # 稻香村 keeps plain green hedges
+        elif e['p'] in WILD: n += len(a); a = a[~(Y.rect_yard(a[:, 0], -a[:, 2], 'hengwu') | Y.rect_yard(a[:, 0], -a[:, 2], 'xiaoxiang'))]; a[:, 7] = np.clip(a[:, 7], .8, 1.25); h = (np.abs(a[:, 0] * 7 + a[:, 2] * 3)).astype(int) % 6; h[(Y.rect(a[:, 0], -a[:, 2], 'daoxiang') < 3) & np.isin(h, (1, 4))] = 0; [E.setdefault(SHRUB[i], []).append(a[h == i]) for i in range(6)]   # 稻香村 keeps plain green hedges; 蘅蕪苑 has no flower or tree, 「一株花木也無」, nor do any grow under the bamboo
         else: E.setdefault(e['p'], []).append(a)
     B = bytearray(raw); L = []
     for p, v in E.items():
