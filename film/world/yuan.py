@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 from mathutils import Matrix
 from ..lib.core import Builder, V, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import garden as G, xiaoxiang, yihong, hengwu, daoxiang, xingqin, zhengmen, cuizhang, longcui, menlou, tingyuan as ty
+from . import garden as G, xiaoxiang, yihong, hengwu, daoxiang, xingqin, zhengmen, cuizhang, longcui, menlou, tingyuan as ty, zha
 SIDE_, NX, NY, X_, Y_ = 60, 7, 6, -210, -180
 def box(name): i, j = int(name[1]), int(name[2]); return X_ + SIDE_ * i, X_ + SIDE_ * (i + 1), Y_ + SIDE_ * j, Y_ + SIDE_ * (j + 1)
 TILES = [f'y{i}{j}' for j in range(NY) for i in range(NX)]
@@ -69,10 +69,12 @@ def terrace(k, a, b, o=5., court=None, at=None):
     """Cut a level bed for the part of road k between the points nearest to a and b, where it crosses a steep hillside: without it one end of each step hangs in the air. It keeps the lie of the land along the road, or the heights at = (shares of the length, heights), and leaves the court beside it alone."""
     P = ROADS[k]; s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], int(s[-1] / .6)); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); w = np.ones(13) / 13; Q[6:-6] = np.stack([np.convolve(Q[:, i], w, 'valid') for i in (0, 1)], 1)
     i, j = sorted(int(np.argmin(np.hypot(*(Q - e).T))) for e in (a, b)); Q = Q[i:j + 1]; h = height(Q[:, 0], Q[:, 1]); m = np.convolve(np.pad(h if at is None else np.interp(np.linspace(0, 1, len(Q)), *at), 7, 'edge'), np.ones(15) / 15, 'valid'); e = G.sm(np.minimum(np.arange(len(Q)), np.arange(len(Q))[::-1]) / 7.); return Q, h * (1 - e) + m * e, 1.75, o, court
-SHELF += [terrace(*q) for q in ((9, (-94.4, -41.6), (-103.4, 4), 5., 'daoxiang', ((0, .22, .5, .75, 1), (3.4, 1.7, 1.6, 2.2, 2.4))), (11, (-97, 92), (-39, 128), 5., 'hengwu'), (13, (120, 103), (137, 111), 4.), (15, (139.5, 111), (135, 98), 3.), (19, (-50, -6), (-52, 11.5), 4., 'luxue'), (20, (-45.5, 59), (-48.6, 67), 3.))]
+SHELF += [terrace(*q) for q in ((9, (-94.4, -41.6), (-103.4, 4), 5., 'daoxiang', ((0, .22, .5, .75, 1), (3.4, 1.7, 1.6, 2.2, 2.4))), (11, (-97, 92), (-39, 128), 5., 'hengwu'), (13, (120, 103), (139.4, 113.4), 4.), (15, (139.5, 111), (135, 98), 3.), (19, (-50, -6), (-52, 11.5), 4., 'luxue'), (20, (-45.5, 59), (-48.6, 67), 3.))]
+OLD['閘'] = ROADS[17] = P_(140, 114, 147.5, 110.2, 153, 108.9, 156.6, 109.2, 158.9, 110.6, 160.1, 112.4, 160.6, 114.3, *zha.FOOT_S)   # to the steps of 沁芳閘; the old line ended in the grass
+OLD['岸'] = P_(*zha.FOOT_N, 165.4, 138.6, 165.2, 140.4, 163.9, 141.7, 161.5, 142, 157, 140.6, 150, 138, 136, 134, 122, 129.6, 111, 124.5, 107, 119)   # and back along the north bank
 def alley(x, y): u, v = x - PL['liaofeng']['x'], y + PL['liaofeng']['z']; return -4 < u < 11.5 and -18 < v < -11
 def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2 and not alley(x, y)
-LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7)]
+LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7), OLD['岸']]
 # courts with their own soil: wall lines in local metres (half width, front, back)
 YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
 
@@ -105,7 +107,7 @@ def film(k, W):
 FILM = ('xiaoxiang', 'yihong', 'hengwu', 'daoxiang', 'zhengdian', 'zhengmen'); PLAIN = ('ouxiang', 'qinfangting', 'qiushuang', 'zhuijin', 'liaofeng', 'luxue', 'longcui', 'tubi', 'jiayin', 'aojing', 'xingye', 'dicui', 'fengyao', 'zhedai', 'qinfangzha')
 REACH = {'zhengdian': (30, 36, 35), 'zhengmen': (37, 31, 42), 'ouxiang': (30, 27, 31), 'qinfangting': (20, 15, 15), 'fengyao': (11, 3, 3), 'zhedai': (7, 11, 11), 'qinfangzha': (4, 10, 10), 'dicui': (6, 16, 6), 'aojing': (8, 7, 7)}
 def touches(k, b, m):
-    w, f, d = REACH.get(k) or G.FOOT[k]; M = frame(k); q = [M @ V3 for V3 in map(_v, ((-w, -f), (w, -f), (w, d), (-w, d)))]; return max(p.x for p in q) > b[0] - m and min(p.x for p in q) < b[1] + m and max(p.y for p in q) > b[2] - m and min(p.y for p in q) < b[3] + m
+    w, f, d = (13, 17, 17) if k == 'qinfangzha' else REACH.get(k) or G.FOOT[k]; M = frame(k); q = [M @ V3 for V3 in map(_v, ((-w, -f), (w, -f), (w, d), (-w, d)))]; return max(p.x for p in q) > b[0] - m and min(p.x for p in q) < b[1] + m and max(p.y for p in q) > b[2] - m and min(p.y for p in q) < b[3] + m
 def _v(p): from mathutils import Vector; return Vector((*p, 0))
 def owner(k): return f"y{int((PL[k]['x'] - X_) // SIDE_)}{int((-PL[k]['z'] - Y_) // SIDE_)}"
 
@@ -131,6 +133,7 @@ def place(k, W):
     if k in FILM: c = film(k, W)
     else:
         c = G.compounds(rng, (k,))[k]; W.children.link(c); garnish(k, c, rng)
+        if k == 'qinfangzha': zha.grove(c, frame(k), height, rng)
         if k == 'dicui': G.deck_bridge(c, [(0, -13.8), (0, -4.0)], 1.12, rng, 'red', 1.8)
     M = frame(k)
     for o in c.all_objects:
@@ -227,7 +230,12 @@ def plan():
     # last, so that the draws above stay the same: nothing grows on the forecourt of 省親別墅 or in the view of its archway, no shrub leans over a road
     e = PL['zhengdian']; court = lambda o: abs(o[2] - e['x']) < 17 and -50 < o[3] + e['z'] < -30 and o[0] in ('T', 'WL', 'HT', 'PN', 'SH', 'XH')
     road = lambda o: o[0] == 'SH' and min(float(G.seg(o[2], o[3], P)) for P in G.PATHS) < 2.4
-    return [o for o in O if not court(o) and not road(o)]
+    # round 沁芳閘 peach trees and nothing else, open to the view of the falling water, and room for the new roads
+    lay('HT', *np.array(PEACH := [p[:2] for p in zha.PEACH]).T, .9, 1.05); O[-len(PEACH):] = [(*o[:6], p[2], o[7], o[8]) for o, p in zip(O[-len(PEACH):], zha.PEACH)]; keep = {id(o) for o in O[-len(PEACH):]}
+    def sluice(o):
+        if o[0] == 'LOTUS' or id(o) in keep or not (100 < o[2] < 182 and 100 < o[3] < 146): return False
+        x, y = zha.local(o[2], o[3]); r = min(float(G.seg(o[2], o[3], OLD[k])) for k in ('閘', '岸')); tree = o[0] in ('T', 'WL', 'HT', 'PN', 'XH'); return r < (4.6 if o[0] == 'T' and o[2] > 150 else 2.9 if tree else 2.3) or max(abs(x) - 5.5, abs(y) - 13) < (2.5 if tree else .5) or tree and (math.hypot(o[2] - 154, o[3] - 115.5) < 9.5 or math.hypot(o[2] - zha.MOUND[0], o[3] - zha.MOUND[1]) < 6 or -22 < x < 0 and abs(y) < 9) or not tree and (math.hypot(o[2] - 154, o[3] - 115.5) < 5.5 or math.hypot(o[2] - zha.MOUND[0], o[3] - zha.MOUND[1]) < 3)
+    return [o for o in O if not court(o) and not road(o) and not sluice(o)]
 
 def sources():
     memo = {}; X = {

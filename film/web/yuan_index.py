@@ -66,6 +66,7 @@ for f in os.listdir(OUT + '/common'):   # bark of an early bake, still without i
         if m and 'detail' not in m: m.update(rough=.9, detail='../common/bark_d.webp', detailN='../common/bark_dn.webp'); json.dump(J, open(f'{OUT}/common/{f}', 'w'), separators=(',', ':'))
 # stonework along the roads, on the heights of the baked floors
 from film.web import props, shore
+from film.world import zha
 floor, STAND = props.Floor(OUT, tiles), []
 for t in tiles:
     b = open(f'{OUT}/{t}/scene.bin', 'rb').read()
@@ -106,7 +107,7 @@ a, r = np.meshgrid(np.linspace(-.5, math.pi + .6, 260), np.linspace(520, 2400, 3
 _, rot, sun = DAY; az, el = math.radians(sun[0]), math.radians(sun[1])
 spots = [  # id, name, x, z, yaw, line from the novel
     ('zhengmen', '正門', 0, 169, 0, '只見迎面一帶翠嶂擋在前面。'), ('qinfang', '沁芳亭', .4, 101, 0, '白石為欄，環抱池沿，石橋三港，獸面銜吐。橋上有亭。'), ('xiaoxiang', '瀟湘館', -58, 76, 0, '只見兩邊翠竹夾路，土地下蒼苔布滿，中間羊腸一條石子漫的路。'), ('yihong', '怡紅院', 98, 53.5, math.pi, '院中點襯幾塊山石，一邊种著數本芭蕉，那一邊乃是一棵西府海棠，其勢若傘。'),
-    ('xingqin', '省親別墅', 10, -76, 0, '正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就。'), ('hengwu', '蘅蕪苑', -110.4, -85.2, .4, ''), ('daoxiang', '稻香村', -115.8, 44.5, .25, ''), ('ouxiang', '藕香榭', -29.6, -8.6, 0, ''), ('longcui', '櫳翠庵', 41, 42.5, 0, ''), ('qiushuang', '秋爽齋', 87, -14, -math.pi / 2, ''), ('zhuijin', '紫菱洲', 46, -75.5, math.pi, ''), ('liaofeng', '暖香塢', -80, -20.6, 0, ''), ('tubi', '凸碧山莊', -46, -83, .3, ''), ('jiayin', '嘉蔭堂', -26, -66.8, 0, '嘉蔭堂前月台上，焚著斗香，秉著風燭，陳獻著瓜餅及各色果品。'), ('aojing', '凹晶溪館', -34.5, -57.4, .31, '因洼而近水，故顏其額曰“凹晶溪館”。'), ('luxue', '蘆雪庵', -40, 7, 0, '一帶幾間，茅檐土壁，槿篱竹牖，推窗便可垂釣，四面都是蘆葦掩覆。'), ('dicui', '滴翠亭', 19.6, 8, 0, ''), ('zha', '沁芳閘', 150, -113, -.82, '')]
+    ('xingqin', '省親別墅', 10, -76, 0, '正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就。'), ('hengwu', '蘅蕪苑', -109.6, -72.5, 0.12, ''), ('daoxiang', '稻香村', -115.8, 44.5, .25, ''), ('ouxiang', '藕香榭', -29.6, -8.6, 0, ''), ('longcui', '櫳翠庵', 41, 42.5, 0, ''), ('qiushuang', '秋爽齋', 87, -14, -math.pi / 2, ''), ('zhuijin', '紫菱洲', 46, -75.5, math.pi, ''), ('liaofeng', '暖香塢', -80, -20.6, 0, ''), ('tubi', '凸碧山莊', -40, -72, 0.4, ''), ('jiayin', '嘉蔭堂', -26, -66.8, 0, '嘉蔭堂前月台上，焚著斗香，秉著風燭，陳獻著瓜餅及各色果品。'), ('aojing', '凹晶溪館', -27, -39.8, 0.39, '因洼而近水，故顏其額曰“凹晶溪館”。'), ('luxue', '蘆雪庵', -40, 7, 0, '一帶幾間，茅檐土壁，槿篱竹牖，推窗便可垂釣，四面都是蘆葦掩覆。'), ('dicui', '滴翠亭', 19.6, 8, 0, ''), ('zha', '沁芳閘', 151.6, -119, -1.0, '見水如晶帘一般奔入。原來這橋便是通外河之閘，引泉而入者。')]
 ROOMS = {}
 for t in tiles:
     for r in json.load(open(f'{OUT}/{t}/scene.json')).get('rooms', []): ROOMS[r['name'], round(r['at'][0]), round(r['at'][1])] = r
@@ -124,4 +125,4 @@ def lum(r):
     return round(float(s / w), 5) if w else None
 for r in ROOMS.values(): r['lum'] = lum(r); print('room', r['name'], r['lum'])
 C = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))
-json.dump(dict(range=C['range'], sky0=C['sky0'], exposure=1.15, rooms=list(ROOMS.values()), haze=[40, 520, .50, .56, .60, .34], sun=C['sun'], courts=[dict(at=[PL['x'], PL['z']], rot=PL.get('rot') or 0, box=Y.YARD[k][:3]) for k in Y.YARD for PL in [G.PL[k]]], tiles={t: dict(box=Y.box(t), turf=TURF[t]) for t in tiles}, land=dict(x0=X0, y0=Y0, nx=nx, ny=ny, g=g), depth=dict(x0=X0, y0=Y0, nx=dx, ny=dy, g=d), trees=T, ridge=dict(n=x.shape[0], m=x.shape[1], p=np.round(np.stack([x, z, -y], -1), 1).ravel().tolist()), spots=[dict(id=i, name=n_, at=[x_, z_, round(w, 3)], text=s) for i, n_, x_, z_, w, s in spots]), open(f'{OUT}/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('INDEX', len(tiles), 'tiles', sum(t['n'] for t in T), 'trees')
+json.dump(dict(range=C['range'], sky0=C['sky0'], exposure=1.15, falls=[[round(float(v), 3) for v in (x, -y, -math.cos(a), math.sin(a), w, h)] for x, y, a, w, h in zha.falls()], rooms=list(ROOMS.values()), haze=[40, 520, .50, .56, .60, .34], sun=C['sun'], courts=[dict(at=[PL['x'], PL['z']], rot=PL.get('rot') or 0, box=Y.YARD[k][:3]) for k in Y.YARD for PL in [G.PL[k]]], tiles={t: dict(box=Y.box(t), turf=TURF[t]) for t in tiles}, land=dict(x0=X0, y0=Y0, nx=nx, ny=ny, g=g), depth=dict(x0=X0, y0=Y0, nx=dx, ny=dy, g=d), trees=T, ridge=dict(n=x.shape[0], m=x.shape[1], p=np.round(np.stack([x, z, -y], -1), 1).ravel().tolist()), spots=[dict(id=i, name=n_, at=[x_, z_, round(w, 3)], text=s) for i, n_, x_, z_, w, s in spots]), open(f'{OUT}/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('INDEX', len(tiles), 'tiles', sum(t['n'] for t in T), 'trees')

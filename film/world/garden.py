@@ -4,7 +4,7 @@ import json, math, os, re, time, bpy
 import numpy as np
 from ..lib.core import Builder, V, FILM, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, paifang, shinei, menlou, yuetai
+from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, paifang, shinei, menlou, yuetai, zha
 L = json.load(open(os.path.join(os.path.dirname(FILM), 'research', 'layout.json'))); PL = {p['id']: p for p in L['places']}
 sm = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1)); G0 = 1.0
 STREAMS = [(np.array(s['pts'], float) * [1, -1], s['width'] / 2) for s in L['water']['streams']]; POND = L['water']['pond']; HILLS = [(h['x'], -h['z'], h['r'], h['h']) for h in L['hills']]; PATHS = [np.array(p, float) * [1, -1] for p in L['paths']]
@@ -97,7 +97,7 @@ def compounds(rng, only=None):
         for o in [o for o in c.objects if o.name.startswith(('匾_', '字_'))]: bpy.data.objects.remove(o)
     if want('fengyao'): deck_bridge(K('fengyao'), [(-9.5, 0), (9.5, 0)], 1.35, rng, 'dark', 2.0)
     if want('zhedai'): deck_bridge(K('zhedai'), [(-2.6, 9.5), (-2, 7), (1.6, 3.4), (.2, -3), (3.4, -7), (4.2, -9)], 1.35, rng, 'red', 1.8)
-    if want('qinfangzha'): c = K('qinfangzha'); b = Builder('閘'); arch.archbody(b, 2.4, -8, 8, 2.1, [(-4, 1.8, 1.6), (0, 1.8, 1.6), (4, 1.8, 1.6)], mats.ashlar()); b.box((0, 0, 2.12), (4.7, 16, .08), mats.paving()); [arch.balustrade(b, [(s * 2.25, -8, 2.14), (s * 2.25, 8, 2.14)], rng=rng) for s in (-1, 1)]; b.build(c)
+    if want('qinfangzha'): zha.sluice(K('qinfangzha'), rng)
     return C
 
 def crossings(c, rng):

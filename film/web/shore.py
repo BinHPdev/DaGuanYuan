@@ -7,7 +7,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 from film.lib.core import Builder, V, unit
 from film.lib import mats
-from film.world import yuan as Y, garden as G, hushi
+from film.world import yuan as Y, garden as G, zha, hushi
 VERSION = 2   # raise it to have the prototypes made again
 #        length, height, depth, seed
 ROCKS = {'岸石0': (2.3, 1.05, 1.1, 3), '岸石1': (1.8, .80, 1.0, 8), '岸石2': (1.5, 1.30, .9, 15), '岸石3': (2.7, .62, 1.2, 21), '岸石4': (1.1, .55, .8, 34), '岸石5': (1.4, .95, .9, 42)}
@@ -88,12 +88,19 @@ def rail():
 RGB = dict(cane_old=(.30, .235, .12))
 FENCE = (((-7.6, 4.0), (-7.6, -5.0), (-1.3, -5.0)), ((1.3, -5.0), (6.6, -5.0), (6.6, -1.4)))   # round the yard of 蘆雪庵, open at the gate
 
+def petals(n=95, r=.62, seed=7):
+    """落英: petals of one gust, lying on the ground or on the stream, thinning towards the rim."""
+    b = Builder('p'); rng = np.random.default_rng(seed); m = mats.plain('petal_fall', .74, .40, .40, .8)
+    for _ in range(n):
+        q, w = r * rng.uniform(0, 1) ** .62, rng.uniform(0, 6.283); x, y = q * math.cos(w), q * math.sin(w); a = rng.uniform(0, 6.283); L, W = rng.uniform(.017, .027), rng.uniform(.013, .020); c, s = math.cos(a), math.sin(a); z = [rng.uniform(.000, .004)] + [rng.uniform(.002, .010) for _ in range(4)]
+        b.add([(x + u * c - v * s, y + u * s + v * c, h) for (u, v), h in zip(((-L * .5, 0), (0, -W * .5), (L * .5, -W * .16), (L * .5, W * .16), (0, W * .5)), z)], [[0, 1, 2, 3, 4]], m, rng.uniform(0, 1))
+    return b
 def lay(F, plants_, quat, frame, floor_free):
     """{prototype: [(x, y, z, quaternion, scale)]}. F: heights of the baked floors. plants_: (x, y, r) of what grows there already. floor_free: roads, as (x, y) -> distance."""
     rng = np.random.default_rng(1791); out = {}; R = list(ROCKS); K = KDTree(len(plants_)); [K.insert((*q[:2], 0), i) for i, q in enumerate(plants_)]; K.balance(); near = lambda x, y, r: any(d < r for _, i, d in K.find_range((x, y, 0), r) if plants_[i, 2] > .4)
     put = lambda k, *a: out.setdefault(k, []).append(a); up = V(0, 0, 1)
     def deck(x, y, r):   # a bridge, a gallery or a terrace above
-        a = np.linspace(0, 6.283, 9)[:-1]; P = [(x, y)] + [(x + e * r * math.cos(t), y + e * r * math.sin(t)) for t in a for e in (.5, 1.)]; z = np.array([F(*p) for p in P]); s = np.array([Y.H(*p) for p in P]); return bool((z > np.maximum(s, 0) + .16).any())
+        a = np.linspace(0, 6.283, 9)[:-1]; P = [(x, y)] + [(x + e * r * math.cos(t), y + e * r * math.sin(t)) for t in a for e in (.5, 1.)]; z = np.array([F(*p) for p in P]); s = Y.height(*np.array(P).T); return bool((z > np.maximum(s, 0) + .16).any())
     def court(x, y): return np.min([Y.rect(x, y, k) for k in G.FOOT], 0)
     wave = lambda x, y: .5 * np.sin(x * .21 + 1.3 * np.sin(y * .13)) + .5 * np.sin(y * .24 + 1.1 * np.sin(x * .17 + 2)) + .35 * np.sin(x * .61 + y * .47)
     # ---- 驳岸: points on the line where water meets land
@@ -154,6 +161,14 @@ def lay(F, plants_, quat, frame, floor_free):
     x, y = ox + rng.uniform(-17, 17, 5000), oy + rng.uniform(-17, 17, 5000); d = G.water(x, y); k = (d < -1.6) & (d > -9) & (np.sin(x * .8 + 2 * np.sin(y * .5)) * np.sin(y * .7 + 1) > .25) & (Y.rect(x, y, 'zhuijin') > -.5); n = 0
     for a, b in zip(x[k][:420], y[k][:420]):
         if not deck(a, b, .3): n += 1; put('lotus_leaf_%d' % (100 + n % 6), a, b, .012, quat(frame(unit(V(*rng.normal(0, 1, 2), 0)), up)), rng.uniform(.28, .5))
+    # ---- 落英: 「樹頭上桃花吹下一大半來，落的滿身滿書滿地皆是」 round the peach trees of 沁芳閘, and fewer under those along the banks
+    A = np.concatenate([np.stack([p[0] + 3.5 * p[2] * q * np.cos(w_), p[1] + 3.5 * p[2] * q * np.sin(w_)], 1) for p, n in [(p, 34) for p in zha.PEACH] + [((*p, .75), 9) for p in T] + [((*zha.MOUND, .55), 7)] for q, w_ in [(np.sqrt(rng.uniform(0, 1, n)), rng.uniform(0, 6.283, n))]]); a, b = A.T; e = .3; g_ = Y.height(a, b); up_ = np.stack([(Y.height(a - e, b) - Y.height(a + e, b)) / 2 / e, (Y.height(a, b - e) - Y.height(a, b + e)) / 2 / e, 1 + 0 * a], 1)
+    ok = (np.abs(g_) > .12) & (np.hypot(a - zha.STONE[0], b - zha.STONE[1]) > 1.35) & (np.hypot((a - zha.MOUND[0]) / 1.15, b - zha.MOUND[1]) > 1.25)
+    for x_, y_, h, m in zip(a[ok], b[ok], g_[ok], up_[ok]): f_ = F(x_, y_); on = h > 0 and f_ == f_ and .025 < f_ - h < .3; put('落英%d' % rng.integers(2), x_, y_, .014 if h < 0 else f_ + .008 if on else h + .016, quat(frame(unit(V(*rng.normal(0, 1, 2), 0)), up if on or h < 0 else unit(m))), rng.uniform(.8, 1.25))
+    h = Y.H(*zha.STONE) + .418
+    for u, v, k_ in ((.55, .12, .55), (-.1, -.25, .5), (-.75, .15, .42)): c, s_ = math.cos(.35), math.sin(.35); put('落英1', zha.STONE[0] + u * c - v * s_, zha.STONE[1] + u * s_ + v * c, h, quat(frame(V(1, 0, 0), up)), k_)
+    a, b = zha.world(rng.uniform(-26, -3.4, 4000), rng.uniform(-7, 7, 4000)); k = np.flatnonzero((Y.height(a, b) < -.35) & (np.sin(a * .9 + 1.7 * np.sin(b * .8)) * np.sin(b * 1.1 + np.sin(a * .5)) > .25))[:95]   # 「那花瓣浮在水面，飄飄蕩蕩」
+    for n, i in enumerate(k): put('落英%d' % (n % 2), a[i], b[i], .014, quat(frame(unit(V(*rng.normal(0, 1, 2), 0)), up)), rng.uniform(.7, 1.3))
     for L in FENCE:
         for a, b in zip(L[:-1], L[1:]):
             a, b = V(*a), V(*b); n = round(float(np.linalg.norm(b - a)) / 1.2); t = (b - a) / np.linalg.norm(b - a); s = float(np.linalg.norm(b - a)) / n / 1.2
