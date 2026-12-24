@@ -1,8 +1,8 @@
-"""Plainer versions for shared plants that were baked with a single level of detail (lotus): fewer triangles over the same vertices, so nothing is baked again.
-Run: Blender -b --factory-startup -P film/web/lod.py     Prototypes that already have several levels are left alone."""
+"""Plainer versions for shared plants that were baked with a single level of detail (lotus) or without a distant one (grass): fewer triangles over the same vertices, so nothing is baked again.
+Run: Blender -b --factory-startup -P film/web/lod.py     Prototypes that already have the level are left alone."""
 import bpy, json, glob, os, re, numpy as np
 from mathutils import Vector; from mathutils.kdtree import KDTree
-D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../web/public/film/yuan/common/'); LEVELS = (.24, .075)
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../web/public/film/yuan/common/'); KINDS = (('lotus', 1, (.24, .075)), ('grass', 2, (.3,)))   # name, levels it was baked with, what to add: shares of the last of them
 DT = np.dtype([('p', '<u2', 4), ('u', '<f4', 2), ('n', 'i1', 4), ('c', 'u1', 4), ('l', 'u1', 4)])
 
 def thin(p, n, f, ratio):
@@ -17,11 +17,13 @@ def thin(p, n, f, ratio):
 
 for f in sorted(glob.glob(D + '*.json')):
     J = json.load(open(f))
-    if len(J.get('lods', [])) != 1 or not re.search('lotus', ' '.join(J['materials'])): continue
+    kind = next((q for q in KINDS if re.search(q[0], ' '.join(J['materials'])) and len(J.get('lods', [])) == q[1]), None)
+    if not kind: continue
     raw = bytearray(open(f[:-4] + 'bin', 'rb').read()); say = []; raw.extend(b'\0' * (-len(raw) % 4))
-    for l, r in enumerate(LEVELS, 1):
+    base = J['lods'][-1]
+    for l, r in enumerate(kind[2], 1):
         L = []
-        for k, mat in J['lods'][0]:
+        for k, mat in base:
             m = J['meshes'][k]; v = np.frombuffer(bytes(raw[m['v'][0]:m['v'][0] + 28 * m['v'][1]]), DT); p = v['p'][:, :3] / 65535 * m['size'] + m['lo']; i = np.frombuffer(bytes(raw[m['i'][0]:m['i'][0] + 4 * m['i'][1]]), '<u4').reshape(-1, 3); t = thin(p, v['n'][:, :3] / 127., i, r)
             if len(t): e = f'{k}_l{l}'; J['meshes'][e] = {**m, 'i': [len(raw), t.size]}; raw.extend(t.tobytes()); L.append([e, mat]); say.append(f'{mat} {len(i)}->{len(t)}')
         J['lods'].append(L)

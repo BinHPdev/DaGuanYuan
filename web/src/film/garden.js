@@ -6,7 +6,8 @@ import { baked, dome, setHaze } from './look.js';
 import { pool } from './water.js';
 import { unpack, SWAY, LOD, hit } from './scene.js';
 
-const IN = 30, OUT = 62, STEP = 9, HALF = 58, FAR = 42, get = async (u, k) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r[k](); };
+const IN = 30, OUT = 62, STEP = 9, HALF = 58, FAR = 42, PLAIN = [[/grass/, 17]],  // metres to the plainest version; blossom changed nearer than FAR looks dark
+   get = async (u, k) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r[k](); };
 
 export async function loadGarden(base, renderer, progress, start) {
   const I = await get(base + 'index.json', 'json'), scene = new THREE.Scene(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()); setHaze(I.haze);
@@ -44,7 +45,7 @@ export async function loadGarden(base, renderer, progress, start) {
   // ---------- plants: one set of instance buffers for the whole garden ----------
   const groups = new Map(), small = [], plain = [], M = new THREE.Matrix4(), q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), wide = new Set(I.trees.map((t) => t.p));
   const group = (p) => { if (!groups.has(p)) groups.set(p, (async () => {
-    const [J, bin] = await Promise.all([get(`${base}common/${p}.json`, 'json'), get(`${base}common/${p}.bin`, 'arrayBuffer')]), all = J.lods.flat().map((x) => x[1]).join(), tree = J.far > 1000, count = tree ? (I.trees.find((t) => t.p === p)?.n || 4000) : 7000, first = hit(LOD, all, 14), cuts = J.lods.length > 2 ? [first, FAR] : J.lods.length > 1 ? [first] : [];
+    const [J, bin] = await Promise.all([get(`${base}common/${p}.json`, 'json'), get(`${base}common/${p}.bin`, 'arrayBuffer')]), all = J.lods.flat().map((x) => x[1]).join(), tree = J.far > 1000, count = tree ? (I.trees.find((t) => t.p === p)?.n || 4000) : 7000, first = hit(LOD, all, 14), cuts = J.lods.length > 2 ? [first, hit(PLAIN, all, FAR)] : J.lods.length > 1 ? [first] : [];
     const lods = await Promise.all(J.lods.map((parts) => Promise.all(parts.map(async ([k, mn]) => {
       const g = unpack(J, bin, k), h = J.meshes[k].lo[1] + J.meshes[k].size[1], big = /island|willow|bark|searsia|bamboo|haitang|xinghua|hongmei|tree_leaf/.test(mn), m = J.materials[mn], low = /grass|weed|fern/.test(mn);
       const o = new THREE.InstancedMesh(g, await material(m, 'common/', { sway: m.leaf ? hit(SWAY, mn, 0) : 0, bend: m.leaf ? (big ? .55 : low ? .75 : 0) : 0, height: low ? -2 : h }), count);
