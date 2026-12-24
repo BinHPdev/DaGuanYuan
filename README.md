@@ -10,6 +10,8 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ![凹晶溪館与紫菱洲，前后对照](docs/r13/aojing-zhuijin.jpg)
 
+![稻香村东路，前后对照](docs/r13/shanlu.jpg)
+
 正门换成白石御路并清掉杂草，「曲徑通幽」重做成可以穿行的太湖石山；各院配上门楼与花街铺地，池岸叠石、桃柳相间；嘉蔭堂月台、凸碧平台、凹晶临水平台按第七十五、七十六回中秋的写法布置。逐项记录见 [docs/r13/PLAN.md](docs/r13/PLAN.md)。
 
 改了某一处而相邻的格子没有重烘时，用 `film/web/walk_only.py -- <格> near=<地点>` 重算那里的行走高度（一两分钟），再跑 `yuan_index.py`。

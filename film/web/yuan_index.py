@@ -54,6 +54,8 @@ def boulders(t):
                 h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[Y.rect(a[:, 0], -a[:, 2], 'daoxiang') > 0]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
             if e['p'] in MOSS:
                 h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[inside(a)]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
+            if e['p'] in SHRUB:   # nor a shrub on a landing
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[np.min([np.hypot(a[:, 0] - q[0], a[:, 2] + q[1]) for q in Y.landings()], 0) > 3.5]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
             if e['m'][1]: L.append(e)
     if n: J['instances'] = L; open(f'{OUT}/{t}/scene.json.new', 'w').write(json.dumps(J, ensure_ascii=False, separators=(',', ':'))); os.replace(f'{OUT}/{t}/scene.json.new', f'{OUT}/{t}/scene.json')
     return n

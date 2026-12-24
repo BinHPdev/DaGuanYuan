@@ -142,11 +142,15 @@ def soil(x, y, st=.4):
     """Top of the ground as it is meshed (a 0.4 m lattice), whichever way its squares are split."""
     u, v = (np.asarray(x, float) + 224) / st, (np.asarray(y, float) + 194) / st; i, j = np.floor(u), np.floor(v); u, v = u - i, v - j; a, b, c, d = (height((i + p) * st - 224, (j + q) * st - 194) for p, q in ((0, 0), (1, 0), (0, 1), (1, 1)))
     return np.maximum(np.where(u > v, a + u * (b - a) + v * (d - b), a + v * (c - a) + u * (d - c)), np.where(u + v < 1, a + u * (b - a) + v * (c - a), d + (1 - u) * (c - d) + (1 - v) * (b - d)))
-def roads(c, inside, rng):
-    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []; PATHS = ROADS + LINKS
-    for i, P in enumerate(PATHS):  # round paved landings where roads meet
+def landings():
+    """Where roads meet: the middles of the round paved landings, 2.6 m in radius."""
+    A = ROADS + LINKS; hub = []
+    for i, P in enumerate(A):
         for e in (P[0], P[-1]):
-            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(PATHS) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(A) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+    return hub
+def roads(c, inside, rng):
+    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = landings(); PATHS = ROADS + LINKS
     for h in hub:
         if not inside(*h) or float(G.water(*h)) < 1.6: continue
         a = np.linspace(0, 2 * math.pi, 33); q = h + np.linspace(0, 2.6, 11)[:, None, None] * np.stack([np.cos(a), np.sin(a)], 1); r.grid(np.dstack([q, soil(q[..., 0], q[..., 1]) + .095]), pv, .5, False)
@@ -236,15 +240,13 @@ def paved(x, y): u, v = G.local(x, y, PL['zhengdian']); return (np.abs(u) < 12.8
 def bushes(): from ..lib.plants import bush; hy = [bush('黃楊%d' % i, i + 9, .62, .72, leaves=3600, size=.052) for i in range(2)]; fl = [bush('杜鵑%d' % i, i + 1, .55, .75, mats.dujuan(), 130) for i in range(2)]; return [hy[0], fl[0], hy[1], hy[0], fl[1], hy[1]]   # garden shrubs, clipped and in flower
 def edging(b, rng):
     """書帶草 along both sides of every road inside the box b: x, y. Leaves out crossings, landings, bridges, courts and flagged ground."""
-    A = ROADS + LINKS; hub = []; out = []
-    for i, P in enumerate(A):
-        for e in (P[0], P[-1]):
-            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(A) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+    A = ROADS + LINKS; hub = landings(); out = []
     for P in A:
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)   # the line the paving takes
         u = np.arange(0, s[-1], .21); q = np.stack([np.interp(u, t, Q[:, i]) for i in (0, 1)], 1); d = unit(np.gradient(q, axis=0)); n = np.stack([-d[:, 1], d[:, 0]], 1)
         for e in (-1, 1): out += [q + n * e * (1.47 + .19 * r) + rng.normal(0, .035, q.shape) for r in range(2)]
+    for h in hub: a = np.arange(0, 6.28, .07); out += [h + (2.93 + .19 * r) * np.stack([np.cos(a), np.sin(a)], 1) + rng.normal(0, .035, (len(a), 2)) for r in range(2)]   # and round the landings
     q = np.concatenate(out); q = q[(q[:, 0] >= b[0]) & (q[:, 0] < b[1]) & (q[:, 1] >= b[2]) & (q[:, 1] < b[3])]; x, y = q.T; ok = (G.water(x, y) > .4) & ~paved(x, y) & (hollow(x, y) > .2)
     for P in A: ok &= G.seg(x, y, P) > 1.36
     for h in hub: ok &= np.hypot(x - h[0], y - h[1]) > 2.75

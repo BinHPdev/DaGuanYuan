@@ -28,6 +28,10 @@ def roundel(near=True):
     b.grid(ring([(1.70, -.05), (1.70, .003), (1.46, .003)]), plate('mortar') if near else mats.pebble(), .55, False, True)
     if near: [pack(b, [((1.505 + .062 * j) * math.cos(u), (1.505 + .062 * j) * math.sin(u)) for u in (np.arange(n) + .5 * (j % 2)) / n * 2 * math.pi], rng) for j, n in ((0, 168), (1, 175), (2, 182))]
     return b
+RIM, NRIM = 2.67, 28   # the landings are discs of 2.6 m
+def rim():
+    """圓緣石: one of the cut kerb stones round a landing where roads meet; its circle's centre lies on +y."""
+    b = Builder('k'); t = np.linspace(-1, 1, 5) * (math.pi / NRIM - .0012); b.grid(np.stack([np.stack([r * np.sin(t), RIM - r * np.cos(t), 0 * t + z], 1) for r, z in ((RIM + .09, -.16), (RIM + .09, .052), (RIM + .076, .066), (RIM - .076, .066), (RIM - .09, .052), (RIM - .09, -.06))]), mats.stone('grey'), .5, False, True); return b
 def bench():
     """石凳: a slab on two scrolled feet."""
     b = Builder('b'); st = mats.stone('white'); b.box((0, 0, .425), (1.36, .40, .09), st, tint=.6, bevel=.02); b.box((0, 0, .365), (1.22, .32, .04), st, tint=.5, bevel=.01)
@@ -38,7 +42,7 @@ def lamp():
     b = Builder('l'); st = mats.stone('white'); sq = lambda z, w, h, t=.5, bv=.012: b.box((0, 0, z + h / 2), (w, w, h), st, tint=t, bevel=bv); sq(-.06, .50, .18, .45, .02); sq(.12, .38, .07); b.lathe((0, 0, .19), [(.15, 0), (.155, .03), (.105, .08), (.095, .30), (.105, .42), (.155, .47), (.16, .50)], st, 8, .55, smooth=False); sq(.69, .42, .06, .6); sq(.75, .34, .03)
     [b.box((x * .125, y * .125, .92), (.055, .055, .28), st, tint=.55, bevel=.006) for x in (-1, 1) for y in (-1, 1)]; [b.box((x * .125, y * .125, .92), (.20 if y else .012, .012 if y else .20, .25), plate('lamp_paper')) for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1))]; sq(1.06, .33, .04)
     sq(1.095, .56, .035, .35, .008); P = [[(x * w, y * w, z) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))] for w, z in ((.262, 1.128), (.17, 1.185), (.095, 1.255), (.05, 1.31))]; [b.grid(np.array([[r[i], r[i + 1]] for r in P]), mats.stone('grey'), .4, False, True) for i in range(4)]; b.lathe((0, 0, 1.30), [(.06, 0), (.035, .02), (.05, .05), (.058, .09), (.035, .14), (.001, .175)], st, 10); return b
-PROPS = dict(卵石邊=([strip(), strip(False)], 40), 花街心=([roundel(), roundel(False)], 60), 石凳=([bench()], 75), 石燈=([lamp()], 75), 竹籬=([shore.fence()], 95), 步石=([shore.step()], 60), 竹欄=([shore.rail()], 95))
+PROPS = dict(卵石邊=([strip(), strip(False)], 40), 花街心=([roundel(), roundel(False)], 60), 石凳=([bench()], 75), 石燈=([lamp()], 75), 竹籬=([shore.fence()], 95), 步石=([shore.step()], 60), 竹欄=([shore.rail()], 95), 圓緣石=([rim()], 95))
 
 def outward(me, flat):
     """The page draws only the outer side of a face: turn them all that way. flat: things that lie on the ground and are only seen from above."""
@@ -73,6 +77,10 @@ class Floor:
         c = self.cell(x, y)
         if not c or not (0 <= c[1] < self.a[c[0]].shape[0] and 0 <= c[2] < self.a[c[0]].shape[1]): return math.nan
         v = self.a[c[0]][c[1], c[2]] / 1000 - 10; return v if v > -5 else math.nan
+    def lift(self, x, y, r):
+        """The floor of a landing: never below its paving."""
+        for t in {self.cell(x + a, y + b)[0] for a in (-r, r) for b in (-r, r)}:
+            w, a = self.w[t], self.a[t]; j, i = np.mgrid[:w['ny'], :w['nx']]; u, v = w['x0'] + (i + .5) * w['g'], w['y0'] + (j + .5) * w['g']; k = (np.hypot(u - x, v - y) < r) & (a > 0); z = np.round((Y.soil(u[k], v[k]) + 10.095) * 1000).astype(a.dtype); a[k] = np.where((z > a[k]) & (z < a[k] + 160), z, a[k])
     def take(self, x, y, a, hx, hy):
         for u in np.arange(-hx, hx + .01, .07):
             for v in np.arange(-hy, hy + .01, .07):
@@ -93,11 +101,10 @@ def frame(d, n): n = unit(n); d = unit(d - n * (d @ n)); return np.stack([d, np.
 def lay(F, plants_):
     """Where everything goes: {name: [(x, y, z, quaternion)]}. plants_: (x, y, r) of the trees and shrubs that stand there."""
     from mathutils.kdtree import KDTree
-    A = Y.ROADS + Y.LINKS; out = {k: [] for k in PROPS}; hub = []; K = KDTree(len(plants_)); [K.insert((*q[:2], 0), i) for i, q in enumerate(plants_)]; K.balance()
-    for i, P in enumerate(A):
-        for e in (P[0], P[-1]):
-            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(A) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+    A = Y.ROADS + Y.LINKS; out = {k: [] for k in PROPS}; hub = Y.landings(); K = KDTree(len(plants_)); [K.insert((*q[:2], 0), i) for i, q in enumerate(plants_)]; K.balance()
     court = lambda x, y, m: any(float(Y.rect(x, y, k)) < m for k in G.FOOT) or bool(Y.paved(x, y)) or bool(Y.alley(x, y)); wet = lambda x, y: float(G.water(x, y))
+    for h in hub:   # a landing that straddles two tiles is known to the walking grid of one only
+        if wet(*h) >= 1.6: F.lift(*h, 2.55)
     free = lambda x, y, m, r: wet(x, y) > m and not court(x, y, 1.2) and float(Y.hollow(x, y)) > .6 and min(float(G.seg(x, y, P)) for P in A) > 1.85 and all(math.hypot(*(np.array((x, y)) - h)) > 2.75 for h in hub) and all(d > plants_[i, 2] + r for _, i, d in K.find_range((x, y, 0), 3.5)) and all(math.hypot(o[0] - x, o[1] - y) > 6 for k in ('石凳', '石燈') for o in out[k])
     def stand(name, x, y, d, hx, hy):
         z = [F(x + u * d[0] - v * d[1], y + u * d[1] + v * d[0]) for u in (-hx, 0, hx) for v in (-hy, 0, hy)]
@@ -110,15 +117,20 @@ def lay(F, plants_):
         M = np.column_stack([Q - h, np.ones(len(Q))]); c = np.linalg.lstsq(M, z, rcond=None)[0]; e = z - M @ c
         if np.abs(e).max() > .09 or np.hypot(*c[:2]) > .2: continue
         out['花街心'].append((*h, c[2] + max(0, np.percentile(e, 95)) + .004, quat(frame(V(1, 0, c[0]), V(-c[0], -c[1], 1)))))
+    for h in hub:   # a kerb closes the landing wherever no road leaves it
+        if wet(*h) < 1.6: continue
+        u = np.arange(2 * NRIM) * math.pi / NRIM; p = h + RIM * np.stack([np.cos(u), np.sin(u)], 1); z = Y.soil(*p.T) + .095; ok = (G.water(*p.T) > -.8) & (np.min([G.seg(*p.T, P) for P in A], 0) > 1.28) & np.array([not court(*q, .2) for q in p]); ok = [ok[i - 1] and ok[i] and ok[i + 1 - 2 * NRIM] for i in range(0, 2 * NRIM, 2)]
+        for i in range(NRIM):
+            if ok[i] and (ok[i - 1] or ok[i + 1 - NRIM]): k = 2 * i; a, c = p[k - 1], p[k + 1]; za, zc = z[k - 1], z[k + 1]; out['圓緣石'].append((*p[k], max(z[k], (za + zc) / 2), quat(frame(V(*(c - a), zc - za), V(0, 0, 1)))))
     n = 0
     for pi, P in enumerate(A):
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)   # the line the paving takes
         for e in (-1, 1):
-            nq = unit(np.gradient(Q, axis=0)); C = Q + e * .99 * np.stack([-nq[:, 1], nq[:, 0]], 1); u = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]); m = max(1, round(u[-1] / .6)); E = np.stack([np.interp(np.linspace(0, u[-1], m + 1), u, C[:, i]) for i in (0, 1)], 1); z = np.array([F(*q) for q in E])
-            for a, b, za, zb in zip(E[:-1], E[1:], z[:-1], z[1:]):
+            nq = unit(np.gradient(Q, axis=0)); C = Q + e * .99 * np.stack([-nq[:, 1], nq[:, 0]], 1); u = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]); m = max(1, round(u[-1] / .6)); E = np.stack([np.interp(np.linspace(0, u[-1], m + 1), u, C[:, i]) for i in (0, 1)], 1); z = np.array([F(*q) for q in E]); so = Y.soil(*((E[:-1] + E[1:]) / 2).T)
+            for a, b, za, zb, zs in zip(E[:-1], E[1:], z[:-1], z[1:], so):
                 c = (a + b) / 2; zc = F(*c); L = np.linalg.norm(b - a)
-                if np.isnan([za, zb, zc]).any() or not .035 < zc - float(Y.soil(*c)) < .17 or abs(zb - za) > .13 or abs(zc - (za + zb) / 2) > .02 or wet(*c) < 1.5 or court(*c, .15) or any(float(G.seg(*c, q)) < 1.25 for j, q in enumerate(A) if j != pi) or any(np.hypot(*(c - h)) < 2.5 for h in hub): continue
+                if np.isnan([za, zb, zc]).any() or not .035 < zc - zs < .17 or abs(zb - za) > .13 or abs(zc - (za + zb) / 2) > .02 or wet(*c) < 1.5 or court(*c, .15) or any(float(G.seg(*c, q)) < 1.25 for j, q in enumerate(A) if j != pi) or any(np.hypot(*(c - h)) < 2.5 for h in hub): continue
                 d = V(*(b - a), zb - za); w = np.array([-d[1], d[0]]) / L; zl, zr = F(*(c + w * .10)), F(*(c - w * .10)); cr = 0. if np.isnan([zl, zr]).any() or abs(zl - zr) > .04 else (zl - zr) / .20; out['卵石邊'].append((*c, max(zc, (za + zb) / 2) + .003, quat(frame(d, np.cross(unit(d), V(*w, cr))))))
         for g in np.arange(9, s[-1] - 6, 17):   # by turns a bench and a lamp, on alternate sides
             what, r, hx, hy = (('石凳', .75, .70, .22), ('石燈', .35, .26, .26))[n % 2]; ok = False
