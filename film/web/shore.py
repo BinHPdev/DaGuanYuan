@@ -68,6 +68,10 @@ def reeds(out, key):
             for k, m in L:
                 v = J['meshes'][k]['v']; a = np.frombuffer(b, 'u1', v[1] * 28, v[0]).reshape(-1, 28); c = a[:, 20:23] / 255.; y = np.frombuffer(a[:, 2:4].tobytes(), '<u2') / 65535; g = (c @ np.array([.3, .59, .11]))[:, None]
                 c = g * np.array([.80, 1.06, .46]) * (.62 + .30 * y[:, None]) if m == 'reed_leaf' else g * np.array([1.0, .93, .78]); a = a.copy(); a[:, 20:23] = np.clip(c * 255, 0, 255); b[v[0]:v[0] + v[1] * 28] = a.tobytes()
+        open(t + '.bin', 'wb').write(b); json.dump(J, open(t + '.json', 'w'), separators=(',', ':')); t = f'{out}/common/{key("蓼花%d" % i)}'
+        for L in J['lods']:   # 蓼花: the same stems with rose-red spikes
+            for k, m in L:
+                if m == 'plume': v = J['meshes'][k]['v']; a = np.frombuffer(b, 'u1', v[1] * 28, v[0]).reshape(-1, 28).copy(); g = a[:, 20:23].mean(1, keepdims=True) / 255; a[:, 20:23] = np.clip(g * np.array([1.12, .47, .55]) * 255, 0, 255); b[v[0]:v[0] + v[1] * 28] = a.tobytes()
         open(t + '.bin', 'wb').write(b); json.dump(J, open(t + '.json', 'w'), separators=(',', ':'))
 def step():
     """步石: a flat slab let into the lawn."""
@@ -77,6 +81,10 @@ def fence():
     b = Builder('f'); m = mats.plain('cane_old', *RGB['cane_old'], .7); [b.tube([(x, 0, -.25), (x, 0, 1.14)], .032, m, 7, .6) for x in (-.6, .6)]; [b.tube([(-.62, y, z), (.62, y, z)], .018, m, 6, .5) for z in (.22, .96) for y in (-.03, .03)]
     for i in range(8): x = -.6 + .15 * i; [b.tube([(min(max(x + o, -.6), .6), e * .012, z0) for o, z0 in ((0, .04), (s * .45, 1.06))], .011, m, 5, .45 + .05 * (i % 4)) for e, s in ((1, 1), (-1, -1)) if -.62 < x + s * .45 < .62]
     return b
+def rail():
+    """竹欄: 1.5 m of low bamboo railing for the edge of the pond."""
+    b = Builder('r'); m = mats.plain('cane_old', *RGB['cane_old'], .7); [b.tube([(x, 0, -.5), (x, 0, .86)], .038, m, 8, .55) for x in (-.75, .75)]; [b.tube([(-.78, 0, z), (.78, 0, z)], r, m, 7, t) for z, r, t in ((.80, .030, .6), (.62, .018, .45), (.16, .022, .5))]
+    [b.tube([(x, 0, .16), (x, 0, .62)], .014, m, 6, .4 + .2 * (i % 2)) for i, x in enumerate(np.linspace(-.6, .6, 7))]; return b
 RGB = dict(cane_old=(.30, .235, .12))
 FENCE = (((-7.6, 4.0), (-7.6, -5.0), (-1.3, -5.0)), ((1.3, -5.0), (6.6, -5.0), (6.6, -1.4)))   # round the yard of 蘆雪庵, open at the gate
 
@@ -125,6 +133,27 @@ def lay(F, plants_, quat, frame, floor_free):
         c = int(a // .7), int(b // .7)
         if m >= 900 or any((a - p) ** 2 + (b - o) ** 2 < .42 for i in (-1, 0, 1) for j in (-1, 0, 1) for p, o in C.get((c[0] + i, c[1] + j), ())) or deck(a, b, .7): continue
         C.setdefault(c, []).append((a, b)); m += 1; low = .34 + .5 * min(1., max(0., (floor_free(np.array([a]), np.array([b]))[0] - 1.9) / 3.5)); put('青葦%d' % (m % 2), a, b, Y.H(a, b) - .03, quat(frame(unit(V(*rng.normal(0, 1, 2), 0)), up)), low * rng.uniform(.85, 1.15))   # low by the road, tall behind
+    # ---- 凹晶: 「就是池沿，沿上一帶竹欄相接，直通著那邊藕香榭的路徑」
+    q = G.PL['aojing']; n = 0
+    for e in (-1, 1):
+        a = q['rot'] or 0.; u, v = e * 6.1, -3.4; p = V(q['x'] + u * math.cos(a) - v * math.sin(a), -q['z'] + u * math.sin(a) + v * math.cos(a)); last = None; gap, got = 0, False
+        for _ in range(60): g = grad(p[:1], p[1:])[0]; p = p + g * (1.15 - float(G.water(*p))) * .6
+        for _ in range(16):
+            g = grad(p[:1], p[1:])[0]; t = np.array([-g[1], g[0]]); t = t * (np.sign(t @ np.array([math.cos(a), math.sin(a)])) or 1) * e if last is None else t * np.sign(t @ last); o = p + t * 1.5; go = grad(o[:1], o[1:])[0]; o = o + go * (1.15 - float(G.water(*o))) * .8; d = o - p; last = t; c = (p + o) / 2; L = float(np.linalg.norm(d)); p = o; h = [Y.H(*(c + d * f)) for f in (-.5, .5)]
+            if floor_free(c[:1], c[1:])[0] < 1.95 or deck(*c, .5) or court(*c) < .3 or near(*c, .5):
+                gap += 1
+                if gap > 2 and got: break
+                continue
+            gap, got = 0, True
+            put('竹欄', *c, sum(h) / 2, quat(frame(V(*d, h[1] - h[0]), up)), L / 1.5); F.take(*c, math.atan2(d[1], d[0]), L / 2, .06); n += 1
+    print('竹欄', n)
+    # ---- 紫菱洲: 「岸上的蓼花葦葉，池內的翠荇香菱」
+    q = G.PL['zhuijin']; ox, oy = q['x'], -q['z']; x, y = ox + rng.uniform(-21, 21, 9000), oy + rng.uniform(-21, 21, 9000); d = G.water(x, y); k = (d > -1.1) & (d < 2.2) & (floor_free(x, y) > 2.1) & (Y.rect(x, y, 'zhuijin') > .4) & (np.hypot(x - ox, y - oy) < 21) & (np.sin(x * .5 + 1) * np.sin(y * .43) > -.25); C = []
+    for a, b in zip(x[k], y[k]):
+        if len(C) < 230 and all((a - p) ** 2 + (b - o) ** 2 > .5 for p, o in C) and not deck(a, b, .5): C.append((a, b)); red = math.sin(a * .7 + b * .5) > -.1; put(('蓼花%d' if red else '青葦%d') % (len(C) % 2), a, b, Y.H(a, b) - .03, quat(frame(unit(V(*rng.normal(0, 1, 2), 0)), up)), rng.uniform(.30, .46) if red else rng.uniform(.45, .7))
+    x, y = ox + rng.uniform(-17, 17, 5000), oy + rng.uniform(-17, 17, 5000); d = G.water(x, y); k = (d < -1.6) & (d > -9) & (np.sin(x * .8 + 2 * np.sin(y * .5)) * np.sin(y * .7 + 1) > .25) & (Y.rect(x, y, 'zhuijin') > -.5); n = 0
+    for a, b in zip(x[k][:420], y[k][:420]):
+        if not deck(a, b, .3): n += 1; put('lotus_leaf_%d' % (100 + n % 6), a, b, .012, quat(frame(unit(V(*rng.normal(0, 1, 2), 0)), up)), rng.uniform(.28, .5))
     for L in FENCE:
         for a, b in zip(L[:-1], L[1:]):
             a, b = V(*a), V(*b); n = round(float(np.linalg.norm(b - a)) / 1.2); t = (b - a) / np.linalg.norm(b - a); s = float(np.linalg.norm(b - a)) / n / 1.2

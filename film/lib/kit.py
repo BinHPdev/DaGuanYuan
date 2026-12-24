@@ -111,14 +111,14 @@ def gallery(coll, p, q, z, rng, w=1.9, H=2.75, kind='green', sides=(1, 1), lean=
     R = lambda x, y: (loc[0] + x * math.cos(rot) - y * math.sin(rot), loc[1] + x * math.sin(rot) + y * math.cos(rot), top - .66)
     for k in range(cages): i = k % n; cage(coll, R((X[i] + X[i + 1]) / 2, -w / 2 if sides[1] else w / 2), k, 1.15)
 
-def hall(coll, X, y0, y1, y2, F0, H, rng, kind='red', leaf='red', pattern='flower', style='hipgable', rise=2.6, door=(None,), over=1.3, plaq=None, glass='warm', seats=True, front=.62, room=None):
+def hall(coll, X, y0, y1, y2, F0, H, rng, kind='red', leaf='red', pattern='flower', style='hipgable', rise=2.6, door=(None,), over=1.3, plaq=None, glass='warm', seats=True, front=.62, room=None, steps=True):
     """厅堂 facing -y: columns at X, porch y0..y1, window wall at y1, back wall at y2, floor F0, column height H."""
     from ..world import shinei
     room = room or (plaq if plaq in shinei.ROOMS else None); b = Builder('厅堂'); X = list(X); top = F0 + H; x0, x1 = X[0], X[-1]; W = x1 - x0; w = mats.stone('white' if kind == 'red' else 'grey'); cy = (y0 + y2) / 2
     b.box(((x0 + x1) / 2, cy, F0 / 2 - .3), (W + 1.5, y2 - y0 + 1.2, F0 + .55), mats.brick()); n = max(3, int(W / 1.4)); ew = (W + 1.6) / n
     for i in range(n): b.box((x0 - .8 + ew * (i + .5), y0 - .42, F0 - .07), (ew - .008, front, .15), w, tint=rng.uniform(), bevel=.014)
     b.box(((x0 + x1) / 2, cy + .1, F0 - .01), (W + 1.4, y2 - y0 + .8, .04), mats.paving()); mid = len(X) // 2; dx = (X[mid - 1], X[mid]) if len(X) % 2 == 0 else (X[mid] - 1.2, X[mid] + 1.2)
-    k = max(2, round(F0 / .15)); arch.stairs(b, dx[0] + .3, dx[1] - .3, y0 - .73 - .33 * k, .33, 0, F0 - .02, k, w, 1, .28)
+    k = max(2, round(F0 / .15)); steps and arch.stairs(b, dx[0] + .3, dx[1] - .3, y0 - .73 - .33 * k, .33, 0, F0 - .02, k, w, 1, .28)
     for x in X: arch.column(b, x, y0, F0, top, .135, kind, 'white' if kind == 'red' else 'grey'); arch.column(b, x, y1, F0, top + .4, .135, kind, 'grey')
     for i in range(len(X) - 1):
         a, c = X[i], X[i + 1]; frieze(b, (a, y0), (c, y0), top); b.beam((a, y1, top + .30), (c, y1, top + .30), .16, .36, mats.lacquer('dark')); isd = a >= dx[0] - .01 and c <= dx[1] + .01

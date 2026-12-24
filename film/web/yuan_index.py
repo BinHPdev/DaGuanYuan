@@ -50,6 +50,8 @@ def boulders(t):
     for e in J['instances']: n += e['p'] in green; e['p'] = green.get(e['p'], e['p'])
     with open(f, 'r+b') as h:
         for e in J['instances']:
+            if e['p'] in FERN and t in ('y11', 'y12', 'y01', 'y02'):   # no ferns before the farm gate
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[Y.rect(a[:, 0], -a[:, 2], 'daoxiang') > 0]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
             if e['p'] in MOSS:
                 h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[inside(a)]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
             if e['m'][1]: L.append(e)
