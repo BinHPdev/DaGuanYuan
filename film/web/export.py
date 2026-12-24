@@ -303,7 +303,7 @@ def patch(m, flat=False):
     me = bpy.data.meshes.new('p'); P = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)] if flat else [(0, 0, 0), (2, 0, 0), (2, 0, 2), (0, 0, 2)]; me.from_pydata(P, [], [(0, 1, 2, 3)]); me.uv_layers.new(name='u').uv.foreach_set('vector', np.array([0, 0, 1, 0, 1, 1, 0, 1], 'f4')); me.materials.append(m); [me.attributes.new(a, 'FLOAT', 'POINT').data.foreach_set('value', [v] * 4) for a, v in (('tint', .5), ('patch', 1.))]; o = mesh_ob('p', me); o.location = (200, 200, 5); r = {}
     for key, kind, ps in (('alb', 'DIFFUSE', {'COLOR'}), ('nor', 'NORMAL', None)):
         im = bpy.data.images.new('p_' + key, 1024, 1024, float_buffer=True); im.colorspace_settings.name = 'Non-Color'; t = m.node_tree; n = t.nodes.get('BAKE') or t.nodes.new('ShaderNodeTexImage'); n.name = 'BAKE'; n.image = im; [setattr(x, 'select', False) for x in t.nodes]; n.select = True; t.nodes.active = n; bake(o, kind, 4, 'IMAGE_TEXTURES', ps); r[key] = pix(im)[..., :3].copy(); bpy.data.images.remove(im)
-    bpy.data.objects.remove(o); a = tileable(r['alb']); a = a / np.maximum(blur(a, 90), 1e-4); save(np.clip(a * .5, 0, 1), SHARE + m.name + '_d'); save(np.clip(tileable(r['nor']), 0, 1), SHARE + m.name + '_dn')
+    bpy.data.objects.remove(o); a = tileable(r['alb']); k = dict(taihu=1.9).get(m.name, 1.); a = a / np.maximum(blur(a, 90), 1e-4); save(np.clip(.5 + (a - 1) * .5 * k, .04, 1), SHARE + m.name + '_d'); q = (tileable(r['nor']) * 2 - 1) * [min(k, 1.5), min(k, 1.5), 1]; save(np.clip(q / np.maximum(np.linalg.norm(q, axis=2, keepdims=True), 1e-4) * .5 + .5, 0, 1), SHARE + m.name + '_dn')   # lake stone: creases read deeper
 if not FAST:
   for n in dict.fromkeys(vn):
     if not have(n + '_dn.webp'): patch(bpy.data.materials[n], n == 'huajie')
