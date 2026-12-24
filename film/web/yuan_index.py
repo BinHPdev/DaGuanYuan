@@ -16,19 +16,45 @@ n = 160; col, lig = np.full((NY * n, NX * n, 3), np.nan, 'f4'), np.full((NY * n,
 for t in tiles: i, j = int(t[1]), int(t[2]); s = np.s_[j * n:(j + 1) * n, i * n:(i + 1) * n]; col[s] = read(f'{OUT}/{t}/ground.webp', n); lig[s] = read(f'{OUT}/{t}/ground_l.webp', n)
 for a, f in ((col, 'land'), (lig, 'land_l')): m = np.isnan(a[..., 0]); a[m] = np.nanmean(a, (0, 1)); save(a, f)
 d = .3; dx, dy = round(NX * S / d), round(NY * S / d); X, Q = np.meshgrid(X0 + (np.arange(dx) + .5) * d, Y0 + (np.arange(dy) + .5) * d); z = np.where(G.water(X, Q) < 1, Y.height(X, Q), 1.); save(np.repeat(np.clip(-z / 2.2, 0, 1)[..., None], 3, 2), 'depth')
-# turf where people walk, thick beside the roads
+# weeds out, garden shrubs in: tiles baked before the change are put right in place, no plant needs a new bake for it
+import hashlib; from film.lib import plants
+key = lambda n: hashlib.md5(n.encode()).hexdigest()[:10]; keys = lambda mid, pat='.*': [key(o.data.name) for o in plants.scan(mid, pat)]; there = lambda K: [k for k in K if os.path.exists(f'{OUT}/common/{k}.json')]
+WEED = set(keys('weed_plant_02') + keys('grass_medium_01') + keys('grass_medium_02')); WILD = set(keys('searsia_lucida') + keys('shrub_02') + keys('shrub_03') + keys('shrub_04')); SHRUB = there([key(n) for n in ('黃楊0', '杜鵑0', '黃楊1', '黃楊0', '杜鵑1', '黃楊1')]); SEDGE = there([key('書帶草%d' % i) for i in range(3)]); assert len(SEDGE) == 3 and len(SHRUB) == 6, 'bake y30 first'
+FERN = set(keys('fern_02'))
+def inside(a): return np.any([Y.rect_yard(a[:, 0], -a[:, 2], k) for k in Y.YARD] + [Y.rect(a[:, 0], -a[:, 2], 'daoxiang') < 0], 0)   # within a court; everywhere else there is mown lawn
+def off_road(a): return np.min([G.seg(a[:, 0], -a[:, 2], P) for P in Y.ROADS + Y.LINKS], 0)
+def weed(t):
+    J = json.load(open(f'{OUT}/{t}/scene.json')); raw = open(f'{OUT}/{t}/scene.bin', 'rb').read(); E = {}; n = 0
+    if not any(e['p'] in WEED | WILD for e in J['instances']): return 0
+    for e in J['instances']:
+        a = np.frombuffer(raw, '<f4', e['m'][1] * 9, e['m'][0]).reshape(-1, 9).copy()
+        if e['p'] in WEED: n += len(a); rng = np.random.default_rng(len(a)); a = a[inside(a) & (rng.uniform(size=len(a)) < .45)]; a[:, 7] = rng.uniform(.75, 1.15, len(a)); [E.setdefault(SEDGE[i], []).append(a[i::3]) for i in range(3)]   # inside the courts: cushions of 書帶草 where the weeds stood
+        elif e['p'] in FERN and t != 'y30': rng = np.random.default_rng(len(a)); a = a[inside(a) | (off_road(a) > 6) & (rng.uniform(size=len(a)) < .35)]; E.setdefault(e['p'], []).append(a)   # none by the roads
+        elif e['p'] in WILD: n += len(a); a[:, 7] = np.clip(a[:, 7], .8, 1.25); h = (np.abs(a[:, 0] * 7 + a[:, 2] * 3)).astype(int) % 6; h[(Y.rect(a[:, 0], -a[:, 2], 'daoxiang') < 3) & np.isin(h, (1, 4))] = 0; [E.setdefault(SHRUB[i], []).append(a[h == i]) for i in range(6)]   # 稻香村 keeps plain green hedges
+        else: E.setdefault(e['p'], []).append(a)
+    B = bytearray(raw); L = []
+    for p, v in E.items():
+        a = np.concatenate(v)
+        if p in SEDGE or p in SHRUB:   # nothing on the roads
+            d = np.full(len(a), 99.); [np.minimum(d, G.seg(a[:, 0], -a[:, 2], P), out=d) for P in Y.ROADS + Y.LINKS]; a = a[d > (1.4 if p in SEDGE else 2.1)]
+        if len(a): L.append(dict(p=p, m=[len(B), len(a)])); B += a.astype('<f4').tobytes()
+    J['instances'] = L
+    for name, data in (('scene.bin', bytes(B)), ('scene.json', json.dumps(J, ensure_ascii=False, separators=(',', ':')).encode())): open(f'{OUT}/{t}/{name}.new', 'wb').write(data)
+    for name in ('scene.bin', 'scene.json'): os.replace(f'{OUT}/{t}/{name}.new', f'{OUT}/{t}/{name}')
+    return n
+print('weeded', {t: n for t in tiles if (n := weed(t))})
+# a short lawn, and 書帶草 edging every road
 def turf(t):
     b, rng = Y.box(t), np.random.default_rng(900 + Y.TILES.index(t)); x, y = rng.uniform(b[0], b[1], 70000), rng.uniform(b[2], b[3], 70000); r = np.full(len(x), 99.)
-    for P in Y.ROADS + list(G.PATHS): r = np.minimum(r, G.seg(x, y, P))
-    patchy = .75 + .45 * np.sin(x * .9 + 1.3 * np.sin(y * .6)) * np.sin(y * 1.1 + np.sin(x * .5)); ok = (r > 1.5) & (G.water(x, y) > .3) & (rng.uniform(size=len(x)) < np.clip(1.3 - r / 12, .12, .8) * patchy)
+    for P in Y.ROADS + Y.LINKS + list(G.PATHS): r = np.minimum(r, G.seg(x, y, P))
+    ok = (r > 1.75) & (G.water(x, y) > .3) & (rng.uniform(size=len(x)) < np.clip(1.25 - r / 11, .10, .85))
     for k in G.FOOT: ok &= Y.rect(x, y, k) > (.3 if k != 'zhengmen' else -99)
-    ok &= ~((np.abs(x) < 7.2) & (y > -178) & (y < -137)) & ~Y.paved(x, y) & (Y.hollow(x, y) > .2)
-    x, y = x[ok], y[ok]; z = Y.height(x, y); n = len(x); L = read(f'{OUT}/{t}/ground_l.webp', 256).mean(-1) ** 2 * 3 / sky0; g_ = np.clip(L[((y - b[2]) / 60 * 256).astype(int).clip(0, 255), ((x - b[0]) / 60 * 256).astype(int).clip(0, 255)], .25, 1.25); a = rng.uniform(0, 6.283, n); kind = rng.integers(0, len(GR), n)
-    q = np.stack([x, z - .015, -y, 0 * x, np.sin(a / 2), 0 * x, np.cos(a / 2), rng.uniform(.8, 1.9, n), g_], 1).astype('<f4'); B, E = bytearray(), []
-    for i, p in enumerate(GR): s = q[kind == i]; E.append(dict(p=p, off=len(B), n=len(s))); B += s.tobytes()
+    q = G.PL['zhengmen']; u, v = x - q['x'], y + q['z']; ok &= ~((np.abs(u) < 7.4) & (v > -31) & (v < 11)) & ~((np.abs(u) < 34) & (v > .2) & (v < 42)) & ~Y.paved(x, y) & (Y.hollow(x, y) > .2)
+    x, y = x[ok], y[ok]; n = len(x); ex, ey = Y.edging(b, rng); m = len(ex); x, y = np.concatenate([x, ex]), np.concatenate([y, ey]); z = Y.height(x, y); L = read(f'{OUT}/{t}/ground_l.webp', 256).mean(-1) ** 2 * 3 / sky0; g_ = np.clip(L[((y - b[2]) / 60 * 256).astype(int).clip(0, 255), ((x - b[0]) / 60 * 256).astype(int).clip(0, 255)], .25, 1.25); a = rng.uniform(0, 6.283, n + m); kind = np.concatenate([rng.integers(0, len(GR), n), len(GR) + rng.integers(0, 3, m)])
+    q = np.stack([x, z - .015, -y, 0 * x, np.sin(a / 2), 0 * x, np.cos(a / 2), np.concatenate([rng.uniform(.55, .95, n), rng.uniform(.8, 1.2, m)]), g_], 1).astype('<f4'); B, E = bytearray(), []
+    for i, p in enumerate(GR + SEDGE): s = q[kind == i]; E.append(dict(p=p, off=len(B), n=len(s))); B += s.tobytes()
     open(f'{OUT}/{t}/turf.bin', 'wb').write(B); return [e for e in E if e['n']]
-sky0 = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']; from film.lib import plants; import hashlib
-GR = [p for p in (hashlib.md5(o.data.name.encode()).hexdigest()[:10] for o in plants.scan('grass_medium_01', 'large|mid|tall') + plants.scan('grass_medium_02')) if os.path.exists(f'{OUT}/common/{p}.json')]; TURF = {t: turf(t) for t in tiles}; print('turf', len(GR), 'kinds', sum(e['n'] for v in TURF.values() for e in v))
+sky0 = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']; GR = there(keys('grass_medium_01', 'large')); TURF = {t: turf(t) for t in tiles}; print('turf', len(GR), 'kinds', sum(e['n'] for v in TURF.values() for e in v))
 # trees and other plants seen from any distance
 big, blob, T = {}, bytearray(), []
 for t in tiles:

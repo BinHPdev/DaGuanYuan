@@ -4,7 +4,7 @@ import math, bpy
 import numpy as np
 from ..lib.core import Builder, V, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import shinei
+from . import shinei, hushi
 from .qinfang import plaque
 F0 = .48   # floor level
 
@@ -84,7 +84,7 @@ def build(coll, rng, eye):
         k = (y - eye[1]) / (1.0 - eye[1])  # keep the view from the lens to the door open
         if 0 < k < 1 and abs(x - eye[0] * (1 - k)) < .55 + 2.1 * k: continue
         plants.put(c, B[rng.integers(5)], (x, y, float(ground(x, y)) - .03), rng.uniform(0, 6.283), rng.uniform(.72, 1.08), rng.normal(0, .035, 2)); n += 1
-    lit = [plants.litter('落叶%d' % i, i) for i in range(5)]; ms = plants.scan('moss_01', 'large|medium|_[a-z]$') if False else None; fern = plants.scan('fern_02'); gr = plants.scan('grass_medium_02'); rock = plants.scan('rock_moss_set_02')
+    lit = [plants.litter('落叶%d' % i, i) for i in range(5)]; ms = plants.scan('moss_01', 'large|medium|_[a-z]$') if False else None; fern = plants.scan('fern_02'); gr = [plants.sedge('書帶草%d' % i, i) for i in range(3)]
     for _ in range(900):
         x, y = rng.uniform(-12, 12), rng.uniform(-15, 0.2)
         if abs(x - path_x(y)) < .5 and rng.uniform() < .75: continue
@@ -93,5 +93,5 @@ def build(coll, rng, eye):
         x, y = rng.uniform(-9, 9), rng.uniform(-14, 0); d = abs(x - path_x(y))
         if d < .62: continue
         s = fern if rng.uniform() < .22 and d > 1 else gr; plants.put(c, s[rng.integers(len(s))], (x, y, float(ground(x, y)) - .01), rng.uniform(0, 6.28), rng.uniform(.45, .9))
-    for x, y, s in ((2.5, -4.6, .5), (3.3, -4.2, .32), (-2.6, -6.6, .42), (-2.2, -2.4, .55), (-3.1, -2.7, .35), (4.4, -1.6, .6)): plants.put(c, rock[rng.integers(len(rock))], (x, y, -.12), rng.uniform(0, 6.28), s)
+    for x, y, H, q in ((3.4, -4.6, 2.2, 3), (-3.4, -6.8, 1.5, 5), (-2.9, -2.6, 1.9, 7), (4.7, -1.9, 1.2, 5)): hushi.peak(c, (x, y, -.12), rng.uniform(0, 6.28), H, q)
     return c

@@ -3,7 +3,7 @@ import math, bpy
 import numpy as np
 from ..lib.core import Builder, V, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import cuizhang
+from . import cuizhang, shishi
 from .qinfang import plaque
 def ground(x, y): return .02 * np.sin(x * .5) * np.sin(y * .4) + .05 * np.maximum(np.abs(x) - 11, 0) * np.clip((y + 9) / 6, 0, 1) + .12 * np.clip((np.abs(x) - 6.6) / .6, 0, 1) - .04
 
@@ -59,14 +59,19 @@ def build(coll, rng, eye):
         x, y, z = 9.0, 2.7, .0
         for i in range(8): L = 5.2; x2, y2 = x + L, y + (.0 if i < 2 else .5 * math.sin(i * 1.3)); z2 = float(ground(np.array((x + x2) / 2), np.array(0.))); kit.garden_wall(w, (s * x, y), (s * x2, y2), z2, rng); x, y = x2, y2
     w.build(c); P = lambda x, y, dz=0: (x, y, float(ground(np.array(float(x)), np.array(float(min(y, 0))))) + dz)
-    T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); J = plants.scan('jacaranda_tree', 'jacaranda_tree_LOD0'); W = [plants.willow('門柳', 9.6, 41, 760)]; gr = plants.scan('grass_medium_02') + plants.scan('grass_medium_01', 'large|mid|tall'); fe = plants.scan('fern_02') + plants.scan('shrub_02')
-    plants.put(c, W[0], P(-12.8, -9.5), .5, 1.0); plants.put(c, W[0], P(15.5, -7), 2.4, 1.0); plants.put(c, T[0], P(-19, -5), 1, 2.6); plants.put(c, T[1], P(21, -4), 2, 2.8)
-    for x, y, k in ((-14, 9, .5), (15, 8, .55), (-24, 10, .6), (26, 11, .62), (-6, 40, .8), (8, 42, .85), (-18, 34, .8), (20, 34, .8), (-36, 14, .7), (38, 12, .7), (0, 50, .95)): plants.put(c, J[0], (x, y, -.2), rng.uniform(0, 6.28), k)
-    for i in range(26): plants.put(c, T[i % 2], (rng.choice([-1, 1]) * rng.uniform(11, 46), rng.uniform(5.5, 15), 0), rng.uniform(0, 6.28), rng.uniform(1.7, 2.7))
-    for _ in range(5200):
-        x, y = rng.choice([-1, 1]) * (6.8 + 26 * rng.uniform() ** 1.4), rng.uniform(-24, 2.0)
-        if math.hypot(x - eye[0], y - eye[1]) > 1.2: S = fe if rng.uniform() < .05 else gr; plants.put(c, S[rng.integers(len(S))], P(x, y, -.01), rng.uniform(0, 6.28), rng.uniform(.6, 1.2))
-    lit = [plants.litter('門前落叶%d' % i, i + 90, 9, .6) for i in range(4)]
-    for _ in range(170): x, y = rng.uniform(-6.4, 6.4), rng.uniform(-22, -3); plants.put(c, lit[rng.integers(4)], (x, y, .024), rng.uniform(0, 6.28), rng.uniform(.4, .7))
+    shishi.pair(c, 4.5, -4.6, rng); q = Builder('門前石作'); gs = mats.stone('grey')
+    for s in (-1, 1): q.box((s * 7.6, -3.0, .19), (.62, 1.30, .36), gs, bevel=.025, tint=.6); q.box((s * 7.6, -2.68, .46), (.60, .62, .30), gs, bevel=.025, tint=.7)   # 上馬石
+    y = -29.4
+    while y < -3.3: L = rng.uniform(.8, 1.15); q.box((0, y + L / 2, -.022), (1.9, L - .012, .10), mats.stone('white'), tint=rng.uniform(.45, 1.), bevel=.006); [q.box((e * 1.08, y + L / 2, -.022), (.22, L - .012, .10), gs, tint=rng.uniform(.3, .7), bevel=.006) for e in (-1, 1)]; y += L   # the middle way
+    q.build(c); [kit.lantern(c, (x, -.02, 4.42), 1.25) for x in (-6.95, -3.62, 3.62, 6.95)]
+    T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); W = [plants.willow('門柳', 9.6, 41, 760)]; PN = [plants.pine('園松%d' % i, i + 3, h, l, .008) for i, (h, l) in enumerate(((9.5, .28), (8, -.3)))]; S = [plants.sedge('書帶草%d' % i, i) for i in range(3)]; tuft = lambda x, y: plants.put(c, S[rng.integers(3)], P(x, y, -.01), rng.uniform(0, 6.28), rng.uniform(.85, 1.2))
+    fl = [plants.bush('杜鵑%d' % i, i + 1, .55, .75, mats.dujuan(), 130) for i in range(2)]; hy = [plants.bush('黃楊%d' % i, i + 9, .62, .72, leaves=3600, size=.052) for i in range(2)]
+    for s in (-1, 1):  # the same on either hand
+        plants.put(c, W[0], P(s * 14.2, -9.5), .5 if s < 0 else 2.6, 1.0); plants.put(c, T[0], P(s * 21, -5.5), 1. + s, 2.5); plants.put(c, PN[0], P(s * 10.4, -17), 1.2 + s, .85); plants.put(c, PN[1], P(s * 10.6, -26), 2. - s, .9)
+        for y in np.arange(-29.6, -1.2, .21): [tuft(s * (6.92 + .2 * k) + rng.normal(0, .03), y + rng.normal(0, .04)) for k in range(2)]
+        for x in np.arange(10.2, 34, .23): tuft(s * x, 1.75 + rng.normal(0, .05))
+        for i, x in enumerate(np.arange(10.6, 31, 1.32)): plants.put(c, (hy if i % 4 else fl)[i % 2], P(s * x, .85), rng.uniform(0, 6.28), rng.uniform(.95, 1.1))   # a clipped hedge under the wall, azaleas between
+        for y in (-11.6, -12.6, -21, -22): plants.put(c, fl[int(y) % 2], P(s * 8.5, y), rng.uniform(0, 6.28), 1.)
+    for i in range(18): s = (-1) ** i; x = 12 + 4.2 * (i // 2); y = 7.6 if i % 4 < 2 else 12.8; (abs(x - 30) > 4) and plants.put(c, T[i % 2], (s * x, y, 0), rng.uniform(0, 6.28), rng.uniform(1.6, 2.1))   # inside the wall
     side_roads(c, np.random.default_rng(141))
     return c

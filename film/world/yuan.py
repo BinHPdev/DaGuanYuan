@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 from mathutils import Matrix
 from ..lib.core import Builder, V, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import garden as G, xiaoxiang, yihong, hengwu, daoxiang, xingqin, zhengmen, cuizhang, longcui
+from . import garden as G, xiaoxiang, yihong, hengwu, daoxiang, xingqin, zhengmen, cuizhang, longcui, menlou, tingyuan as ty
 SIDE_, NX, NY, X_, Y_ = 60, 7, 6, -210, -180
 def box(name): i, j = int(name[1]), int(name[2]); return X_ + SIDE_ * i, X_ + SIDE_ * (i + 1), Y_ + SIDE_ * j, Y_ + SIDE_ * (j + 1)
 TILES = [f'y{i}{j}' for j in range(NY) for i in range(NX)]
@@ -46,10 +46,13 @@ G.PATHS[:] = [P_(*p) for p in (
 # short links to gates: paved like the roads, but unknown to the planting so that its random draws stay the same in every tile
 OLD = {(-36., 60.): P_(-39.4, 59.1, -44, 58.6, -48.2, 61.4, -48.8, 70, -47.4, 79, -48, 88), (-4., 78.): P_(-4, 78, -14, 71, -26, 68.6, -31, 71.2, -37, 73.4, -48.4, 73.6)}   # laid anew round the west end of 凹晶溪館; the planting still knows the old line, so that nothing else moves
 ROADS = [OLD.get(tuple(p[0]), p) if len(p) in (3, 5) else p for p in G.PATHS]
-def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2
+def alley(x, y): u, v = x - PL['liaofeng']['x'], y + PL['liaofeng']['z']; return -4 < u < 11.5 and -18 < v < -11
+def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2 and not alley(x, y)
 LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7)]
 # courts with their own soil: wall lines in local metres (half width, front, back)
 YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss_dark'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
+
+def rect_yard(x, y, k): w, f, b, _ = YARD[k]; u, v = G.local(x, y, PL[k]); return (np.abs(u) < w) & (v > -f) & (v < b)
 
 # ---------- places ----------
 def frame(k): p = PL[k]; a = 0. if k in ('zhengmen', 'zhengdian') else p.get('rot') or 0.; return Matrix.Translation((p['x'], -p['z'], 0. if k in G.WET else G.LEVEL[k])) @ Matrix.Rotation(a, 4, 'Z')
@@ -59,9 +62,9 @@ def bare(o):
 def film(k, W):
     from film.web import places as pl  # shared with the single scenes
     c = collection('景_' + k, W); R = np.random.default_rng; w, f, b, _ = YARD.get(k, (0, 0, 0, 0))
-    if k == 'xiaoxiang': xiaoxiang.build(c, R(5), (float(xiaoxiang.path_x(-11.2)) + .10, -11.2, 1.42)); pl.gateway(c, -15, R(105), xiaoxiang.wall, 13, 2.7)
-    if k == 'yihong': yihong.build(c, R(7), (-1, -14.6, 1.55)); r = R(107); pl.gateway(c, -17, r, xiaoxiang.wall, 11.4, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.4, 16), (11.4, 16), 3.0, r); q.build(c)
-    if k == 'hengwu': hengwu.build(c, R(20), (5.4, -16.2, 1.6)); r = R(120); pl.gateway(c, -18, r, xiaoxiang.wall, 11.6, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.6, 15), (11.6, 15), 3.0, r); [xiaoxiang.wall(q, (s * 11.6, -18), (s * 11.6, 15), 3.0, r) for s in (-1, 1)]; q.build(c)
+    if k == 'xiaoxiang': xiaoxiang.build(c, R(5), (float(xiaoxiang.path_x(-11.2)) + .10, -11.2, 1.42)); menlou.bamboo(c, -15, R(105), xiaoxiang.wall, 13, 2.7)
+    if k == 'yihong': yihong.build(c, R(7), (-1, -14.6, 1.55)); r = R(107); menlou.chuihua(c, -17, r, xiaoxiang.wall, 11.4, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.4, 16), (11.4, 16), 3.0, r); q.build(c)
+    if k == 'hengwu': hengwu.build(c, R(20), (5.4, -16.2, 1.6)); r = R(120); menlou.brick(c, -18, r, xiaoxiang.wall, 11.6, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.6, 15), (11.6, 15), 3.0, r); [xiaoxiang.wall(q, (s * 11.6, -18), (s * 11.6, 15), 3.0, r) for s in (-1, 1)]; q.build(c)
     if k == 'daoxiang': daoxiang.build(c, R(16), (99, 99, 1)); w, f, b = 18.6, 23.4, 15
     if k == 'zhengdian': xingqin.build(c, R(18), (-10.6, -43, 1.9)); pl.thin_towers(c.all_objects); w, f, b = 34, 34.2, 34
     if k == 'zhengmen': zhengmen.build(c, R(14), (-6.0, -15.2, 1.35)); w, f, b = 35, 29, 41
@@ -83,20 +86,23 @@ def _v(p): from mathutils import Vector; return Vector((*p, 0))
 def owner(k): return f"y{int((PL[k]['x'] - X_) // SIDE_)}{int((-PL[k]['z'] - Y_) // SIDE_)}"
 
 def garnish(k, c, rng):
-    """Planting for courts without a film scene, after what the novel says grows there."""
-    z = lambda x, y: 0.; put = lambda S, pts, lo=.9, hi=1.15: [plants.put(c, S[i % len(S)], (x, y, .03), rng.uniform(0, 6.28), rng.uniform(lo, hi)) for i, (x, y) in enumerate(pts)]
-    T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); R = plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02')
-    if k == 'longcui': put([plants.haitang('紅梅%d' % i, i + 80, h, 6, mats.hongmei(), 72, 0, 1.5, .12) for i, h in enumerate((4.8, 5.4))], [(-9, -2), (-4.8, 2.6), (4.6, 1.4), (-9.5, 5), (-5.4, 6.8), (11, -2.5), (-11, 11), (11.4, 12)]); put(R, [(-8, .6), (-3.4, .4), (3.6, 4), (-11, 7)], .4, .8)  # 「有十數株紅梅」
-    if k == 'qiushuang': put([plants.banana('秋蕉', 2, 3.0)], [(5.8, -4.6), (7.2, -5.6), (6.4, -6.8), (4.9, -6.0)]); put(T, [(-4.6, -6.2), (8.2, -9.6)], 1.25, 1.4); put(R, [(4.2, -4.6), (7.8, -3.4), (-6, -9.6)], .4, .7)  # 「桐剪秋風」「蕉下客」
-    if k == 'liaofeng': put([plants.haitang('蓼棠', 9, 4.8)], [(-5.6, -4.8), (-6.6, -8.6)]); put(R, [(-4.2, -6), (4.4, -7.4), (-7.6, -2.4)], .4, .8)
-    if k in YARD:
-        w, f, b, _ = YARD[k]; b = Builder('院路'); y1 = {'longcui': 2.6, 'qiushuang': -2.6, 'liaofeng': -2.6}[k]; b.box((0, (y1 - f) / 2, -.01), (2.2, y1 + f, .10), mats.paving()); [b.beam((s * 1.2, -f, .02), (s * 1.2, y1, .02), .18, .18, mats.stone('grey'), bevel=.02) for s in (-1, 1)]; b.build(c)
-        gr = plants.scan('grass_medium_02'); fe = plants.scan('fern_02')
-        for _ in range(1500):
-            x, y = rng.uniform(-w + .4, w - .4), rng.uniform(-f + .4, y1)
-            if abs(x) > 1.45: S = fe if rng.uniform() < .1 else gr; plants.put(c, S[rng.integers(len(S))], (x, y, .0), rng.uniform(0, 6.28), rng.uniform(.4, .9))
+    """Paving, beds and planting for courts without a film scene, after what the novel says grows there."""
+    put = lambda S, pts, z=.03, lo=.9, hi=1.15: [plants.put(c, S[i % len(S)], (x, y, z), rng.uniform(0, 6.28), rng.uniform(lo, hi)) for i, (x, y) in enumerate(pts)]
+    if k not in YARD: return
+    S = ty.stock(); w, f, b, _ = YARD[k]; X = w - .5
+    if k == 'longcui':   # 「有十數株紅梅」, in two beds on either side of the way to the hall
+        ty.walk(c, -2.9, 7.3); A, B = (-11.4, -3.6, -3.4, 7.2), (3.4, 12., -3.4, 2.4); put([plants.haitang('紅梅%d' % i, i + 80, h, 6, mats.hongmei(), 72, 0, 1.5, .12) for i, h in enumerate((4.8, 5.4))], P := [(-9, -2), (-5.2, 2.6), (4.8, 1.0), (-9.5, 5), (-5.4, 5.9), (10.8, -2.3), (-7.2, .4), (7.9, -.6)], .32)
+        ty.bed(c, *A, rng, S, [(-8.2, 2.2, 2.5, 3), (-4.6, -2.2, 1.7, 5)], 'hy', 7, [(x, y, .3) for x, y in P]); ty.bed(c, *B, rng, S, [(9.3, .9, 2.1, 7)], 'hy', 5, [(x, y, .3) for x, y in P]); ty.floor(c, [(-X, X, -3., 7.)], [(-1.2, 1.2, -9, 9), A, B, (5., 12.3, 2.5, 9)]); ty.burner(c, 2.35, 5.6)
+    if k == 'qiushuang':   # 「桐剪秋風」, 「蕉下客」
+        ty.walk(c, -12., -2.4); A, B, C = (3.9, 8.6, -8., -3.6), (-6.6, -2.6, -8.4, -4.2), (6.2, 10.2, -12., -8.9); T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); ba = [(5.8, -4.9), (7.4, -5.6), (6.4, -6.8), (4.9, -6.2)]; put([plants.banana('秋蕉', 2, 3.0)], ba, .32); put(T, [(-4.6, -6.2), (8.2, -10.4)], .30, 1.25, 1.4)
+        ty.bed(c, *A, rng, S, [(4.7, -7.3, 1.6, 5), (7.9, -4.3, 2.3, 3)], 'hy', 2, [(x, y, .3) for x, y in ba], kind='white'); ty.bed(c, *B, rng, S, [(-3.4, -7.6, 1.9, 7)], 'fl', 4, [(-4.6, -6.2, .3)], kind='white'); ty.bed(c, *C, rng, S, [], 'hy', 3, [(8.2, -10.4, .3)], kind='white')
+        ty.floor(c, [(-7.5, X, -12.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B, C]); ty.vat(c, 2.4, -3.0); ty.vat(c, -2.4, -3.0)
+    if k == 'liaofeng':
+        ty.walk(c, -10., -2.4); A, B = (-8.6, -3.2, -10., -3.4), (2.9, 6.2, -9.4, -4.4); put([plants.haitang('蓼棠', 9, 4.8)], [(-5.6, -4.9), (-6.6, -8.4)], .32)
+        ty.bed(c, *A, rng, S, [(-4.4, -6.8, 2.3, 7), (-7.7, -6.3, 1.7, 5)], 'mu', 6, [(-5.6, -4.9, .3), (-6.6, -8.4, .3)]); ty.bed(c, *B, rng, S, [(4.6, -6.6, 2.0, 3)], 'fl', 5); ty.floor(c, [(-X, 7., -10.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B]); ty.vat(c, 2.2, -2.9)
 
 def place(k, W):
+    ty.BAKE = True
     rng = np.random.default_rng(1000 + sum(map(ord, k)))
     if k in FILM: c = film(k, W)
     else:
@@ -198,19 +204,27 @@ def sources():
     memo = {}; X = {
         'T': lambda: plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'), 'PN': lambda: [plants.pine('園松%d' % i, i + 3, h, l, .008) for i, (h, l) in enumerate(((9.5, .28), (8, -.3)))], 'WL': lambda: [plants.willow('垂楊%d' % i, h, i + 3, 1500, lush=True) for i, h in enumerate((8.6, 9.4))],
         'HT': lambda: [plants.haitang('園棠', 4, 5.6, 6, None, 60, .2, 1.2)], 'XH': lambda: [plants.haitang('園杏%d' % i, i + 60, 5.4, 6, mats.xinghua(), 60, .04, 1.55) for i in range(2)], 'BB': lambda: [plants.bamboo('園竹%d' % i, i, h, .032, 2.4) for i, h in enumerate((9.5, 8.2))],
-        'SH': lambda: plants.scan('searsia_lucida', '_[a-e]_LOD0') + plants.scan('shrub_02'), 'RK': lambda: plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'), 'RD': lambda: [plants.reeds('岸葦%d' % i, i, 34, h) for i, h in enumerate((2.0, 2.4))], 'GR': lambda: plants.scan('grass_medium_01', 'large|mid|tall') + plants.scan('grass_medium_02'), 'FE': lambda: plants.scan('fern_02') + plants.scan('weed_plant_02')}
+        'SH': bushes, 'RK': lambda: plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'), 'RD': lambda: [plants.reeds('岸葦%d' % i, i, 34, h) for i, h in enumerate((2.0, 2.4))]}
     return lambda k: memo.setdefault(k, None) or memo.__setitem__(k, X[k]()) or memo[k]
 
 def paved(x, y): u, v = G.local(x, y, PL['zhengdian']); return (np.abs(u) < 12.8) & (v > -52.4) & (v < 1)   # the flagged court with the archway
-def turf(c, b, src, rng, n=11000):
-    """Grass where people walk: thick beside the roads, thin elsewhere."""
-    x, y = rng.uniform(b[0], b[1], 60000), rng.uniform(b[2], b[3], 60000); d = np.full(len(x), 99.)
-    for P in G.PATHS: d = np.minimum(d, G.seg(x, y, P))
-    ok = (d > 1.45) & (G.water(x, y) > .35) & (rng.uniform(size=len(x)) < np.clip(1.25 - d / 13, .06, 1))
-    for k in G.FOOT: ok &= rect(x, y, k) > (.3 if k != 'zhengmen' else -2)
-    for P in OLD.values(): d = np.minimum(d, G.seg(x, y, P))
-    ok &= (d > 1.45) & (hollow(x, y) > .2) & ~paved(x, y); x, y = x[ok][:n], y[ok][:n]; g, f = src('GR'), src('FE')
-    for a, e, z in zip(x, y, height(x, y)): S = f if rng.uniform() < .12 else g; plants.put(c, S[rng.integers(len(S))], (a, e, z - .015), rng.uniform(0, 6.28), rng.uniform(.6, 1.5))
+def bushes(): from ..lib.plants import bush; hy = [bush('黃楊%d' % i, i + 9, .62, .72, leaves=3600, size=.052) for i in range(2)]; fl = [bush('杜鵑%d' % i, i + 1, .55, .75, mats.dujuan(), 130) for i in range(2)]; return [hy[0], fl[0], hy[1], hy[0], fl[1], hy[1]]   # garden shrubs, clipped and in flower
+def edging(b, rng):
+    """書帶草 along both sides of every road inside the box b: x, y. Leaves out crossings, landings, bridges, courts and flagged ground."""
+    A = ROADS + LINKS; hub = []; out = []
+    for i, P in enumerate(A):
+        for e in (P[0], P[-1]):
+            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(A) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+    for P in A:
+        s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
+        if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)   # the line the paving takes
+        u = np.arange(0, s[-1], .21); q = np.stack([np.interp(u, t, Q[:, i]) for i in (0, 1)], 1); d = unit(np.gradient(q, axis=0)); n = np.stack([-d[:, 1], d[:, 0]], 1)
+        for e in (-1, 1): out += [q + n * e * (1.47 + .19 * r) + rng.normal(0, .035, q.shape) for r in range(2)]
+    q = np.concatenate(out); q = q[(q[:, 0] >= b[0]) & (q[:, 0] < b[1]) & (q[:, 1] >= b[2]) & (q[:, 1] < b[3])]; x, y = q.T; ok = (G.water(x, y) > .4) & ~paved(x, y) & (hollow(x, y) > .2)
+    for P in A: ok &= G.seg(x, y, P) > 1.36
+    for h in hub: ok &= np.hypot(x - h[0], y - h[1]) > 2.75
+    for k in G.FOOT: ok &= rect(x, y, k) > .1
+    return x[ok], y[ok]
 
 def build(W, name, log, margin=14.0):
     """Everything that stands in or casts sky-shade on one tile. Objects that another tile will export carry o['ghost']."""
@@ -234,4 +248,4 @@ def build(W, name, log, margin=14.0):
         S = src(k); plants.put(c, S[i % len(S)], (x, y, z), rz, s, (t0, t1))
     if L: plants.lotus_bed(c, L, rng, .6)
     q = Builder('基'); q.box((b[0] + 1, b[2] + 1, -7), (.4, .4, .4), mats.ashlar()); q.box((b[0] + 2, b[2] + 1, -7), (.4, .4, .4), mats.stone('grey')); q.build(c)  # a tile is never empty
-    turf(c, b, src, rng); log('planted'); return NS(ground=height, shore=G.water)
+    log('planted'); return NS(ground=height, shore=G.water)
