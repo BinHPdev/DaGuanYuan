@@ -43,6 +43,15 @@ def weed(t):
     for name in ('scene.bin', 'scene.json'): os.replace(f'{OUT}/{t}/{name}.new', f'{OUT}/{t}/{name}')
     return n
 print('weeded', {t: n for t in tiles if (n := weed(t))})
+# stonework along the roads, on the heights of the baked floors
+from film.web import props
+floor, STAND = props.Floor(OUT, tiles), []
+for t in tiles:
+    b = open(f'{OUT}/{t}/scene.bin', 'rb').read()
+    for e in floor.J[t]['instances']:
+        far = json.load(open(f"{OUT}/common/{e['p']}.json"))['far']; a = np.frombuffer(b, '<f4', e['m'][1] * 9, e['m'][0]).reshape(-1, 9)
+        if far > 1000 or e['p'] in SHRUB: STAND.append(np.stack([a[:, 0], -a[:, 2], np.full(len(a), .45) if far > 1000 else .6 * a[:, 7]], 1))
+LAID = props.lay(floor, np.concatenate(STAND)); floor.save(); props.write(OUT, json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']); print('stonework', {k: len(v) for k, v in LAID.items()})
 # a short lawn, and 書帶草 edging every road
 def turf(t):
     b, rng = Y.box(t), np.random.default_rng(900 + Y.TILES.index(t)); x, y = rng.uniform(b[0], b[1], 70000), rng.uniform(b[2], b[3], 70000); r = np.full(len(x), 99.)
@@ -53,6 +62,10 @@ def turf(t):
     x, y = x[ok], y[ok]; n = len(x); ex, ey = Y.edging(b, rng); m = len(ex); x, y = np.concatenate([x, ex]), np.concatenate([y, ey]); z = Y.height(x, y); L = read(f'{OUT}/{t}/ground_l.webp', 256).mean(-1) ** 2 * 3 / sky0; g_ = np.clip(L[((y - b[2]) / 60 * 256).astype(int).clip(0, 255), ((x - b[0]) / 60 * 256).astype(int).clip(0, 255)], .25, 1.25); a = rng.uniform(0, 6.283, n + m); kind = np.concatenate([rng.integers(0, len(GR), n), len(GR) + rng.integers(0, 3, m)])
     q = np.stack([x, z - .015, -y, 0 * x, np.sin(a / 2), 0 * x, np.cos(a / 2), np.concatenate([rng.uniform(.55, .95, n), rng.uniform(.8, 1.2, m)]), g_], 1).astype('<f4'); B, E = bytearray(), []
     for i, p in enumerate(GR + SEDGE): s = q[kind == i]; E.append(dict(p=p, off=len(B), n=len(s))); B += s.tobytes()
+    for k, v in LAID.items():
+        v = [o for o in v if b[0] <= o[0] < b[1] and b[2] <= o[1] < b[3]]
+        near = lambda x, y, w=np.linspace(0, 6.283, 13)[:-1]: np.percentile(L[((y - b[2] + 2.7 * np.sin(w)) / 60 * 256).astype(int).clip(0, 255), ((x - b[0] + 2.7 * np.cos(w)) / 60 * 256).astype(int).clip(0, 255)], 65)   # the ground is dark under the paving: take the light beside the road
+        if v: s = np.array([(o[0], o[2], -o[1], *o[3], 1., float(np.clip(near(o[0], o[1]), .35, 1.1))) for o in v], '<f4'); E.append(dict(p=props.key(k), off=len(B), n=len(s))); B += s.tobytes()
     open(f'{OUT}/{t}/turf.bin', 'wb').write(B); return [e for e in E if e['n']]
 sky0 = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']; GR = there(keys('grass_medium_01', 'large')); TURF = {t: turf(t) for t in tiles}; print('turf', len(GR), 'kinds', sum(e['n'] for v in TURF.values() for e in v))
 # trees and other plants seen from any distance
