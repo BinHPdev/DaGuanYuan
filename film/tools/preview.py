@@ -12,11 +12,12 @@ bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; c = co
 def court():
     from film.world import yuan as Y, tingyuan as ty
     for k in arg:
+        if k == 'alley': M = Y.frame('liaofeng'); views.append((k, M @ Vector((18.5, -13.6, 1.6)), M @ Vector((8, -14.1, 2.0)), 62)); views.append((k, M @ Vector((1, -14.6, 1.6)), M @ Vector((10, -13.9, 2.1)), 66)); continue
         w, f, b, mt = Y.YARD[k]; q = Y.place(k, c); M = Y.frame(k)
         for o in q.all_objects:
             if o.name.startswith('花街'): o.data.attributes['tint'].data.foreach_set('value', [.5] * len(o.data.vertices))   # the pattern itself, not its mean
         g = Builder('g'); g.box((0, (b - f) / 2, -.12), (2 * w, b + f, .2), getattr(mats, mt)()); g.box((0, (b - f) / 2, -.2), (2 * w + 40, b + f + 40, .2), mats.park()); g.build(c).matrix_basis = M
-        for e, t, a in (((1.2, -f - 8.5, 1.7), (0, -f, 2.2), 62), ((.6, -f + 1.6, 1.7), (0, 0, 1.9), 78), ((-w + 2.6, -2.6, 2.6), (w * .5, -f * .62, .7), 75)): views.append((k, M @ Vector(e), M @ Vector(t), a))
+        for e, t, a in (((1.2, -f - 8.5, 1.7), (0, -f, 2.2), 62), ((.6, -f + 1.6, 1.7), (0, 0, 1.9), 78), ((-1.8, -1.6, 2.7), (w * .45, -f * .7, .4), 82)): views.append((k, M @ Vector(e), M @ Vector(t), a))
 def gates():
     from film.world import menlou as m, xiaoxiang
     g = Builder('g'); g.box((0, 0, -.06), (200, 60, .1), mats.paving()); g.build(c)

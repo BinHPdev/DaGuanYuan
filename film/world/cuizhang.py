@@ -18,7 +18,7 @@ def cast(rng, n, o, d):
 
 def dress(c, rng, span=25, rays=230000):
     """藤蘿: leaves laid on the real rock surface by ray casting, plus trailing strands and ferns on ledges."""
-    bpy.context.view_layer.update(); x, z = rng.uniform(-span, span, rays), rng.uniform(.4, 9.5, rays); m = np.sin(x * .75 + 1.1 * np.sin(z * .6)) * .6 + np.sin(z * .9 + x * .33 + 2) * .45 + rng.normal(0, .05, rays); keep = (m > .60) & ~((np.abs(x - .9) < 2.5) & (np.abs(z - 4.0) < .95)); x, z = x[keep], z[keep]; n = len(x); o = np.stack([x, np.full(n, -9.), z], 1); d = unit(np.stack([rng.normal(0, .25, n), np.ones(n), rng.normal(-.12, .2, n)], 1)); h = cast(rng, n, o.tolist(), d.tolist()); h = h[(h[:, 2] > .35) & (h[:, 1] < 8.5)]; p, nn = h[:, :3], unit(h[:, 3:]); nn = np.where((nn[:, 1:2] > 0) & (np.abs(nn[:, 2:]) < .5), -nn, nn); k = len(p)
+    bpy.context.view_layer.update(); x, z = rng.uniform(-span, span, rays), rng.uniform(.4, 9.5, rays); m = np.sin(x * .75 + 1.1 * np.sin(z * .6)) * .6 + np.sin(z * .9 + x * .33 + 2) * .45 + rng.normal(0, .05, rays); keep = (m > .60) & ~((np.abs(x - .9) < 2.5) & (np.abs(z - 4.0) < .95)); x, z = x[keep], z[keep]; n = len(x); o = np.stack([x, np.full(n, -9.), z], 1); d = unit(np.stack([rng.normal(0, .25, n), np.ones(n), rng.normal(-.12, .2, n)], 1)); h = cast(rng, n, o.tolist(), d.tolist()); h = h[(h[:, 2] > .35) & (h[:, 1] < 8.5) & ~((np.abs(h[:, 0] - .9) < 2.25) & (np.abs(h[:, 2] - 4.) < .72) & (h[:, 1] < -2.2))]; p, nn = h[:, :3], unit(h[:, 3:]); nn = np.where((nn[:, 1:2] > 0) & (np.abs(nn[:, 2:]) < .5), -nn, nn); k = len(p)
     b = Builder('藤蘿'); q = p + nn * rng.uniform(.015, .10, k)[:, None]; dd = V(0, 0, -.8) + rng.normal(0, .6, (k, 3)); dd = dd - nn * (dd * nn).sum(1)[:, None] * .8 + nn * .15; v, f = plants._leaves(q, dd, nn, rng.uniform(.05, .085, k), rng.uniform(.045, .07, k), rng, .12, .35); b.add(v, f, mats.ivy(), np.repeat(rng.uniform(0, 1, k), 8), True)
     for i in rng.choice(k, min(k, 260), False):  # trailing strands
         if p[i, 2] < 2.2 or abs(p[i, 0] - .9) < 2.4 and p[i, 2] > 3.2 or abs(p[i, 0] - path_x(p[i, 1])) > 7 and rng.uniform() < .4: continue
@@ -43,7 +43,7 @@ def path_out(y): return np.where(np.asarray(y) < 6.5, path_x(np.minimum(y, 6.5))
 def build(coll, rng, eye=(0, -17, 1.6), near=True):
     """The hill of lake stone with what stands before it: a paved way in, beds edged with 書帶草, single peaks among pine, bamboo and flowers."""
     c = collection('翠嶂', coll); g = Builder('地'); X, Y = np.meshgrid(np.linspace(-34, 34, 260), np.linspace(-22, 34, 240), indexing='ij'); g.grid(np.stack([X, Y, ground(X, Y)], -1), mats.moss_dark()); g.build(c)
-    hill, F = hushi.screen(c, np.random.default_rng(12), path_x, (.9, 4.0, 2.0, .56)); mirror(c, (.9, -3.70, 4.0), 2.0, .56); g_ = lambda x, y: float(ground(np.array(float(x)), np.array(float(y)))); P = lambda x, y, dz=0.: (x, y, g_(x, y) + dz)
+    hill, F = hushi.screen(c, np.random.default_rng(12), path_x, (.9, 4.0, 1.85, .52)); mirror(c, (.9, -3.42, 4.0), 1.85, .52); g_ = lambda x, y: float(ground(np.array(float(x)), np.array(float(y)))); P = lambda x, y, dz=0.: (x, y, g_(x, y) + dz)
     def on(x, y):  # top of the hill there
         i, j = round((x - F.lo[0]) / F.d), round((y - F.lo[1]) / F.d); k = np.flatnonzero(F.f[i, j] < 0); return F.lo[2] + k[-1] * F.d if len(k) else g_(x, y)
     b = Builder('山徑'); st = mats.stone('white'); flags(b, -10.9, -4.6, 1.15, rng, path_x, ground, st); flags(b, -4.6, 8.6, .82, rng, path_out, ground, st)

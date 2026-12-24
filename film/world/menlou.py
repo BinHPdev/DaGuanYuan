@@ -61,6 +61,7 @@ def moon(c, y, rng, wall, w, h, text='秋爽齋'):
     for s in (-1, 1):  # the leaves, drawn aside
         zz = np.linspace(-1, 1, 25) * math.sqrt((R - .10) ** 2 - .80 ** 2); xx = np.sqrt((R - .10) ** 2 - zz ** 2); e = [np.stack([np.column_stack([s * np.full(25, .80), np.full(25, y + d), zc + zz]), np.column_stack([s * xx, np.full(25, y + d), zc + zz])]) for d in (-.03, .03)]; b.grid(e[0], gn, .5, False, s < 0); b.grid(e[1], gn, .5, False, s > 0); b.box((s * .80, y, zc), (.05, .08, 2 * math.sqrt((R - .10) ** 2 - .64)), rd, bevel=.008)
         k = .19; cx = s * 1.06; [b.add([(cx - k, y + d, zc + .05), (cx, y + d, zc + .05 - k), (cx + k, y + d, zc + .05), (cx, y + d, zc + .05 + k)], [[0, 1, 2, 3][::q]], mats.dye(), mats.tone('crimson')) for d, q in ((-.034, 1),)]
+    for s in (-1, 1): b.box((s * (B + 1.46) / 2, y, .12), (B - 1.46, .50, .5), br, bevel=.02)   # footing, in line with the wall's
     b.box((0, y, .06), (2.5, .80, .16), br, bevel=.02); b.box((0, y, .10), (1.9, .52, .22), mats.stone('white'), bevel=.02); [b.box((0, y + s * .62, .0), (2.9, .5, .14), br, bevel=.02) for s in (-1, 1)]
     x = np.linspace(-B, B, 61); z = topz(x); P = np.column_stack([x, np.full(61, y), z])   # coping that follows the arc
     for i in range(60): b.beam(P[i], P[i + 1] + (P[i + 1] - P[i]) * .02, .66, .07, br, bevel=.01, tint=.4); b.beam(P[i] + V(0, 0, .07), P[i + 1] + V(0, 0, .07), .50, .07, mats.tile(), tint=.5)
@@ -89,7 +90,7 @@ def bamboo(c, y, rng, wall, w, h, text='瀟湘館'):
         s = np.sign(x); b.box((s * 1.14, y, 1.42), (.12, .16, 2.6), gn, bevel=.01); leaf(b, s * 1.03, y + .08, y + 1.02, .20, 2.66, 'green', s, False); [b.box((s * 1.0, y + .55, zz), (.02, .80, .05), mats.lacquer('dark')) for zz in (.7, 1.5, 2.3)]
     for s in (-1, 1): kit.frieze(b, (-1.35, y + s * .95), (1.35, y + s * .95), top, 'green', .30)
     b.box((0, y, 2.76), (2.5, .16, .16), gn, bevel=.01); kit.pane(b, (-1.1, y), (1.1, y), 2.86, top + .05, 'green', 'step', .16); b.box((0, y, .02), (3.3, 2.5, .20), st, bevel=.02); b.box((0, y, .17), (2.1, .10, .10), gn); b.build(c); arch.flush_painted(b, c)
-    r = Builder('竹門頂'); roof.gable(r, 4.3, 3.5, 1.15, 0, rng, True, bargeboard='dark'); r.build(c, (0, y, top + .02)); q = Builder('木匾'); q.box((0, y - 1.06, top - .28), (1.55, .05, .50), mats.lacquer('wood'), bevel=.01, rot=None); q.build(c); kit.text(c, text, (0, y - 1.092, top - .28), .36, mats.plain('ink_green', .035, .16, .075, .5), (math.pi / 2, 0, 0))
+    r = Builder('竹門頂'); roof.gable(r, 4.3, 3.5, 1.15, 0, rng, True, bargeboard='dark'); r.build(c, (0, y, top + .02)); q = Builder('木匾'); q.box((0, y - 1.06, top - .28), (1.55, .05, .50), mats.lacquer('dark'), bevel=.01, rot=None); q.build(c); kit.text(c, text, (0, y - 1.092, top - .28), .36, mats.plain('ink_green', .13, .42, .22, .5), (math.pi / 2, 0, 0))
     q = Builder('前垣'); wall(q, (-w, y), (-1.45, y), h, rng); wall(q, (1.45, y), (w, y), h, rng); q.build(c)
 
 def shanmen(c, y, rng, wall, w, h, text='櫳翠庵'):
@@ -105,6 +106,6 @@ def passage(c, rng, z=0.):
     """暖香塢 is reached by an alley: 「穿入一條夾道，東西兩邊皆有過街門，門樓上里外皆嵌著石頭匾」, 穿雲 cut on the outer side and 度月 on the inner. The road comes in from the east here, so that is the gate that stands over it."""
     import bpy
     from mathutils import Matrix
-    q = bpy.data.collections.new('_過街門'); brick(q, 0, rng, xiaoxiang.wall, 2.9, 2.6, '穿雲', '度月', 'red', 2.4); M = Matrix.Translation((10., -14.0, z)) @ Matrix.Rotation(math.pi / 2, 4, 'Z')
+    q = bpy.data.collections.new('_過街門'); brick(q, 0, rng, xiaoxiang.wall, 3.12, 2.6, '穿雲', '度月', 'red', 2.4); M = Matrix.Translation((10., -14.0, z)) @ Matrix.Rotation(math.pi / 2, 4, 'Z')
     for o in list(q.objects): o.matrix_basis = (M @ o.matrix_basis) if not o.parent else o.matrix_basis; c.objects.link(o)
     w = Builder('夾道牆'); xiaoxiang.wall(w, (10., -16.9), (-3.0, -16.9), 2.6, rng); w.box((3.5, -16.9, -.40), (13.2, .46, .9), mats.stone('grey')); w.build(c, (0, 0, z))

@@ -50,7 +50,7 @@ def alley(x, y): u, v = x - PL['liaofeng']['x'], y + PL['liaofeng']['z']; return
 def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2 and not alley(x, y)
 LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7)]
 # courts with their own soil: wall lines in local metres (half width, front, back)
-YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss_dark'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
+YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
 
 def rect_yard(x, y, k): w, f, b, _ = YARD[k]; u, v = G.local(x, y, PL[k]); return (np.abs(u) < w) & (v > -f) & (v < b)
 
@@ -99,7 +99,7 @@ def garnish(k, c, rng):
         ty.floor(c, [(-7.5, X, -12.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B, C]); ty.vat(c, 2.4, -3.0); ty.vat(c, -2.4, -3.0)
     if k == 'liaofeng':
         ty.walk(c, -10., -2.4); A, B = (-8.6, -3.2, -10., -3.4), (2.9, 6.2, -9.4, -4.4); put([plants.haitang('蓼棠', 9, 4.8)], [(-5.6, -4.9), (-6.6, -8.4)], .32)
-        ty.bed(c, *A, rng, S, [(-4.4, -6.8, 2.3, 7), (-7.7, -6.3, 1.7, 5)], 'mu', 6, [(-5.6, -4.9, .3), (-6.6, -8.4, .3)]); ty.bed(c, *B, rng, S, [(4.6, -6.6, 2.0, 3)], 'fl', 5); ty.floor(c, [(-X, 7., -10.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B]); ty.vat(c, 2.2, -2.9)
+        ty.bed(c, *A, rng, S, [(-4.4, -6.8, 2.3, 7), (-7.7, -6.3, 1.7, 5)], 'mu', 6, [(-5.6, -4.9, .3), (-6.6, -8.4, .3)]); ty.bed(c, *B, rng, S, [(4.6, -6.6, 2.0, 3)], 'fl', 5); ty.floor(c, [(-X, 7., -10.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B]); [ty.vat(c, s * 2.2, -2.9) for s in (-1, 1)]
 
 def place(k, W):
     ty.BAKE = True

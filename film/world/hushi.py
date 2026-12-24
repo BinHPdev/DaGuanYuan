@@ -45,5 +45,5 @@ def screen(coll, rng, path_x, face, d=.085):
     cave = lambda q: [F.path(Q + [0, 0, dz], r * q + w * (q > .95), .20, True) for dz, r in ((-.6, 1.12), (0, 1.16), (.55, 1.08), (.95, .82))]; cave(1.)
     for yy, dx in ((1.2, .5), (4.6, -.4)): a = V(float(path_x(yy)), yy, 2.4); F.path([a, a + V(dx, -.5, 2.4), a + V(dx * 2, -1.0, 7)], [.45, .50, .7], .3, True)
     W = [.22 * F.noise(rng, .8) for _ in range(3)]; F.stones(rng, 1.5, .22, .07, .11, squash=(1, 1, 1.35), warp=W); weather(F, rng, 1., 1.15); F.warp = None
-    cave(.86); F.block((fx, -5.80, fz), (fw + .06, 2.1, fh + .06), .05, .10, True); F.block((fx, -5.75, fz + 1.3), (fw + .5, 1.75, 1.6), .5, .3, True)   # room to walk, and a seat for the mirror stone
+    cave(.86); F.block((fx, -5.50, fz), (fw + .06, 2.1, fh + .06), .05, .10, True); F.block((fx, -5.75, fz + 1.3), (fw + .5, 1.75, 1.6), .5, .3, True)   # room to walk, and a seat for the mirror stone
     F.f[:, :, 0] = np.maximum(F.f[:, :, 0], .02); return F.mesh('湖石山', mats.taihu(), coll, adapt=.05, r=.26), F
