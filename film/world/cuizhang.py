@@ -29,7 +29,7 @@ def dress(c, rng, span=25, rays=230000):
 def mirror(c, at, w, h):
     """「山上有鏡面白石一塊，正是迎面留題處」: a slab polished flat, its rim left as it came from the hill."""
     b = Builder('鏡面白石'); rng = np.random.default_rng(2); a = np.linspace(0, 2 * math.pi, 97)[:-1]; r = 1 + .025 * np.sin(3 * a + 1) + .02 * np.sin(5 * a) + .012 * np.sin(11 * a + 2) + rng.normal(0, .004, 96); u, v = np.sign(np.cos(a)) * np.abs(np.cos(a)) ** .42 * w * r, np.sign(np.sin(a)) * np.abs(np.sin(a)) ** .42 * h * r
-    R = np.stack([np.stack([u * k, np.full(96, d), v * k], 1) for k, d in ((1.10, .8), (1.09, .16), (1.05, .06), (1.0, .0))]); R = np.concatenate([R, R[:, :1]], 1); b.grid(R, mats.stone('grey'), .8, False, True); I = np.stack([R[-1] * [k, 1, k] for k in (1., .75, .5, .25)]); b.grid(I, mats.stone('marble'), .8, False, True); b.add(I[-1][:-1], [list(range(96))[::-1]], mats.stone('marble'), .8); b.build(c, at); kit.text(c, '曲徑通幽處', (at[0], at[1] - .014, at[2]), h * 1.12, mats.plain('cinnabar', .30, .020, .012, .7), (math.pi / 2, 0, 0))
+    R = np.stack([np.stack([u * k, np.full(96, d), v * k], 1) for k, d in ((1.10, .8), (1.09, .16), (1.05, .06), (1.0, .0))]); R = np.concatenate([R, R[:, :1]], 1); b.grid(R, mats.stone('grey'), .8, False, True); I = np.stack([R[-1] * [k, 1, k] for k in (1., .75, .5, .25, .004)]); b.grid(I, mats.stone('marble'), .8, False, True); b.build(c, at); kit.text(c, '曲徑通幽處', (at[0], at[1] - .014, at[2]), h * 1.12, mats.plain('cinnabar', .30, .020, .012, .7), (math.pi / 2, 0, 0))
 
 def flags(b, y0, y1, half, rng, path_x, ground, m):
     """石板 laid across a winding path, each a little out of true."""

@@ -207,7 +207,7 @@ def face_out(me):
         if (q == l).all(): break
         l = q
     isl = l[f0]; cnt = np.zeros(len(me.edges), int); le = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('edge_index', le); np.add.at(cnt, le, 1); opened = np.zeros(len(l), bool); opened[l[e[cnt != 2][:, 0]]] = True; flip = np.zeros(n, bool); score = np.zeros(n); todo = np.flatnonzero(opened[isl])  # closed solids already face out
-    up = {i for i, m in enumerate(me.materials) if m.name in ('pebble', 'paving')}; mi = np.empty(n, 'i4'); me.polygons.foreach_get('material_index', mi)
+    up = {i for i, m in enumerate(me.materials) if m.name in ('pebble', 'paving', 'huajie')}; mi = np.empty(n, 'i4'); me.polygons.foreach_get('material_index', mi)
     for i in todo:
         if mi[i] in up and abs(no[i].z) > .5: score[i] = no[i].z; continue  # cobbles crowd each other, and a road under eaves sees more room below than above: rays mislead
         for sg in (1, -1):

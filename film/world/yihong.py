@@ -6,7 +6,7 @@ from ..lib.core import Builder, V, collection
 from ..lib import mats, plants, kit
 from .xiaoxiang import wall
 from . import tingyuan
-def ground(x, y): return .05 * np.sin(x * .8 + 1) * np.sin(y * .6) + .10 * np.clip((np.abs(x) - 1.5) / .8, 0, 1) - .04
+def ground(x, y): return .05 * np.sin(x * .8 + 1) * np.sin(y * .6) - .05   # below the paving everywhere
 
 def build(coll, rng, eye):
     c = collection('怡红院', coll); X = np.arange(6) * 2.55 - 6.375

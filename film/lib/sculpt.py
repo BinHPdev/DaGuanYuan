@@ -66,5 +66,5 @@ class Field:
             m = l[F].min(1); n = l.copy(); [np.minimum.at(n, F[:, j], m) for j in range(4)]; n = n[n]
             if (n == l).all(): break
             l = n
-        u, inv, cnt = np.unique(l, return_inverse=True, return_counts=True); low = np.full(len(u), 9e9); np.minimum.at(low, inv, p[:, 2]); good = (cnt > .2 * cnt.max()) | (low < self.lo[2] + .5) & (cnt > 60); k = good[inv]; F = F[k[F[:, 0]]]; j = np.cumsum(k) - 1; F, p, h = j[F], p[k], h[k]
+        u, inv, cnt = np.unique(l, return_inverse=True, return_counts=True); low = np.full(len(u), 9e9); np.minimum.at(low, inv, p[:, 2]); good = (cnt > .2 * cnt.max()) | (low < self.lo[2] + .5) & (cnt > 60); self.parts = int((good & (cnt > 200)).sum()); k = good[inv]; F = F[k[F[:, 0]]]; j = np.cumsum(k) - 1; F, p, h = j[F], p[k], h[k]
         o = Builder(name); o.add(p, F, mat, 1 - h, True); return o.build(coll, loc, rot)

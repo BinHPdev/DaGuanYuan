@@ -95,7 +95,7 @@ def garnish(k, c, rng):
         ty.bed(c, *A, rng, S, [(-8.2, 2.2, 2.5, 3), (-4.6, -2.2, 1.7, 5)], 'hy', 7, [(x, y, .3) for x, y in P]); ty.bed(c, *B, rng, S, [(9.3, .9, 2.1, 7)], 'hy', 5, [(x, y, .3) for x, y in P]); ty.floor(c, [(-X, X, -3., 7.)], [(-1.2, 1.2, -9, 9), A, B, (5., 12.3, 2.5, 9)]); ty.burner(c, 2.35, 5.6)
     if k == 'qiushuang':   # 「桐剪秋風」, 「蕉下客」
         ty.walk(c, -12., -2.4); A, B, C = (3.9, 8.6, -8., -3.6), (-6.6, -2.6, -8.4, -4.2), (6.2, 10.2, -12., -8.9); T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); ba = [(5.8, -4.9), (7.4, -5.6), (6.4, -6.8), (4.9, -6.2)]; put([plants.banana('秋蕉', 2, 3.0)], ba, .32); put(T, [(-4.6, -6.2), (8.2, -10.4)], .30, 1.25, 1.4)
-        ty.bed(c, *A, rng, S, [(4.7, -7.3, 1.6, 5), (7.9, -4.3, 2.3, 3)], 'hy', 2, [(x, y, .3) for x, y in ba], kind='white'); ty.bed(c, *B, rng, S, [(-3.4, -7.6, 1.9, 7)], 'fl', 4, [(-4.6, -6.2, .3)], kind='white'); ty.bed(c, *C, rng, S, [], 'hy', 3, [(8.2, -10.4, .3)], kind='white')
+        ty.bed(c, *A, rng, S, [(4.7, -7.3, 1.7, 5), (7.9, -4.3, 2.3, 3)], 'hy', 2, [(x, y, .3) for x, y in ba], kind='white'); ty.bed(c, *B, rng, S, [(-3.4, -7.6, 1.9, 7)], 'fl', 4, [(-4.6, -6.2, .3)], kind='white'); ty.bed(c, *C, rng, S, [], 'hy', 3, [(8.2, -10.4, .3)], kind='white')
         ty.floor(c, [(-7.5, X, -12.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B, C]); ty.vat(c, 2.4, -3.0); ty.vat(c, -2.4, -3.0)
     if k == 'liaofeng':
         ty.walk(c, -10., -2.4); A, B = (-8.6, -3.2, -10., -3.4), (2.9, 6.2, -9.4, -4.4); put([plants.haitang('蓼棠', 9, 4.8)], [(-5.6, -4.9), (-6.6, -8.4)], .32)

@@ -29,8 +29,12 @@ def peak(coll, loc, rot=0., H=2.6, seed=1, s=1., d=.03):
     """石峰: a single stone standing on end."""
     import bpy
     k = (H, seed)
-    if k not in _peaks:
-        rng = np.random.default_rng(seed); w = H * .27; z = H / 3.2; F = warped((-w * 2.4, -w * 2., -.3), (w * 2.4, w * 2., H * 1.2), d, rng, .30 * z, z); heap(F, 0, 0, H, w, rng, 1.5); eyes(F, rng, 11, z * .8); weather(F, rng, z * .85); _peaks[k] = F.mesh('石峰', mats.taihu(), bpy.data.collections.new('_峰'), adapt=.1, r=.10)
+    for core in (0, .30, .45):   # a waist worn through is built again around a core
+        if k in _peaks: break
+        rng = np.random.default_rng(seed); w = H * .27; z = H / 3.2; F = warped((-w * 2.4, -w * 2., -.3), (w * 2.4, w * 2., H * 1.2), d, rng, .30 * z, z); heap(F, 0, 0, H, w, rng, 1.5); eyes(F, rng, 11, z * .8); weather(F, rng, z * .85); q = np.linspace(-.1, .82, 7)
+        if core: F.warp = None; F.path(np.stack([.10 * w * np.sin(q * 9 + seed), .10 * w * np.cos(q * 7), q * H], 1), np.interp(q, (0, .5, .9), (1.3, 1., .7)) * w * core, .16 * z)
+        o = F.mesh('石峰', mats.taihu(), bpy.data.collections.new('_峰'), adapt=.1, r=.10)
+        if F.parts == 1 or core > .4: _peaks[k] = o
     o = bpy.data.objects.new('石峰', _peaks[k].data); o.location = loc; o.rotation_euler[2] = rot; o.scale = (s, s, s); coll.objects.link(o); return o
 
 def screen(coll, rng, path_x, face, d=.085):
