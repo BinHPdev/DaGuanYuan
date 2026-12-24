@@ -4,7 +4,7 @@ import json, math, os, re, time, bpy
 import numpy as np
 from ..lib.core import Builder, V, FILM, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, paifang, shinei, menlou
+from . import qinfang, xiaoxiang, ouxiang, cuizhang, zhengmen, daoxiang, xingqin, paifang, shinei, menlou, yuetai
 L = json.load(open(os.path.join(os.path.dirname(FILM), 'research', 'layout.json'))); PL = {p['id']: p for p in L['places']}
 sm = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1)); G0 = 1.0
 STREAMS = [(np.array(s['pts'], float) * [1, -1], s['width'] / 2) for s in L['water']['streams']]; POND = L['water']['pond']; HILLS = [(h['x'], -h['z'], h['r'], h['h']) for h in L['hills']]; PATHS = [np.array(p, float) * [1, -1] for p in L['paths']]
@@ -88,8 +88,8 @@ def compounds(rng, only=None):
     if want('liaofeng'): c = K('liaofeng'); kit.hall(c, X(3, 3.0), 0, 1.5, 6.4, .6, 3.2, rng, 'red', 'dark', 'step', 'rolled', 2.3, plaq='暖香塢'); yard(c, 10, -11, 8.6, rng, gate=lambda *a: menlou.brick(*a, '暖香塢', None, 'red', 1.9)); menlou.passage(c, rng, float(height(PL['liaofeng']['x'] + 10., -PL['liaofeng']['z'] - 14.)) - LEVEL['liaofeng'] + .02); kit.gallery(c, (8, -9.5), (8, 2), .4, rng, 1.7, 2.6, 'red', (True, False))
     if want('luxue'): c = K('luxue'); q = daoxiang.cottage('蘆雪', 8.4, 4.4, rng); plants.put(c, q, (0, 0, .05), 0, 1.15); shinei.mark(c, '蘆雪', (-4.0 * 1.15, -2.04 * 1.15), (4.0 * 1.15, 2.05 * 1.15), .05 + .08 * 1.15, 3.6); plants.put(c, h2, (10.9, 3.0, .05), -.4)
     if want('longcui'): c = K('longcui'); kit.hall(c, X(5, 2.4), 9, 10.4, 16, .75, 3.6, rng, 'red', 'dark', 'step', 'hipgable', 2.8, plaq='苦海慈航'); kit.hall(c, X(3, 2.3) + 8.6, 3.5, 4.4, 7.6, .4, 2.8, rng, 'green', 'dark', 'step', 'rolled', 1.6, over=.8, seats=False, room='耳房'); yard(c, 13.2, -5, 18, rng, 2.8, menlou.shanmen)
-    if want('tubi'): kit.hall(K('tubi'), X(5, 2.5), -3.5, -2, 3.5, .7, 3.5, rng, 'red', 'red', 'step', 'hipgable', 2.8, plaq='凸碧山莊')
-    if want('jiayin'): kit.hall(K('jiayin'), X(5, 3.2), -3, -1.4, 5, .7, 3.9, rng, 'red', 'red', 'step', 'hipgable', 3.1, plaq='嘉蔭堂')
+    if want('tubi'): kit.hall(K('tubi'), X(5, 2.5), -3.5, -2, 3.5, .7, 3.5, rng, 'red', 'red', 'step', 'hipgable', 2.8, plaq='凸碧山莊'); yuetai.tubi(C['tubi'], np.random.default_rng(75))
+    if want('jiayin'): kit.hall(K('jiayin'), X(5, 3.2), -3, -1.4, 5, .7, 3.9, rng, 'red', 'red', 'step', 'hipgable', 3.1, plaq='嘉蔭堂'); yuetai.jiayin(C['jiayin'], np.random.default_rng(76))
     if want('aojing'): c = K('aojing'); kit.hall(c, X(3, 2.7), -2.4, -1.2, 2.8, 1.25, 2.9, rng, 'green', 'green', 'step', 'rolled', 1.9, over=1.0, plaq='凹晶溪館'); b = Builder('水臺'); b.box((0, 0, -.3), (10.4, 8.2, 2.9), mats.ashlar()); arch.balustrade(b, [(-5, -3.9, 1.16), (5, -3.9, 1.16)], rng=rng); b.build(c)
     for n in ('xingye', 'dicui'):
         if not want(n): continue

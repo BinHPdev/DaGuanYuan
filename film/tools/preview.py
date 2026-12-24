@@ -1,6 +1,6 @@
 """Quick Cycles look at a part of the garden, without baking.
 Blender -b --factory-startup -P film/tools/preview.py -- <out dir> <samples> <scene> [arguments]
-scenes: court <place ...> | gates | rock"""
+scenes: court <place ...> | place <place ...> | gates | rock"""
 import sys, os, math; ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); sys.path.insert(0, ROOT); sys.dont_write_bytecode = True
 import bpy, numpy as np
 from mathutils import Vector
@@ -18,6 +18,11 @@ def court():
             if o.name.startswith('花街'): o.data.attributes['tint'].data.foreach_set('value', [.5] * len(o.data.vertices))   # the pattern itself, not its mean
         g = Builder('g'); g.box((0, (b - f) / 2, -.12), (2 * w, b + f, .2), getattr(mats, mt)()); g.box((0, (b - f) / 2, -.2), (2 * w + 40, b + f + 40, .2), mats.park()); g.build(c).matrix_basis = M
         for e, t, a in (((1.2, -f - 8.5, 1.7), (0, -f, 2.2), 62), ((.6, -f + 1.6, 1.7), (0, 0, 1.9), 78), ((-1.8, -1.6, 2.7), (w * .45, -f * .7, .4), 82)): views.append((k, M @ Vector(e), M @ Vector(t), a))
+def place():
+    from film.world import yuan as Y
+    for k in arg:
+        q = Y.place(k, c); M = Y.frame(k); g = Builder('g'); g.box((0, 0, -.12), (40, 40, .2), mats.park()); g.build(c).matrix_basis = M
+        for e, t, a in (((3.5, -13, 2.6), (0, -4, 1.6), 62), ((-5.6, -8.4, 2.6), (1.5, -4.8, 1.0), 66), ((5.0, -4.2, 2.3), (-1, -5.6, 1.1), 72)): views.append((k, M @ Vector(e), M @ Vector(t), a))
 def gates():
     from film.world import menlou as m, xiaoxiang
     g = Builder('g'); g.box((0, 0, -.06), (200, 60, .1), mats.paving()); g.build(c)
@@ -29,7 +34,7 @@ def gates():
 def rock():
     from film.world import cuizhang
     cuizhang.build(c, np.random.default_rng(21)); views.extend(('rock', Vector(e), Vector(t), a) for e, t, a in (((.9, -21, 1.7), (.9, 0, 3.4), 62), ((-1, -11, 1.7), (1.4, 0, 2.8), 66), ((.6, -5.6, 1.7), (2, 4, 1.6), 75)))
-dict(court=court, gates=gates, rock=rock)[what]()
+dict(court=court, place=place, gates=gates, rock=rock)[what]()
 
 p = bpy.context.preferences.addons['cycles'].preferences; p.compute_device_type = 'METAL'; p.get_devices(); [setattr(d, 'use', d.type == 'METAL') for d in p.devices]
 r = sc.render; r.engine = 'CYCLES'; sc.cycles.device = 'GPU'; sc.cycles.samples = int(samples); sc.cycles.use_denoising = True; r.resolution_x, r.resolution_y = 800, 450; r.use_persistent_data = True; sc.view_settings.view_transform = 'AgX'

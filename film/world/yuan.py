@@ -137,6 +137,7 @@ def roads(c, inside, rng):
         for i in range(len(Q) - 1):
             if not ok[i] or (float(G.water(*Q[i])) > 1.6 and any(max(np.hypot(*(Q[i] - h)), np.hypot(*(Q[i + 1] - h))) < 2.2 for h in hub)): continue  # the landing covers it
             if not steep[i]: r.grid(np.array([[f(i, o) for o in off], [f(i + 1, o) for o in off]]), pv, .5, False, True); [r.beam(f(i, q * 1.24, .0), f(i + 1, q * 1.24, .0), .18, .16, st, tint=rng.uniform(), bevel=.018) for q in (-1, 1) if kerb[q][i] and run(q, i)]; continue
+            [r.beam(f(i, q * 1.27, lift[i] - .13), f(i + 1, q * 1.27, lift[i + 1] - .13), .22, .52, st, tint=.4 + .2 * (i % 2), bevel=.02) for q in (-1, 1)]   # 垂帶 on either side of the flight
             n = max(1, int(np.ceil(abs(zc[i + 1] - zc[i]) / .16)))
             for a in range(n):  # 石磴
                 u = (a + .5) / n; m = Q[i] * (1 - u) + Q[i + 1] * u; z = (zc[i] + lift[i]) * (1 - u) + (zc[i + 1] + lift[i + 1]) * u; h = .42 + 2 * lift[i]; r.beam((*(m - S[i] * 1.2), z + .02 - h / 2), (*(m + S[i] * 1.2), z + .02 - h / 2), step / n * 1.15, h, st, bevel=.02, tint=rng.uniform())

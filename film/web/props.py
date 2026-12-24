@@ -117,7 +117,7 @@ def lay(F, plants_):
             nq = unit(np.gradient(Q, axis=0)); C = Q + e * .99 * np.stack([-nq[:, 1], nq[:, 0]], 1); u = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]); m = max(1, round(u[-1] / .6)); E = np.stack([np.interp(np.linspace(0, u[-1], m + 1), u, C[:, i]) for i in (0, 1)], 1); z = np.array([F(*q) for q in E])
             for a, b, za, zb in zip(E[:-1], E[1:], z[:-1], z[1:]):
                 c = (a + b) / 2; zc = F(*c); L = np.linalg.norm(b - a)
-                if np.isnan([za, zb, zc]).any() or abs(zb - za) > .13 or abs(zc - (za + zb) / 2) > .02 or wet(*c) < 1.5 or court(*c, .15) or any(float(G.seg(*c, q)) < 1.25 for j, q in enumerate(A) if j != pi) or any(np.hypot(*(c - h)) < 2.5 for h in hub): continue
+                if np.isnan([za, zb, zc]).any() or not .035 < zc - float(Y.soil(*c)) < .17 or abs(zb - za) > .13 or abs(zc - (za + zb) / 2) > .02 or wet(*c) < 1.5 or court(*c, .15) or any(float(G.seg(*c, q)) < 1.25 for j, q in enumerate(A) if j != pi) or any(np.hypot(*(c - h)) < 2.5 for h in hub): continue
                 d = V(*(b - a), zb - za); w = np.array([-d[1], d[0]]) / L; zl, zr = F(*(c + w * .10)), F(*(c - w * .10)); cr = 0. if np.isnan([zl, zr]).any() or abs(zl - zr) > .04 else (zl - zr) / .20; out['卵石邊'].append((*c, max(zc, (za + zb) / 2) + .003, quat(frame(d, np.cross(unit(d), V(*w, cr))))))
         for g in np.arange(9, s[-1] - 6, 17):   # by turns a bench and a lamp, on alternate sides
             what, r, hx, hy = (('石凳', .75, .70, .22), ('石燈', .35, .26, .26))[n % 2]; ok = False
