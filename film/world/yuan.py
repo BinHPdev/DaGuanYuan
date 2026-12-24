@@ -35,10 +35,12 @@ def shelf(x, y, z):
     x, y, z = np.broadcast_arrays(x, y, z); z = np.array(z, float); lo, hi = np.min([o[0].min(0) for o in SHELF], 0) - 6, np.max([o[0].max(0) for o in SHELF], 0) + 6; m = (x > lo[0]) & (x < hi[0]) & (y > lo[1]) & (y < hi[1])
     if not m.any(): return z
     u, v, c = x[m], y[m], z[m]
-    for q, hq, r, o in SHELF:
+    for q, hq, r, o, *court in SHELF:
         D, h = np.full(len(u), 99.), np.zeros(len(u))
         for a, b, ha, hb in zip(q[:-1], q[1:], hq[:-1], hq[1:]): e = b - a; t = np.clip(((u - a[0]) * e[0] + (v - a[1]) * e[1]) / (e @ e), 0, 1); d = np.hypot(u - a[0] - t * e[0], v - a[1] - t * e[1]); k = d < D; D[k] = d[k]; h[k] = (ha + t * (hb - ha))[k]
-        w = 1 - G.sm((D - r) / o); c = c * (1 - w) + h * w
+        w = 1 - G.sm((D - r) / o)
+        if court and court[0]: w = w * G.sm(rect(u, v, court[0]) / .7)
+        c = c * (1 - w) + h * w
     z[m] = c; return z
 H = lambda x, y: float(height(np.array(float(x)), np.array(float(y))))
 P_ = lambda *a: np.array(a, float).reshape(-1, 2)
@@ -62,6 +64,12 @@ def bench(P, at):
 SHELF.append(bench(OLD[-4., 78.], [(0, None), (.03, None), (.42, 4.52), (.56, 4.52), (.97, None), (1, None)]) + (1.7, 3.6))   # below the terrace of 嘉蔭堂
 SHELF.append((P_(140, 114, 140, 114.1), [H(140, 114)] * 2, 2.8, 3.))   # a landing on the slope behind 怡紅院
 ROADS = [OLD.get(tuple(p[0]), p) if len(p) in (3, 5) else p for p in G.PATHS]
+OLD['稻'] = ROADS[9] = P_(-94.4, -42.4, -94.6, -37, -95.8, -30, -98.7, -20, -101.1, -11, -102.6, -3, -103.4, 3, -108, 7.6, -118, 9.6, -131, 14, -131, 32, -126, 50, -112, 64, -114.1, 68.7)   # along the foot of the hill, by the fields of 稻香村; the old line went over its steep flank
+def terrace(k, a, b, o=5., court=None, at=None):
+    """Cut a level bed for the part of road k between the points nearest to a and b, where it crosses a steep hillside: without it one end of each step hangs in the air. It keeps the lie of the land along the road, or the heights at = (shares of the length, heights), and leaves the court beside it alone."""
+    P = ROADS[k]; s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], int(s[-1] / .6)); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); w = np.ones(13) / 13; Q[6:-6] = np.stack([np.convolve(Q[:, i], w, 'valid') for i in (0, 1)], 1)
+    i, j = sorted(int(np.argmin(np.hypot(*(Q - e).T))) for e in (a, b)); Q = Q[i:j + 1]; h = height(Q[:, 0], Q[:, 1]); m = np.convolve(np.pad(h if at is None else np.interp(np.linspace(0, 1, len(Q)), *at), 7, 'edge'), np.ones(15) / 15, 'valid'); e = G.sm(np.minimum(np.arange(len(Q)), np.arange(len(Q))[::-1]) / 7.); return Q, h * (1 - e) + m * e, 1.75, o, court
+SHELF += [terrace(*q) for q in ((9, (-94.4, -41.6), (-103.4, 4), 5., 'daoxiang', ((0, .22, .5, .75, 1), (3.4, 1.7, 1.6, 2.2, 2.4))), (11, (-97, 92), (-39, 128), 5., 'hengwu'), (13, (120, 103), (137, 111), 4.), (15, (139.5, 111), (135, 98), 3.), (19, (-50, -6), (-52, 11.5), 4., 'luxue'), (20, (-45.5, 59), (-48.6, 67), 3.))]
 def alley(x, y): u, v = x - PL['liaofeng']['x'], y + PL['liaofeng']['z']; return -4 < u < 11.5 and -18 < v < -11
 def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2 and not alley(x, y)
 LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7)]
