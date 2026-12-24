@@ -33,7 +33,7 @@ attribute float iL;
     s.vertexShader = swap(s.vertexShader, '#include <beginnormal_vertex>', `#include <beginnormal_vertex>
 ${bend ? `objectNormal = normalize(mix(objectNormal, normalize(position - vec3(0., ${(height * .5).toFixed(3)}, 0.)), ${bend.toFixed(2)}));` : ''}`);
     s.vertexShader = swap(s.vertexShader, '#include <begin_vertex>', `#include <begin_vertex>
-vBake = aLight * aLight * ${range.toFixed(2)}; vAlb = pow(aAlb.rgb, vec3(2.2)); vWN = normalize(mat3(modelMatrix) * objectNormal);
+vBake = aLight * aLight * ${range.toFixed(2)}; vAlb = pow(aAlb.rgb, vec3(2.2)); vWN = normalize(mat3(modelMatrix) * objectNormal + vec3(1e-4, 2e-4, 1e-4));
 #ifdef USE_INSTANCING
 vBake *= iL;
 ${sway ? `{ vec2 o = instanceMatrix[3].xz; float f = aAlb.a * aAlb.a * ${sway.toFixed(3)}, w = uTime * 1.1 + o.x * .21 + o.y * .17;
@@ -42,7 +42,7 @@ transformed.x += f * (sin(w) + .4 * sin(w * 2.7 + position.y * 1.3)); transforme
 vWP = (modelMatrix * vec4(transformed, 1.)).xyz;`);
     let f = swap(s.fragmentShader, '#include <common>', `#include <common>
 varying vec3 vBake, vAlb, vWP, vWN; uniform sampler2D uBake, uD, uDN;${HAZE}
-vec3 triW() { vec3 w = pow(abs(vWN), vec3(6.)); return w / (w.x + w.y + w.z); }`);
+vec3 triW() { vec3 w = pow(abs(vWN) + .01, vec3(6.)); return w / (w.x + w.y + w.z); }`);
     f = swap(f, '#include <color_fragment>', `#include <color_fragment>
 ${leaf && bend === .55 ? 'if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) > smoothstep(.7, 2.4, length(vViewPosition))) discard;' : ''}
 ${vertex || plant ? `diffuseColor.rgb *= vAlb * ${gain.toFixed(2)};` : ''}

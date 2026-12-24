@@ -5,8 +5,9 @@ import bpy, bmesh, numpy as np
 from film.lib.core import Builder, V, unit
 from film.lib import mats
 from film.world import yuan as Y, garden as G
+from film.web import shore
 G_ = 3.0  # light range, as in export.py
-RGB = dict(pebble=(.24, .225, .19), stone_grey=(.20, .197, .185), stone_white=(.40, .39, .355), huajie=(.200, .196, .178), mortar=(.085, .08, .068), tile_grey=(.085, .09, .092), lamp_paper=(.62, .50, .30))
+RGB = dict(pebble=(.24, .225, .19), stone_grey=(.20, .197, .185), stone_white=(.40, .39, .355), huajie=(.200, .196, .178), mortar=(.085, .08, .068), tile_grey=(.085, .09, .092), lamp_paper=(.62, .50, .30), cane_old=(.30, .235, .12))
 key = lambda n: hashlib.md5(n.encode()).hexdigest()[:10]; plate = lambda n: mats.plain(n, *RGB[n], .85)
 
 def pack(b, pts, rng, r=.031):
@@ -37,7 +38,7 @@ def lamp():
     b = Builder('l'); st = mats.stone('white'); sq = lambda z, w, h, t=.5, bv=.012: b.box((0, 0, z + h / 2), (w, w, h), st, tint=t, bevel=bv); sq(-.06, .50, .18, .45, .02); sq(.12, .38, .07); b.lathe((0, 0, .19), [(.15, 0), (.155, .03), (.105, .08), (.095, .30), (.105, .42), (.155, .47), (.16, .50)], st, 8, .55, smooth=False); sq(.69, .42, .06, .6); sq(.75, .34, .03)
     [b.box((x * .125, y * .125, .92), (.055, .055, .28), st, tint=.55, bevel=.006) for x in (-1, 1) for y in (-1, 1)]; [b.box((x * .125, y * .125, .92), (.20 if y else .012, .012 if y else .20, .25), plate('lamp_paper')) for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1))]; sq(1.06, .33, .04)
     sq(1.095, .56, .035, .35, .008); P = [[(x * w, y * w, z) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))] for w, z in ((.262, 1.128), (.17, 1.185), (.095, 1.255), (.05, 1.31))]; [b.grid(np.array([[r[i], r[i + 1]] for r in P]), mats.stone('grey'), .4, False, True) for i in range(4)]; b.lathe((0, 0, 1.30), [(.06, 0), (.035, .02), (.05, .05), (.058, .09), (.035, .14), (.001, .175)], st, 10); return b
-PROPS = dict(卵石邊=([strip(), strip(False)], 40), 花街心=([roundel(), roundel(False)], 60), 石凳=([bench()], 75), 石燈=([lamp()], 75))
+PROPS = dict(卵石邊=([strip(), strip(False)], 40), 花街心=([roundel(), roundel(False)], 60), 石凳=([bench()], 75), 石燈=([lamp()], 75), 竹籬=([shore.fence()], 95), 步石=([shore.step()], 60))
 
 def outward(me, flat):
     """The page draws only the outer side of a face: turn them all that way. flat: things that lie on the ground and are only seen from above."""
@@ -50,9 +51,9 @@ def write(out, sky0):
     for name, (L, far) in PROPS.items():
         blob, M, T, lods, R = bytearray(), {}, {}, [], 0.
         for li, b in enumerate(L):
-            o = b.build(bpy.data.collections.new('_p')); me = o.data; outward(me, name in ('卵石邊', '花街心')); me.calc_loop_triangles(); lt = me.loop_triangles; n = len(lt); lp = np.empty(n * 3, 'i4'); lt.foreach_get('loops', lp); mi = np.empty(n, 'i4'); lt.foreach_get('material_index', mi); mi = np.repeat(mi, 3); lv = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('vertex_index', lv); co = np.empty(len(me.vertices) * 3, 'f4'); me.vertices.foreach_get('co', co); p = co.reshape(-1, 3)[lv[lp]]; no = np.empty(len(me.loops) * 3, 'f4'); me.corner_normals.foreach_get('vector', no); no = no.reshape(-1, 3)[lp]; ti = np.empty(len(me.vertices), 'f4'); me.attributes['tint'].data.foreach_get('value', ti); ti = ti[lv[lp]]; R = max(R, float(np.linalg.norm(p, axis=1).max())); parts = []
+            o = b.build(bpy.data.collections.new('_p')); me = o.data; outward(me, name in ('卵石邊', '花街心', '步石')); me.calc_loop_triangles(); lt = me.loop_triangles; n = len(lt); lp = np.empty(n * 3, 'i4'); lt.foreach_get('loops', lp); mi = np.empty(n, 'i4'); lt.foreach_get('material_index', mi); mi = np.repeat(mi, 3); lv = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('vertex_index', lv); co = np.empty(len(me.vertices) * 3, 'f4'); me.vertices.foreach_get('co', co); p = co.reshape(-1, 3)[lv[lp]]; no = np.empty(len(me.loops) * 3, 'f4'); me.corner_normals.foreach_get('vector', no); no = no.reshape(-1, 3)[lp]; ti = np.empty(len(me.vertices), 'f4'); me.attributes['tint'].data.foreach_get('value', ti); ti = ti[lv[lp]]; R = max(R, float(np.linalg.norm(p, axis=1).max())); parts = []
             for i, m in enumerate(me.materials):
-                k = mi == i; q, w = p[k][:, [0, 2, 1]] * [1, 1, -1], no[k][:, [0, 2, 1]] * [1, 1, -1]; lo = q.min(0); d = np.maximum(q.max(0) - lo, 1e-6); c = np.array(RGB[m.name]) * ((.55 + .9 * ti[k]) if m.name == 'pebble' else (.80 + .40 * ti[k]))[:, None]; tall = name in ('石凳', '石燈'); l = sky0 * (.62 + .38 * w[:, 1]) * (np.clip(.45 + q[:, 1] * 1.6, .45, 1) if tall else 1.)
+                k = mi == i; q, w = p[k][:, [0, 2, 1]] * [1, 1, -1], no[k][:, [0, 2, 1]] * [1, 1, -1]; lo = q.min(0); d = np.maximum(q.max(0) - lo, 1e-6); c = np.array(RGB[m.name]) * ((.55 + .9 * ti[k]) if m.name == 'pebble' else (.80 + .40 * ti[k]))[:, None]; tall = name in ('石凳', '石燈', '竹籬'); l = sky0 * (.62 + .38 * w[:, 1]) * (np.clip(.45 + q[:, 1] * 1.6, .45, 1) if tall else 1.)
                 r = np.zeros(len(q), dtype=[('p', '<u2', 4), ('u', '<f4', 2), ('n', 'i1', 4), ('c', 'u1', 4), ('l', 'u1', 4)]); r['p'][:, :3] = np.round((q - lo) / d * 65535); r['n'][:, :3] = np.round(np.clip(w, -1, 1) * 127); r['c'][:, :3] = np.round(np.clip(srgb(c), 0, 1) * 255); r['l'][:, :3] = np.round(np.sqrt(np.clip(l / G_, 0, 1)) * 255)[:, None]
                 u, inv = np.unique(r.view(f'V{r.dtype.itemsize}'), return_inverse=True); ix = inv.astype('<u4').ravel(); K = f'p{li}_{i}'; M[K] = dict(v=[len(blob), len(u)], i=[len(blob) + len(u) * 28, len(ix)], lo=lo.tolist(), size=d.tolist()); blob += u.tobytes() + ix.tobytes(); parts.append([K, m.name]); T[m.name] = dict(vertex=1, rough=.75, **(dict(detail=f'../common/{m.name}_d.webp', detailN=f'../common/{m.name}_dn.webp') if os.path.exists(f'{out}/common/{m.name}_dn.webp') else {}))
             lods.append(parts); bpy.data.objects.remove(o)

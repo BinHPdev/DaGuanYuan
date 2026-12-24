@@ -43,15 +43,33 @@ def weed(t):
     for name in ('scene.bin', 'scene.json'): os.replace(f'{OUT}/{t}/{name}.new', f'{OUT}/{t}/{name}')
     return n
 print('weeded', {t: n for t in tiles if (n := weed(t))})
+MOSS = set(keys('rock_moss_set_01') + keys('rock_moss_set_02'))
+def boulders(t):
+    """Brown field stones outside the courts go: lake stone takes their place."""
+    J = json.load(open(f'{OUT}/{t}/scene.json')); f = f'{OUT}/{t}/scene.bin'; n = 0; L = []; green = {key('岸葦%d' % i): key('青葦%d' % i) for i in range(2)}   # and the reeds are in leaf
+    for e in J['instances']: n += e['p'] in green; e['p'] = green.get(e['p'], e['p'])
+    with open(f, 'r+b') as h:
+        for e in J['instances']:
+            if e['p'] in MOSS:
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[inside(a)]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
+            if e['m'][1]: L.append(e)
+    if n: J['instances'] = L; open(f'{OUT}/{t}/scene.json.new', 'w').write(json.dumps(J, ensure_ascii=False, separators=(',', ':'))); os.replace(f'{OUT}/{t}/scene.json.new', f'{OUT}/{t}/scene.json')
+    return n
+print('boulders', sum(boulders(t) for t in tiles))
+for f in os.listdir(OUT + '/common'):   # bark of an early bake, still without its fine grain
+    if f.endswith('.json') and '"bark"' in (s := open(f'{OUT}/common/{f}').read()):
+        J = json.loads(s); m = J['materials'].get('bark')
+        if m and 'detail' not in m: m.update(rough=.9, detail='../common/bark_d.webp', detailN='../common/bark_dn.webp'); json.dump(J, open(f'{OUT}/common/{f}', 'w'), separators=(',', ':'))
 # stonework along the roads, on the heights of the baked floors
-from film.web import props
+from film.web import props, shore
 floor, STAND = props.Floor(OUT, tiles), []
 for t in tiles:
     b = open(f'{OUT}/{t}/scene.bin', 'rb').read()
     for e in floor.J[t]['instances']:
         far = json.load(open(f"{OUT}/common/{e['p']}.json"))['far']; a = np.frombuffer(b, '<f4', e['m'][1] * 9, e['m'][0]).reshape(-1, 9)
         if far > 1000 or e['p'] in SHRUB: STAND.append(np.stack([a[:, 0], -a[:, 2], np.full(len(a), .45) if far > 1000 else .6 * a[:, 7]], 1))
-LAID = props.lay(floor, np.concatenate(STAND)); floor.save(); props.write(OUT, json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']); print('stonework', {k: len(v) for k, v in LAID.items()})
+LAID = props.lay(floor, STAND := np.concatenate(STAND)); STAND = np.concatenate([STAND, [(o[0], o[1], .8) for k in ('石凳', '石燈') for o in LAID[k]]])
+LAID.update(shore.lay(floor, STAND, props.quat, props.frame, lambda x, y: np.min([G.seg(x, y, P) for P in Y.ROADS + Y.LINKS], 0))); floor.save(); TREES = {k: LAID.pop(k) for k in list(LAID) if k[0] == '園'}; print('trees set', {k: len(v) for k, v in TREES.items()}); shore.write(OUT, json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0'], props.key); props.write(OUT, json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']); print('stonework', {k: len(v) for k, v in LAID.items()})
 # a short lawn, and 書帶草 edging every road
 def turf(t):
     b, rng = Y.box(t), np.random.default_rng(900 + Y.TILES.index(t)); x, y = rng.uniform(b[0], b[1], 70000), rng.uniform(b[2], b[3], 70000); r = np.full(len(x), 99.)
@@ -65,7 +83,7 @@ def turf(t):
     for k, v in LAID.items():
         v = [o for o in v if b[0] <= o[0] < b[1] and b[2] <= o[1] < b[3]]
         near = lambda x, y, w=np.linspace(0, 6.283, 13)[:-1]: np.percentile(L[((y - b[2] + 2.7 * np.sin(w)) / 60 * 256).astype(int).clip(0, 255), ((x - b[0] + 2.7 * np.cos(w)) / 60 * 256).astype(int).clip(0, 255)], 65)   # the ground is dark under the paving: take the light beside the road
-        if v: s = np.array([(o[0], o[2], -o[1], *o[3], 1., float(np.clip(near(o[0], o[1]), .35, 1.1))) for o in v], '<f4'); E.append(dict(p=props.key(k), off=len(B), n=len(s))); B += s.tobytes()
+        if v: s = np.array([(o[0], o[2], -o[1], *o[3], o[4] if len(o) > 4 else 1., float(np.clip(near(o[0], o[1]), .35, 1.1))) for o in v], '<f4'); E.append(dict(p=props.key(k), off=len(B), n=len(s))); B += s.tobytes()
     open(f'{OUT}/{t}/turf.bin', 'wb').write(B); return [e for e in E if e['n']]
 sky0 = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']; GR = there(keys('grass_medium_01', 'large')); TURF = {t: turf(t) for t in tiles}; print('turf', len(GR), 'kinds', sum(e['n'] for v in TURF.values() for e in v))
 # trees and other plants seen from any distance
@@ -75,6 +93,7 @@ for t in tiles:
     for e in J['instances']:
         if e['p'] not in big: big[e['p']] = (json.load(open(f"{OUT}/common/{e['p']}.json"))['far'] > 1000, [])
         if big[e['p']][0]: big[e['p']][1].append(b[e['m'][0]:e['m'][0] + e['m'][1] * 36])
+for k, v in TREES.items(): big.setdefault(key(k), (True, []))[1].append(np.array([(o[0], o[2], -o[1], *o[3], o[4], 1.) for o in v], '<f4').tobytes())
 for p, (far, L) in big.items():
     if far: b = b''.join(L); T.append(dict(p=p, off=len(blob), n=len(b) // 36)); blob += b
 open(f'{OUT}/trees.bin', 'wb').write(blob)

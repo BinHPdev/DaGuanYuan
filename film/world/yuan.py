@@ -29,7 +29,17 @@ def height(x, y):
     for k, f in RELIEF.items():
         w = 1 - G.sm(rect(x, y, k) / 5)
         if np.any(w > 0): u, v = G.local(x, y, PL[k]); z = z + w * f(u, v)
-    return z
+    return shelf(x, y, z) if SHELF else z
+SHELF = []   # roads that cross a hillside lie on a level bench cut into it: (points, their heights, half width, slope beyond)
+def shelf(x, y, z):
+    x, y, z = np.broadcast_arrays(x, y, z); z = np.array(z, float); lo, hi = np.min([o[0].min(0) for o in SHELF], 0) - 6, np.max([o[0].max(0) for o in SHELF], 0) + 6; m = (x > lo[0]) & (x < hi[0]) & (y > lo[1]) & (y < hi[1])
+    if not m.any(): return z
+    u, v, c = x[m], y[m], z[m]
+    for q, hq, r, o in SHELF:
+        D, h = np.full(len(u), 99.), np.zeros(len(u))
+        for a, b, ha, hb in zip(q[:-1], q[1:], hq[:-1], hq[1:]): e = b - a; t = np.clip(((u - a[0]) * e[0] + (v - a[1]) * e[1]) / (e @ e), 0, 1); d = np.hypot(u - a[0] - t * e[0], v - a[1] - t * e[1]); k = d < D; D[k] = d[k]; h[k] = (ha + t * (hb - ha))[k]
+        w = 1 - G.sm((D - r) / o); c = c * (1 - w) + h * w
+    z[m] = c; return z
 H = lambda x, y: float(height(np.array(float(x)), np.array(float(y))))
 P_ = lambda *a: np.array(a, float).reshape(-1, 2)
 G.PATHS[:] = [P_(*p) for p in (
@@ -45,6 +55,12 @@ G.PATHS[:] = [P_(*p) for p in (
     (-36, 60, -44, 78, -48, 88), (-4, 78, -14, 71, -26, 68.6, -33, 70, -40.4, 70), (96, -20, 80, 6, 70, 26), (14, -33, 19, -12, 20, 2.6))]
 # short links to gates: paved like the roads, but unknown to the planting so that its random draws stay the same in every tile
 OLD = {(-36., 60.): P_(-39.4, 59.1, -44, 58.6, -48.2, 61.4, -48.8, 70, -47.4, 79, -48, 88), (-4., 78.): P_(-4, 78, -14, 71, -26, 68.6, -31, 71.2, -37, 73.4, -48.4, 73.6)}   # laid anew round the west end of 凹晶溪館; the planting still knows the old line, so that nothing else moves
+def bench(P, at):
+    """An even grade along P through the given heights: at = [(share of the length, height or None for the lie of the land)]."""
+    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], int(s[-1] / .6)); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13; Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1); a, h = zip(*[(q * s[-1], H(*Q[min(int(q * len(Q)), len(Q) - 1)]) if z is None else z) for q, z in at])
+    return Q, np.convolve(np.pad(np.interp(t, a, h), 4, 'edge'), np.ones(9) / 9, 'valid')
+SHELF.append(bench(OLD[-4., 78.], [(0, None), (.03, None), (.42, 4.52), (.56, 4.52), (.97, None), (1, None)]) + (1.7, 3.6))   # below the terrace of 嘉蔭堂
+SHELF.append((P_(140, 114, 140, 114.1), [H(140, 114)] * 2, 2.8, 3.))   # a landing on the slope behind 怡紅院
 ROADS = [OLD.get(tuple(p[0]), p) if len(p) in (3, 5) else p for p in G.PATHS]
 def alley(x, y): u, v = x - PL['liaofeng']['x'], y + PL['liaofeng']['z']; return -4 < u < 11.5 and -18 < v < -11
 def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2 and not alley(x, y)
@@ -71,7 +87,7 @@ def film(k, W):
     bpy.context.view_layer.update(); tilt = lambda x, y: abs(x) < w + .7 and -f - .7 < y < b + .7
     for o in list(c.all_objects):
         n = o.name.split('.')[0]; m = [x.name for x in o.data.materials if x] if o.type == 'MESH' else []
-        if o.type == 'LIGHT' and not o.get('room') or n in ('水', '坡地', '苔地') or any('jacaranda' in x for x in m) or (n in ('地', '院地') and not bare(o)): bpy.data.objects.remove(o); continue
+        if o.type == 'LIGHT' and not o.get('room') or n in ('水', '稻田水', '坡地', '苔地') or any('jacaranda' in x for x in m) or (n in ('地', '院地') and not bare(o)): bpy.data.objects.remove(o); continue
         plant = m and all(pl.GREEN.search(x) for x in m)
         if plant and not tilt(o.location.x, o.location.y) and 'ivy' not in m: bpy.data.objects.remove(o); continue
         if n == '地': o.name = o.data.name = '鋪地'
@@ -130,7 +146,7 @@ def roads(c, inside, rng):
         others = [q for j, q in enumerate(PATHS) if j != pi]
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); step = t[1]; Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
-        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = soil(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); zc = ZC.mean(1)  # lies on the slope, across as well as along
+        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = soil(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); up = np.pad(np.maximum(0, (Z + .035 - ZC).max(1)), 4); up = np.max([up[j:len(up) - 4 + j] for j in range(5)], 0); ZC = ZC + np.convolve(up, np.ones(5) / 5, 'valid')[:, None]; zc = ZC.mean(1)  # lies on the slope, across as well as along
         ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; near = lambda n: np.convolve(np.pad(steep.astype(float), n), np.ones(2 * n + 1), 'valid') > 0; lift = np.convolve(np.pad((np.maximum(ZC, Z + .04).max(1) - zc) * near(2), 1, 'edge'), np.ones(3) / 3, 'valid') * near(1); f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(np.interp(o, off, ZC[i])) + h)
         clear = lambda p: all(np.hypot(*(p - h)) > 2.5 for h in hub) and all(float(G.seg(p[0], p[1], q)) > 1.2 for q in others)  # no kerb across another road
         kerb = {q: [s[-1] > 5 and clear(Q[i] + S[i] * q * 1.24) and ok[i] and not steep[i] for i in range(len(Q))] for q in (-1, 1)}; run = lambda q, i: any(all(kerb[q][max(j, 0):j + 3]) for j in range(i - 2, i + 1))  # nor single stones left over
