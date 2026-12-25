@@ -405,6 +405,10 @@ for j in range(ny):
         x, y = xs[i], ys[j]
         if abs(x) > P_.reach[0] or abs(y) > P_.reach[1] or fl[j, i] < -5 and P_.reach[2] is None and not TILE: continue
         h = tree.ray_cast((x, y, P_.reach[2] or (fz[j, i] + 1.9 if fz[j, i] > -9 else gz[j, i] + 2.35 if fl[j, i] > -5 else 3.5)), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
+        near = [v for v in (fl[j, i - 1] if i else -9, fl[j - 1, i] if j else -9) if v > max(z, -5) + .2]  # the ray may have gone through the crack between two planks: a foot would not
+        for ox, oy in ((.04, 0), (0, .04)) if near else ():
+            k = tree.ray_cast((x + ox, y + oy, near[0] + 1.9), (0, 0, -1))[0]
+            if k and min(abs(k.z - v) for v in near) < .04: z = k.z; break
         if z < .3 and wet(np.array(x), np.array(y)) < .35: z = -9
         if z > -5 and any((r := tree.ray_cast((x, y, z + hh), d, .24))[0] for hh in (.55, 1.1) for d in D): z = -9
         if inn[j, i] and z > fz[j, i] + .36: z = -9  # seats and tables are not stairs

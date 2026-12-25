@@ -8,6 +8,10 @@ A walkable 3D reconstruction of the Grand View Garden from *Dream of the Red Cha
 
 ## R13 · 逐处细修
 
+**自动漫游**：打开 `walk.html` 点「自动漫游」（或直接打开 `walk.html?roam`），以人的视线从正门走遍全园 26 处，约二十四分钟；空格暂停，拖动环顾，按 WASD 随时换成自己走。
+
+![自动漫游途中九处](docs/r13/manyou.jpg)
+
 ![凹晶溪館与紫菱洲，前后对照](docs/r13/aojing-zhuijin.jpg)
 
 ![沁芳閘，左上为原样](docs/r13/qinfangzha.jpg)
