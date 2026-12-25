@@ -2,6 +2,7 @@
 import bpy, os
 from .core import ASSETS
 _cache = {}
+WEB = False  # set by the web export: vertex colours must not catch single creases
 
 class G:
     """Tiny node-graph helper: sockets and plain values mix freely."""
@@ -93,11 +94,11 @@ def lacquer(kind='red'):
 @mat
 def stone(kind='white'):
     g = G('stone_' + kind); tint = g.attr('tint')
-    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24), 'jade': (.62, .60, .55), 'carved': (.50, .505, .485), 'marble': (.74, .735, .70)}[kind]; dirt = {'jade': 1.15, 'marble': .42}.get(kind, 1.0)  # 漢白玉: whiter, less weathered
+    base = {'white': (.54, .52, .47), 'grey': (.27, .262, .24), 'jade': (.62, .60, .55), 'carved': (.50, .505, .485), 'qingbai': (.66, .655, .62), 'marble': (.74, .735, .70)}[kind]; dirt = {'jade': 1.15, 'marble': .42}.get(kind, 1.0)  # 漢白玉: whiter, less weathered
     d = g.hsv(g.tex('concrete_floor_worn_001', 'diff', .55, True), s=.4, v=1.35); c = g.mix(.6, base, d, 'OVERLAY')
-    c = g.mix(1, c, g.mix(tint, *(((.085, .080, .066), (1.22, 1.21, 1.17)) if kind == 'carved' else ((.80, .79, .76), (1.12, 1.10, 1.05)))), 'MULTIPLY')  # carved: tint is the depth of the cut, hollows hold dirt
+    c = g.mix(1, c, g.mix(tint, *(((.085, .080, .066), (1.22, 1.21, 1.17)) if kind in ('carved', 'qingbai') else ((.80, .79, .76), (1.12, 1.10, 1.05)))), 'MULTIPLY')  # carved: tint is the depth of the cut, hollows hold dirt
     streak = g.ramp(g.noise(1, 7, .65, g.scale(g.co, (5.5, 5.5, .35))), .48, .72)
-    c = g.mix(g.math('MULTIPLY', streak, 0. if kind == 'carved' else .55 * dirt), c, (.10, .098, .082))
+    c = g.mix(g.math('MULTIPLY', streak, 0. if kind in ('carved', 'qingbai') else .55 * dirt), c, (.10, .098, .082))
     c = g.mix(g.ramp(g.noise(9, 8, .7), .60, .74, 0, .6 * dirt), c, (.16, .155, .115))
     moss = g.math('MULTIPLY', g.ramp(g.up(), .3, .9), g.ramp(g.noise(2.3, 7, .7), .58, .70)); c = g.mix(g.math('MULTIPLY', moss, .65 * dirt), c, (.055, .065, .022))
     c = g.mix(g.ramp(g.ao(.2), .25, .9, .8, 0), c, (.035, .034, .026)); c, r = damp(g, c, (.72, .72, .72))
@@ -242,6 +243,12 @@ def rape_flower(): return _leaf('rape_flower', (.72, .50, .015), (.85, .66, .04)
 @mat
 def ivy(): return _leaf('ivy', (.020, .055, .012), (.070, .125, .026), (.10, .14, .06), .30, .40)
 @mat
+def sedge(): return _leaf('sedge_grass', (.016, .042, .012), (.050, .092, .026), (.06, .09, .035), .22, .42)
+@mat
+def dujuan(): return _leaf('dujuan_haitang', (.78, .16, .22), (.60, .035, .075), (.75, .22, .26), .40, .5)
+@mat
+def mudan(): return _leaf('mudan_haitang', (.84, .50, .56), (.74, .20, .32), (.84, .55, .60), .40, .5)
+@mat
 def paper(): g = G('paper'); c = g.mix(g.noise(3, 6), (.60, .53, .40), (.72, .66, .53)); g.bsdf(c, .9); return g.m
 @mat
 def cloth(): g = G('cloth'); c = g.mix(g.noise(2, 6), (.030, .060, .105), (.050, .095, .155)); g.bsdf(c, .85, g.bump(g.noise(60, 3), .002, .5)); return g.m
@@ -250,6 +257,14 @@ def pale(m, moss=.8, white=.6):
     """白石苔斑 variant of a scanned rock material: bleached, with moss where it faces up."""
     n = m.name; m = m.copy(); m.name = '%s.%03d' % (n, moss * 100); g = object.__new__(G); g.m, g.t = m, m.node_tree; p = next(n for n in g.t.nodes if n.type == 'BSDF_PRINCIPLED'); s = p.inputs['Base Color']; c = s.links[0].from_socket if s.links else tuple(s.default_value)[:3]
     co = g.pos(); d = g.hsv(c, s=.35, v=1.6); d = g.mix(white * .5, d, (.36, .355, .32)); d = g.mix(g.math('MULTIPLY', g.ramp(g.noise(1, 7, .65, g.scale(co, (2.6, 2.6, .28))), .48, .68), .6), d, (.10, .10, .082)); d = g.mix(g.ramp(g.noise(.9, 8, .7, co), .5, .72, 0, .6), d, (.17, .165, .14)); d = g.mix(g.ramp(g.ao(.8), .2, .85, .75, 0), d, (.055, .055, .042)); k = g.math('MULTIPLY', g.ramp(g.up(), .0, .6), g.ramp(g.noise(.8, 8, .7, co), .38, .54)); d = g.mix(g.math('MULTIPLY', k, moss), d, g.mix(g.noise(12, 5, co=co), (.028, .048, .010), (.085, .115, .028))); g.t.links.new(d, s); return m
+@mat
+def taihu():
+    """湖石: weathered grey limestone, tint 1 on ridges and 0 in hollows. Dark hollows and creases that run down the stone, pits, moss only where water stands."""
+    g = G('taihu'); t = g.attr('tint'); co = g.pos(); d = g.hsv(g.tex('rock_face_03', 'diff', .30, True), s=.25, v=1.4); c = g.mix(.5, (.262, .264, .252), d, 'OVERLAY'); c = g.mix(g.ramp(g.noise(.55, 7, .65, co), .40, .66), c, g.hsv(c, s=.8, v=1.22)); c = g.mix(g.ramp(g.noise(.9, 3, .5, co), .42, .60, 0, .5), c, (.185, .182, .165)); c = g.mix(g.ramp(t, .28, .52, .95, 0), c, (.050, .050, .044)); c = g.mix(g.ramp(t, .55, .85, 0, .55), c, (.345, .342, .322))
+    c = g.mix(g.math('MULTIPLY', g.ramp(g.noise(1, 7, .65, g.scale(co, (2.8, 2.8, .30))), .48, .70), .6), c, (.085, .084, .072)); c = g.mix(g.math('MULTIPLY', g.math('MULTIPLY', g.ramp(g.up(), .35, .85), g.ramp(g.noise(.7, 8, .7, co), .50, .64)), .75), c, g.mix(g.noise(9, 5, co=co), (.035, .055, .014), (.085, .115, .030)))
+    c = g.mix(g.ramp(g.ao(.6), .15, .8, .75, 0), c, (.028, .028, .024)); on = g.attr('patch') if WEB else 1.; f = lambda s, w, a: g.ramp(g.math('ABSOLUTE', g.math('SUBTRACT', g.noise(1, 4, .5, g.scale(co, (s, s, s * .42)), .5), .5)), 0, w, a, 0)   # on the web the fine work is in the detail map alone
+    v = g.n('ShaderNodeTexVoronoi', feature='SMOOTH_F1'); g.set(v.inputs['Vector'], g.scale(co, (6.5, 6.5, 4.5))); v.inputs['Scale'].default_value = 1; v.inputs['Smoothness'].default_value = .35; pit = g.ramp(v.outputs['Distance'], .10, .34, 1, 0); k = g.math('MAXIMUM', g.math('MAXIMUM', f(1.9, .055, 1.), f(4.6, .05, .5)), g.math('MULTIPLY', pit, .75)); c = g.mix(g.math('MULTIPLY', k, g.math('MULTIPLY', on, .56)), c, (.055, .054, .046))
+    h = g.math('ADD', g.math('ADD', g.math('MULTIPLY', g.noise(9, 8, .72, co), .7), g.tex('rock_face_03', 'disp', .30)), g.math('MULTIPLY', k, -1.15)); g.bsdf(c, .88, g.bump(h, .06, 1.)); return g.m
 @mat
 def snow():
     g = G('snow'); co = g.pos(); p = g.bsdf(g.mix(g.noise(.7, 5, co=co), (.74, .78, .84), (.86, .88, .90)), .6, g.bump(g.math('ADD', g.noise(7, 7, .6, co), g.math('MULTIPLY', g.noise(70, 4, .6, co), .12)), .03, .6)); p.inputs['Subsurface Weight'].default_value = .25; p.inputs['Subsurface Radius'].default_value = (.03, .04, .05); return g.m
@@ -299,3 +314,12 @@ def jinzhuan():
     g = G('jinzhuan'); t = g.attr('tint'); c = g.mix(t, (.052, .050, .046), (.092, .088, .080)); c = g.mix(g.ramp(g.noise(2.2, 7, .65), .42, .70, 0, .5), c, (.115, .108, .095)); g.bsdf(c, .30, g.bump(g.noise(40, 5), .001, .3)); return g.m
 @mat
 def inkwash(): g = G('inkwash'); g.bsdf(g.mix(g.attr('tint'), (.62, .56, .43), (.016, .017, .019)), .92); return g.m
+@mat
+def huajie():
+    """花街鋪地: 海棠芝花, outlined in tiles set on edge and filled with pebbles, white inside the flower and slate outside. One flower to half a metre, so that it joins at every metre."""
+    g = G('huajie'); x, y, _ = g.xyz(g.co)[:3]; f = lambda v: g.math('SUBTRACT', g.math('FRACT', g.math('DIVIDE', v, .5)), .5); u, v = (g.math('MULTIPLY', f(c), .5) for c in (x, y)); au, av = g.math('ABSOLUTE', u), g.math('ABSOLUTE', v)
+    hyp = lambda a, b: g.math('SQRT', g.math('ADD', g.math('MULTIPLY', a, a), g.math('MULTIPLY', b, b))); d = g.math('MINIMUM', hyp(g.math('SUBTRACT', au, .085), v), hyp(u, g.math('SUBTRACT', av, .085))); rim = g.math('ABSOLUTE', g.math('SUBTRACT', d, .098)); box = g.math('SUBTRACT', .25, g.math('MAXIMUM', au, av)); eye = g.math('ABSOLUTE', g.math('SUBTRACT', hyp(u, v), .040))
+    line = g.math('MINIMUM', g.math('MINIMUM', rim, box), eye); edge = g.ramp(line, .006, .010, 1, 0); wrap = g.n('ShaderNodeCombineXYZ'); [g.set(wrap.inputs[i], g.math('MULTIPLY', g.math('FRACT', c), 1.)) for i, c in enumerate((x, y))]
+    a = g.n('ShaderNodeTexVoronoi'); e = g.n('ShaderNodeTexVoronoi', feature='DISTANCE_TO_EDGE'); [(g.set(q.inputs['Vector'], wrap.outputs[0]), setattr(q.inputs['Scale'], 'default_value', 42.)) for q in (a, e)]; r = g.xyz(a.outputs['Color'])[0]
+    inn = g.ramp(d, .094, .099, 1, 0); core = g.ramp(hyp(u, v), .036, .041, 1, 0); st = g.mix(inn, g.mix(r, (.10, .105, .105), (.21, .21, .20)), g.mix(r, (.31, .30, .26), (.46, .45, .40))); st = g.mix(core, st, g.mix(r, (.20, .115, .085), (.27, .165, .12))); gap = g.ramp(e.outputs['Distance'], .03, .14)
+    c = g.mix(gap, (.10, .095, .075), st); c = g.mix(edge, c, (.085, .09, .092)); c = g.mix(g.math('LESS_THAN', g.attr('tint'), .25), c, (.200, .196, .178)); h = g.math('MAXIMUM', edge, g.math('MULTIPLY', gap, .8)); g.bsdf(c, .72, g.bump(h, .010, .9)); return g.m

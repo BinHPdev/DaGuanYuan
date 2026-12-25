@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 from mathutils import Matrix
 from ..lib.core import Builder, V, collection, unit
 from ..lib import mats, arch, roof, plants, kit
-from . import garden as G, xiaoxiang, yihong, hengwu, daoxiang, xingqin, zhengmen, cuizhang, longcui
+from . import garden as G, xiaoxiang, yihong, hengwu, daoxiang, xingqin, zhengmen, cuizhang, longcui, menlou, tingyuan as ty, zha
 SIDE_, NX, NY, X_, Y_ = 60, 7, 6, -210, -180
 def box(name): i, j = int(name[1]), int(name[2]); return X_ + SIDE_ * i, X_ + SIDE_ * (i + 1), Y_ + SIDE_ * j, Y_ + SIDE_ * (j + 1)
 TILES = [f'y{i}{j}' for j in range(NY) for i in range(NX)]
@@ -29,7 +29,19 @@ def height(x, y):
     for k, f in RELIEF.items():
         w = 1 - G.sm(rect(x, y, k) / 5)
         if np.any(w > 0): u, v = G.local(x, y, PL[k]); z = z + w * f(u, v)
-    return z
+    return shelf(x, y, z) if SHELF else z
+SHELF = []   # roads that cross a hillside lie on a level bench cut into it: (points, their heights, half width, slope beyond)
+def shelf(x, y, z):
+    x, y, z = np.broadcast_arrays(x, y, z); z = np.array(z, float); lo, hi = np.min([o[0].min(0) for o in SHELF], 0) - 6, np.max([o[0].max(0) for o in SHELF], 0) + 6; m = (x > lo[0]) & (x < hi[0]) & (y > lo[1]) & (y < hi[1])
+    if not m.any(): return z
+    u, v, c = x[m], y[m], z[m]
+    for q, hq, r, o, *court in SHELF:
+        D, h = np.full(len(u), 99.), np.zeros(len(u))
+        for a, b, ha, hb in zip(q[:-1], q[1:], hq[:-1], hq[1:]): e = b - a; t = np.clip(((u - a[0]) * e[0] + (v - a[1]) * e[1]) / (e @ e), 0, 1); d = np.hypot(u - a[0] - t * e[0], v - a[1] - t * e[1]); k = d < D; D[k] = d[k]; h[k] = (ha + t * (hb - ha))[k]
+        w = 1 - G.sm((D - r) / o)
+        if court and court[0]: w = w * G.sm(rect(u, v, court[0]) / .7)
+        c = c * (1 - w) + h * w
+    z[m] = c; return z
 H = lambda x, y: float(height(np.array(float(x)), np.array(float(y))))
 P_ = lambda *a: np.array(a, float).reshape(-1, 2)
 G.PATHS[:] = [P_(*p) for p in (
@@ -45,11 +57,28 @@ G.PATHS[:] = [P_(*p) for p in (
     (-36, 60, -44, 78, -48, 88), (-4, 78, -14, 71, -26, 68.6, -33, 70, -40.4, 70), (96, -20, 80, 6, 70, 26), (14, -33, 19, -12, 20, 2.6))]
 # short links to gates: paved like the roads, but unknown to the planting so that its random draws stay the same in every tile
 OLD = {(-36., 60.): P_(-39.4, 59.1, -44, 58.6, -48.2, 61.4, -48.8, 70, -47.4, 79, -48, 88), (-4., 78.): P_(-4, 78, -14, 71, -26, 68.6, -31, 71.2, -37, 73.4, -48.4, 73.6)}   # laid anew round the west end of 凹晶溪館; the planting still knows the old line, so that nothing else moves
+def bench(P, at):
+    """An even grade along P through the given heights: at = [(share of the length, height or None for the lie of the land)]."""
+    s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], int(s[-1] / .6)); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13; Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1); a, h = zip(*[(q * s[-1], H(*Q[min(int(q * len(Q)), len(Q) - 1)]) if z is None else z) for q, z in at])
+    return Q, np.convolve(np.pad(np.interp(t, a, h), 4, 'edge'), np.ones(9) / 9, 'valid')
+SHELF.append(bench(OLD[-4., 78.], [(0, None), (.03, None), (.42, 4.52), (.56, 4.52), (.97, None), (1, None)]) + (1.7, 3.6))   # below the terrace of 嘉蔭堂
+SHELF.append((P_(140, 114, 140, 114.1), [H(140, 114)] * 2, 2.8, 3.))   # a landing on the slope behind 怡紅院
 ROADS = [OLD.get(tuple(p[0]), p) if len(p) in (3, 5) else p for p in G.PATHS]
-def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2
-LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7)]
+OLD['稻'] = ROADS[9] = P_(-94.4, -42.4, -94.6, -37, -95.8, -30, -98.7, -20, -101.1, -11, -102.6, -3, -103.4, 3, -108, 7.6, -118, 9.6, -131, 14, -131, 32, -126, 50, -112, 64, -114.1, 68.7)   # along the foot of the hill, by the fields of 稻香村; the old line went over its steep flank
+def terrace(k, a, b, o=5., court=None, at=None):
+    """Cut a level bed for the part of road k between the points nearest to a and b, where it crosses a steep hillside: without it one end of each step hangs in the air. It keeps the lie of the land along the road, or the heights at = (shares of the length, heights), and leaves the court beside it alone."""
+    P = ROADS[k]; s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], int(s[-1] / .6)); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); w = np.ones(13) / 13; Q[6:-6] = np.stack([np.convolve(Q[:, i], w, 'valid') for i in (0, 1)], 1)
+    i, j = sorted(int(np.argmin(np.hypot(*(Q - e).T))) for e in (a, b)); Q = Q[i:j + 1]; h = height(Q[:, 0], Q[:, 1]); m = np.convolve(np.pad(h if at is None else np.interp(np.linspace(0, 1, len(Q)), *at), 7, 'edge'), np.ones(15) / 15, 'valid'); e = G.sm(np.minimum(np.arange(len(Q)), np.arange(len(Q))[::-1]) / 7.); return Q, h * (1 - e) + m * e, 1.75, o, court
+SHELF += [terrace(*q) for q in ((9, (-94.4, -41.6), (-103.4, 4), 5., 'daoxiang', ((0, .22, .5, .75, 1), (3.4, 1.7, 1.6, 2.2, 2.4))), (11, (-97, 92), (-39, 128), 5., 'hengwu'), (13, (120, 103), (139.4, 113.4), 4.), (15, (139.5, 111), (135, 98), 3.), (19, (-50, -6), (-52, 11.5), 4., 'luxue'), (20, (-45.5, 59), (-48.6, 67), 3.))]
+OLD['閘'] = ROADS[17] = P_(140, 114, 147.5, 110.2, 153, 108.9, 156.6, 109.2, 158.9, 110.6, 160.1, 112.4, 160.6, 114.3, *zha.FOOT_S)   # to the steps of 沁芳閘; the old line ended in the grass
+OLD['岸'] = P_(*zha.FOOT_N, 165.4, 138.6, 165.2, 140.4, 163.9, 141.7, 161.5, 142, 157, 140.6, 150, 138, 136, 134, 122, 129.6, 111, 124.5, 107, 119)   # and back along the north bank
+def alley(x, y): u, v = x - PL['liaofeng']['x'], y + PL['liaofeng']['z']; return -4 < u < 11.5 and -18 < v < -11
+def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2 and not alley(x, y)
+LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7), OLD['岸']]
 # courts with their own soil: wall lines in local metres (half width, front, back)
-YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss_dark'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
+YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
+
+def rect_yard(x, y, k): w, f, b, _ = YARD[k]; u, v = G.local(x, y, PL[k]); return (np.abs(u) < w) & (v > -f) & (v < b)
 
 # ---------- places ----------
 def frame(k): p = PL[k]; a = 0. if k in ('zhengmen', 'zhengdian') else p.get('rot') or 0.; return Matrix.Translation((p['x'], -p['z'], 0. if k in G.WET else G.LEVEL[k])) @ Matrix.Rotation(a, 4, 'Z')
@@ -59,16 +88,16 @@ def bare(o):
 def film(k, W):
     from film.web import places as pl  # shared with the single scenes
     c = collection('景_' + k, W); R = np.random.default_rng; w, f, b, _ = YARD.get(k, (0, 0, 0, 0))
-    if k == 'xiaoxiang': xiaoxiang.build(c, R(5), (float(xiaoxiang.path_x(-11.2)) + .10, -11.2, 1.42)); pl.gateway(c, -15, R(105), xiaoxiang.wall, 13, 2.7)
-    if k == 'yihong': yihong.build(c, R(7), (-1, -14.6, 1.55)); r = R(107); pl.gateway(c, -17, r, xiaoxiang.wall, 11.4, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.4, 16), (11.4, 16), 3.0, r); q.build(c)
-    if k == 'hengwu': hengwu.build(c, R(20), (5.4, -16.2, 1.6)); r = R(120); pl.gateway(c, -18, r, xiaoxiang.wall, 11.6, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.6, 15), (11.6, 15), 3.0, r); [xiaoxiang.wall(q, (s * 11.6, -18), (s * 11.6, 15), 3.0, r) for s in (-1, 1)]; q.build(c)
+    if k == 'xiaoxiang': xiaoxiang.build(c, R(5), (float(xiaoxiang.path_x(-11.2)) + .10, -11.2, 1.42)); menlou.bamboo(c, -15, R(105), xiaoxiang.wall, 13, 2.7)
+    if k == 'yihong': yihong.build(c, R(7), (-1, -14.6, 1.55)); r = R(107); menlou.chuihua(c, -17, r, xiaoxiang.wall, 11.4, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.4, 16), (11.4, 16), 3.0, r); q.build(c)
+    if k == 'hengwu': hengwu.build(c, R(20), (5.4, -16.2, 1.6)); r = R(120); menlou.brick(c, -18, r, xiaoxiang.wall, 11.6, 3.0); q = Builder('後牆'); xiaoxiang.wall(q, (-11.6, 15), (11.6, 15), 3.0, r); [xiaoxiang.wall(q, (s * 11.6, -18), (s * 11.6, 15), 3.0, r) for s in (-1, 1)]; q.build(c)
     if k == 'daoxiang': daoxiang.build(c, R(16), (99, 99, 1)); w, f, b = 18.6, 23.4, 15
     if k == 'zhengdian': xingqin.build(c, R(18), (-10.6, -43, 1.9)); pl.thin_towers(c.all_objects); w, f, b = 34, 34.2, 34
     if k == 'zhengmen': zhengmen.build(c, R(14), (-6.0, -15.2, 1.35)); w, f, b = 35, 29, 41
     bpy.context.view_layer.update(); tilt = lambda x, y: abs(x) < w + .7 and -f - .7 < y < b + .7
     for o in list(c.all_objects):
         n = o.name.split('.')[0]; m = [x.name for x in o.data.materials if x] if o.type == 'MESH' else []
-        if o.type == 'LIGHT' and not o.get('room') or n in ('水', '坡地', '苔地') or any('jacaranda' in x for x in m) or (n in ('地', '院地') and not bare(o)): bpy.data.objects.remove(o); continue
+        if o.type == 'LIGHT' and not o.get('room') or n in ('水', '稻田水', '坡地', '苔地') or any('jacaranda' in x for x in m) or (n in ('地', '院地') and not bare(o)): bpy.data.objects.remove(o); continue
         plant = m and all(pl.GREEN.search(x) for x in m)
         if plant and not tilt(o.location.x, o.location.y) and 'ivy' not in m: bpy.data.objects.remove(o); continue
         if n == '地': o.name = o.data.name = '鋪地'
@@ -78,29 +107,33 @@ def film(k, W):
 FILM = ('xiaoxiang', 'yihong', 'hengwu', 'daoxiang', 'zhengdian', 'zhengmen'); PLAIN = ('ouxiang', 'qinfangting', 'qiushuang', 'zhuijin', 'liaofeng', 'luxue', 'longcui', 'tubi', 'jiayin', 'aojing', 'xingye', 'dicui', 'fengyao', 'zhedai', 'qinfangzha')
 REACH = {'zhengdian': (30, 36, 35), 'zhengmen': (37, 31, 42), 'ouxiang': (30, 27, 31), 'qinfangting': (20, 15, 15), 'fengyao': (11, 3, 3), 'zhedai': (7, 11, 11), 'qinfangzha': (4, 10, 10), 'dicui': (6, 16, 6), 'aojing': (8, 7, 7)}
 def touches(k, b, m):
-    w, f, d = REACH.get(k) or G.FOOT[k]; M = frame(k); q = [M @ V3 for V3 in map(_v, ((-w, -f), (w, -f), (w, d), (-w, d)))]; return max(p.x for p in q) > b[0] - m and min(p.x for p in q) < b[1] + m and max(p.y for p in q) > b[2] - m and min(p.y for p in q) < b[3] + m
+    w, f, d = (13, 17, 17) if k == 'qinfangzha' else REACH.get(k) or G.FOOT[k]; M = frame(k); q = [M @ V3 for V3 in map(_v, ((-w, -f), (w, -f), (w, d), (-w, d)))]; return max(p.x for p in q) > b[0] - m and min(p.x for p in q) < b[1] + m and max(p.y for p in q) > b[2] - m and min(p.y for p in q) < b[3] + m
 def _v(p): from mathutils import Vector; return Vector((*p, 0))
 def owner(k): return f"y{int((PL[k]['x'] - X_) // SIDE_)}{int((-PL[k]['z'] - Y_) // SIDE_)}"
 
 def garnish(k, c, rng):
-    """Planting for courts without a film scene, after what the novel says grows there."""
-    z = lambda x, y: 0.; put = lambda S, pts, lo=.9, hi=1.15: [plants.put(c, S[i % len(S)], (x, y, .03), rng.uniform(0, 6.28), rng.uniform(lo, hi)) for i, (x, y) in enumerate(pts)]
-    T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); R = plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02')
-    if k == 'longcui': put([plants.haitang('紅梅%d' % i, i + 80, h, 6, mats.hongmei(), 72, 0, 1.5, .12) for i, h in enumerate((4.8, 5.4))], [(-9, -2), (-4.8, 2.6), (4.6, 1.4), (-9.5, 5), (-5.4, 6.8), (11, -2.5), (-11, 11), (11.4, 12)]); put(R, [(-8, .6), (-3.4, .4), (3.6, 4), (-11, 7)], .4, .8)  # 「有十數株紅梅」
-    if k == 'qiushuang': put([plants.banana('秋蕉', 2, 3.0)], [(5.8, -4.6), (7.2, -5.6), (6.4, -6.8), (4.9, -6.0)]); put(T, [(-4.6, -6.2), (8.2, -9.6)], 1.25, 1.4); put(R, [(4.2, -4.6), (7.8, -3.4), (-6, -9.6)], .4, .7)  # 「桐剪秋風」「蕉下客」
-    if k == 'liaofeng': put([plants.haitang('蓼棠', 9, 4.8)], [(-5.6, -4.8), (-6.6, -8.6)]); put(R, [(-4.2, -6), (4.4, -7.4), (-7.6, -2.4)], .4, .8)
-    if k in YARD:
-        w, f, b, _ = YARD[k]; b = Builder('院路'); y1 = {'longcui': 2.6, 'qiushuang': -2.6, 'liaofeng': -2.6}[k]; b.box((0, (y1 - f) / 2, -.01), (2.2, y1 + f, .10), mats.paving()); [b.beam((s * 1.2, -f, .02), (s * 1.2, y1, .02), .18, .18, mats.stone('grey'), bevel=.02) for s in (-1, 1)]; b.build(c)
-        gr = plants.scan('grass_medium_02'); fe = plants.scan('fern_02')
-        for _ in range(1500):
-            x, y = rng.uniform(-w + .4, w - .4), rng.uniform(-f + .4, y1)
-            if abs(x) > 1.45: S = fe if rng.uniform() < .1 else gr; plants.put(c, S[rng.integers(len(S))], (x, y, .0), rng.uniform(0, 6.28), rng.uniform(.4, .9))
+    """Paving, beds and planting for courts without a film scene, after what the novel says grows there."""
+    put = lambda S, pts, z=.03, lo=.9, hi=1.15: [plants.put(c, S[i % len(S)], (x, y, z), rng.uniform(0, 6.28), rng.uniform(lo, hi)) for i, (x, y) in enumerate(pts)]
+    if k not in YARD: return
+    S = ty.stock(); w, f, b, _ = YARD[k]; X = w - .5
+    if k == 'longcui':   # 「有十數株紅梅」, in two beds on either side of the way to the hall
+        ty.walk(c, -2.9, 7.3); A, B = (-11.4, -3.6, -3.4, 7.2), (3.4, 12., -3.4, 2.4); put([plants.haitang('紅梅%d' % i, i + 80, h, 6, mats.hongmei(), 72, 0, 1.5, .12) for i, h in enumerate((4.8, 5.4))], P := [(-9, -2), (-5.2, 2.6), (4.8, 1.0), (-9.5, 5), (-5.4, 5.9), (10.8, -2.3), (-7.2, .4), (7.9, -.6)], .32)
+        ty.bed(c, *A, rng, S, [(-8.2, 2.2, 2.5, 3), (-4.6, -2.2, 1.7, 5)], 'hy', 7, [(x, y, .3) for x, y in P]); ty.bed(c, *B, rng, S, [(9.3, .9, 2.1, 7)], 'hy', 5, [(x, y, .3) for x, y in P]); ty.floor(c, [(-X, X, -3., 7.)], [(-1.2, 1.2, -9, 9), A, B, (5., 12.3, 2.5, 9)]); ty.burner(c, 2.35, 5.6)
+    if k == 'qiushuang':   # 「桐剪秋風」, 「蕉下客」
+        ty.walk(c, -12., -2.4); A, B, C = (3.9, 8.6, -8., -3.6), (-6.6, -2.6, -8.4, -4.2), (6.2, 10.2, -12., -8.9); T = plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'); ba = [(5.8, -4.9), (7.4, -5.6), (6.4, -6.8), (4.9, -6.2)]; put([plants.banana('秋蕉', 2, 3.0)], ba, .32); put(T, [(-4.6, -6.2), (8.2, -10.4)], .30, 1.25, 1.4)
+        ty.bed(c, *A, rng, S, [(4.7, -7.3, 1.7, 5), (7.9, -4.3, 2.3, 3)], 'hy', 2, [(x, y, .3) for x, y in ba], kind='white'); ty.bed(c, *B, rng, S, [(-3.4, -7.6, 1.9, 7)], 'fl', 4, [(-4.6, -6.2, .3)], kind='white'); ty.bed(c, *C, rng, S, [], 'hy', 3, [(8.2, -10.4, .3)], kind='white')
+        ty.floor(c, [(-7.5, X, -12.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B, C]); ty.vat(c, 2.4, -3.0); ty.vat(c, -2.4, -3.0)
+    if k == 'liaofeng':
+        ty.walk(c, -10., -2.4); A, B = (-8.6, -3.2, -10., -3.4), (2.9, 6.2, -9.4, -4.4); put([plants.haitang('蓼棠', 9, 4.8)], [(-5.6, -4.9), (-6.6, -8.4)], .32)
+        ty.bed(c, *A, rng, S, [(-4.4, -6.8, 2.3, 7), (-7.7, -6.3, 1.7, 5)], 'mu', 6, [(-5.6, -4.9, .3), (-6.6, -8.4, .3)]); ty.bed(c, *B, rng, S, [(4.6, -6.6, 2.0, 3)], 'fl', 5); ty.floor(c, [(-X, 7., -10.5, 0.)], [(-1.2, 1.2, -13, -2.), A, B]); [ty.vat(c, s * 2.2, -2.9) for s in (-1, 1)]
 
 def place(k, W):
+    ty.BAKE = True
     rng = np.random.default_rng(1000 + sum(map(ord, k)))
     if k in FILM: c = film(k, W)
     else:
         c = G.compounds(rng, (k,))[k]; W.children.link(c); garnish(k, c, rng)
+        if k == 'qinfangzha': zha.grove(c, frame(k), height, rng)
         if k == 'dicui': G.deck_bridge(c, [(0, -13.8), (0, -4.0)], 1.12, rng, 'red', 1.8)
     M = frame(k)
     for o in c.all_objects:
@@ -112,11 +145,15 @@ def soil(x, y, st=.4):
     """Top of the ground as it is meshed (a 0.4 m lattice), whichever way its squares are split."""
     u, v = (np.asarray(x, float) + 224) / st, (np.asarray(y, float) + 194) / st; i, j = np.floor(u), np.floor(v); u, v = u - i, v - j; a, b, c, d = (height((i + p) * st - 224, (j + q) * st - 194) for p, q in ((0, 0), (1, 0), (0, 1), (1, 1)))
     return np.maximum(np.where(u > v, a + u * (b - a) + v * (d - b), a + v * (c - a) + u * (d - c)), np.where(u + v < 1, a + u * (b - a) + v * (c - a), d + (1 - u) * (c - d) + (1 - v) * (b - d)))
-def roads(c, inside, rng):
-    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = []; PATHS = ROADS + LINKS
-    for i, P in enumerate(PATHS):  # round paved landings where roads meet
+def landings():
+    """Where roads meet: the middles of the round paved landings, 2.6 m in radius."""
+    A = ROADS + LINKS; hub = []
+    for i, P in enumerate(A):
         for e in (P[0], P[-1]):
-            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(PATHS) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(A) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+    return hub
+def roads(c, inside, rng):
+    r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = landings(); PATHS = ROADS + LINKS
     for h in hub:
         if not inside(*h) or float(G.water(*h)) < 1.6: continue
         a = np.linspace(0, 2 * math.pi, 33); q = h + np.linspace(0, 2.6, 11)[:, None, None] * np.stack([np.cos(a), np.sin(a)], 1); r.grid(np.dstack([q, soil(q[..., 0], q[..., 1]) + .095]), pv, .5, False)
@@ -124,13 +161,14 @@ def roads(c, inside, rng):
         others = [q for j, q in enumerate(PATHS) if j != pi]
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); step = t[1]; Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
-        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = soil(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); zc = ZC.mean(1)  # lies on the slope, across as well as along
+        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = soil(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); up = np.pad(np.maximum(0, (Z + .035 - ZC).max(1)), 4); up = np.max([up[j:len(up) - 4 + j] for j in range(5)], 0); ZC = ZC + np.convolve(up, np.ones(5) / 5, 'valid')[:, None]; zc = ZC.mean(1)  # lies on the slope, across as well as along
         ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; near = lambda n: np.convolve(np.pad(steep.astype(float), n), np.ones(2 * n + 1), 'valid') > 0; lift = np.convolve(np.pad((np.maximum(ZC, Z + .04).max(1) - zc) * near(2), 1, 'edge'), np.ones(3) / 3, 'valid') * near(1); f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(np.interp(o, off, ZC[i])) + h)
         clear = lambda p: all(np.hypot(*(p - h)) > 2.5 for h in hub) and all(float(G.seg(p[0], p[1], q)) > 1.2 for q in others)  # no kerb across another road
         kerb = {q: [s[-1] > 5 and clear(Q[i] + S[i] * q * 1.24) and ok[i] and not steep[i] for i in range(len(Q))] for q in (-1, 1)}; run = lambda q, i: any(all(kerb[q][max(j, 0):j + 3]) for j in range(i - 2, i + 1))  # nor single stones left over
         for i in range(len(Q) - 1):
             if not ok[i] or (float(G.water(*Q[i])) > 1.6 and any(max(np.hypot(*(Q[i] - h)), np.hypot(*(Q[i + 1] - h))) < 2.2 for h in hub)): continue  # the landing covers it
             if not steep[i]: r.grid(np.array([[f(i, o) for o in off], [f(i + 1, o) for o in off]]), pv, .5, False, True); [r.beam(f(i, q * 1.24, .0), f(i + 1, q * 1.24, .0), .18, .16, st, tint=rng.uniform(), bevel=.018) for q in (-1, 1) if kerb[q][i] and run(q, i)]; continue
+            [r.beam(f(i, q * 1.27, lift[i] - .13), f(i + 1, q * 1.27, lift[i + 1] - .13), .22, .52, st, tint=.4 + .2 * (i % 2), bevel=.02) for q in (-1, 1)]   # 垂帶 on either side of the flight
             n = max(1, int(np.ceil(abs(zc[i + 1] - zc[i]) / .16)))
             for a in range(n):  # 石磴
                 u = (a + .5) / n; m = Q[i] * (1 - u) + Q[i + 1] * u; z = (zc[i] + lift[i]) * (1 - u) + (zc[i + 1] + lift[i + 1]) * u; h = .42 + 2 * lift[i]; r.beam((*(m - S[i] * 1.2), z + .02 - h / 2), (*(m + S[i] * 1.2), z + .02 - h / 2), step / n * 1.15, h, st, bevel=.02, tint=rng.uniform())
@@ -192,25 +230,36 @@ def plan():
     # last, so that the draws above stay the same: nothing grows on the forecourt of 省親別墅 or in the view of its archway, no shrub leans over a road
     e = PL['zhengdian']; court = lambda o: abs(o[2] - e['x']) < 17 and -50 < o[3] + e['z'] < -30 and o[0] in ('T', 'WL', 'HT', 'PN', 'SH', 'XH')
     road = lambda o: o[0] == 'SH' and min(float(G.seg(o[2], o[3], P)) for P in G.PATHS) < 2.4
-    return [o for o in O if not court(o) and not road(o)]
+    # round 沁芳閘 peach trees and nothing else, open to the view of the falling water, and room for the new roads
+    lay('HT', *np.array(PEACH := [p[:2] for p in zha.PEACH]).T, .9, 1.05); O[-len(PEACH):] = [(*o[:6], p[2], o[7], o[8]) for o, p in zip(O[-len(PEACH):], zha.PEACH)]; keep = {id(o) for o in O[-len(PEACH):]}
+    def sluice(o):
+        if o[0] == 'LOTUS' or id(o) in keep or not (100 < o[2] < 182 and 100 < o[3] < 146): return False
+        x, y = zha.local(o[2], o[3]); r = min(float(G.seg(o[2], o[3], OLD[k])) for k in ('閘', '岸')); tree = o[0] in ('T', 'WL', 'HT', 'PN', 'XH'); return r < (4.6 if o[0] == 'T' and o[2] > 150 else 2.9 if tree else 2.3) or max(abs(x) - 5.5, abs(y) - 13) < (2.5 if tree else .5) or tree and (math.hypot(o[2] - 154, o[3] - 115.5) < 9.5 or math.hypot(o[2] - zha.MOUND[0], o[3] - zha.MOUND[1]) < 6 or -22 < x < 0 and abs(y) < 9) or not tree and (math.hypot(o[2] - 154, o[3] - 115.5) < 5.5 or math.hypot(o[2] - zha.MOUND[0], o[3] - zha.MOUND[1]) < 3)
+    return [o for o in O if not court(o) and not road(o) and not sluice(o)]
 
 def sources():
     memo = {}; X = {
         'T': lambda: plants.scan('island_tree_01', 'tree_01_LOD0') + plants.scan('island_tree_02', 'tree_02_LOD0'), 'PN': lambda: [plants.pine('園松%d' % i, i + 3, h, l, .008) for i, (h, l) in enumerate(((9.5, .28), (8, -.3)))], 'WL': lambda: [plants.willow('垂楊%d' % i, h, i + 3, 1500, lush=True) for i, h in enumerate((8.6, 9.4))],
         'HT': lambda: [plants.haitang('園棠', 4, 5.6, 6, None, 60, .2, 1.2)], 'XH': lambda: [plants.haitang('園杏%d' % i, i + 60, 5.4, 6, mats.xinghua(), 60, .04, 1.55) for i in range(2)], 'BB': lambda: [plants.bamboo('園竹%d' % i, i, h, .032, 2.4) for i, h in enumerate((9.5, 8.2))],
-        'SH': lambda: plants.scan('searsia_lucida', '_[a-e]_LOD0') + plants.scan('shrub_02'), 'RK': lambda: plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'), 'RD': lambda: [plants.reeds('岸葦%d' % i, i, 34, h) for i, h in enumerate((2.0, 2.4))], 'GR': lambda: plants.scan('grass_medium_01', 'large|mid|tall') + plants.scan('grass_medium_02'), 'FE': lambda: plants.scan('fern_02') + plants.scan('weed_plant_02')}
+        'SH': bushes, 'RK': lambda: plants.scan('rock_moss_set_01') + plants.scan('rock_moss_set_02'), 'RD': lambda: [plants.reeds('岸葦%d' % i, i, 34, h) for i, h in enumerate((2.0, 2.4))]}
     return lambda k: memo.setdefault(k, None) or memo.__setitem__(k, X[k]()) or memo[k]
 
 def paved(x, y): u, v = G.local(x, y, PL['zhengdian']); return (np.abs(u) < 12.8) & (v > -52.4) & (v < 1)   # the flagged court with the archway
-def turf(c, b, src, rng, n=11000):
-    """Grass where people walk: thick beside the roads, thin elsewhere."""
-    x, y = rng.uniform(b[0], b[1], 60000), rng.uniform(b[2], b[3], 60000); d = np.full(len(x), 99.)
-    for P in G.PATHS: d = np.minimum(d, G.seg(x, y, P))
-    ok = (d > 1.45) & (G.water(x, y) > .35) & (rng.uniform(size=len(x)) < np.clip(1.25 - d / 13, .06, 1))
-    for k in G.FOOT: ok &= rect(x, y, k) > (.3 if k != 'zhengmen' else -2)
-    for P in OLD.values(): d = np.minimum(d, G.seg(x, y, P))
-    ok &= (d > 1.45) & (hollow(x, y) > .2) & ~paved(x, y); x, y = x[ok][:n], y[ok][:n]; g, f = src('GR'), src('FE')
-    for a, e, z in zip(x, y, height(x, y)): S = f if rng.uniform() < .12 else g; plants.put(c, S[rng.integers(len(S))], (a, e, z - .015), rng.uniform(0, 6.28), rng.uniform(.6, 1.5))
+def bushes(): from ..lib.plants import bush; hy = [bush('黃楊%d' % i, i + 9, .62, .72, leaves=3600, size=.052) for i in range(2)]; fl = [bush('杜鵑%d' % i, i + 1, .55, .75, mats.dujuan(), 130) for i in range(2)]; return [hy[0], fl[0], hy[1], hy[0], fl[1], hy[1]]   # garden shrubs, clipped and in flower
+def edging(b, rng):
+    """書帶草 along both sides of every road inside the box b: x, y. Leaves out crossings, landings, bridges, courts and flagged ground."""
+    A = ROADS + LINKS; hub = landings(); out = []
+    for P in A:
+        s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
+        if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)   # the line the paving takes
+        u = np.arange(0, s[-1], .21); q = np.stack([np.interp(u, t, Q[:, i]) for i in (0, 1)], 1); d = unit(np.gradient(q, axis=0)); n = np.stack([-d[:, 1], d[:, 0]], 1)
+        for e in (-1, 1): out += [q + n * e * (1.47 + .19 * r) + rng.normal(0, .035, q.shape) for r in range(2)]
+    for h in hub: a = np.arange(0, 6.28, .07); out += [h + (2.93 + .19 * r) * np.stack([np.cos(a), np.sin(a)], 1) + rng.normal(0, .035, (len(a), 2)) for r in range(2)]   # and round the landings
+    q = np.concatenate(out); q = q[(q[:, 0] >= b[0]) & (q[:, 0] < b[1]) & (q[:, 1] >= b[2]) & (q[:, 1] < b[3])]; x, y = q.T; ok = (G.water(x, y) > .4) & ~paved(x, y) & (hollow(x, y) > .2)
+    for P in A: ok &= G.seg(x, y, P) > 1.36
+    for h in hub: ok &= np.hypot(x - h[0], y - h[1]) > 2.75
+    for k in G.FOOT: ok &= rect(x, y, k) > .1
+    return x[ok], y[ok]
 
 def build(W, name, log, margin=14.0):
     """Everything that stands in or casts sky-shade on one tile. Objects that another tile will export carry o['ghost']."""
@@ -234,4 +283,4 @@ def build(W, name, log, margin=14.0):
         S = src(k); plants.put(c, S[i % len(S)], (x, y, z), rz, s, (t0, t1))
     if L: plants.lotus_bed(c, L, rng, .6)
     q = Builder('基'); q.box((b[0] + 1, b[2] + 1, -7), (.4, .4, .4), mats.ashlar()); q.box((b[0] + 2, b[2] + 1, -7), (.4, .4, .4), mats.stone('grey')); q.build(c)  # a tile is never empty
-    turf(c, b, src, rng); log('planted'); return NS(ground=height, shore=G.water)
+    log('planted'); return NS(ground=height, shore=G.water)

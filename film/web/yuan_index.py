@@ -16,19 +16,81 @@ n = 160; col, lig = np.full((NY * n, NX * n, 3), np.nan, 'f4'), np.full((NY * n,
 for t in tiles: i, j = int(t[1]), int(t[2]); s = np.s_[j * n:(j + 1) * n, i * n:(i + 1) * n]; col[s] = read(f'{OUT}/{t}/ground.webp', n); lig[s] = read(f'{OUT}/{t}/ground_l.webp', n)
 for a, f in ((col, 'land'), (lig, 'land_l')): m = np.isnan(a[..., 0]); a[m] = np.nanmean(a, (0, 1)); save(a, f)
 d = .3; dx, dy = round(NX * S / d), round(NY * S / d); X, Q = np.meshgrid(X0 + (np.arange(dx) + .5) * d, Y0 + (np.arange(dy) + .5) * d); z = np.where(G.water(X, Q) < 1, Y.height(X, Q), 1.); save(np.repeat(np.clip(-z / 2.2, 0, 1)[..., None], 3, 2), 'depth')
-# turf where people walk, thick beside the roads
+# weeds out, garden shrubs in: tiles baked before the change are put right in place, no plant needs a new bake for it
+import hashlib; from film.lib import plants
+key = lambda n: hashlib.md5(n.encode()).hexdigest()[:10]; keys = lambda mid, pat='.*': [key(o.data.name) for o in plants.scan(mid, pat)]; there = lambda K: [k for k in K if os.path.exists(f'{OUT}/common/{k}.json')]
+WEED = set(keys('weed_plant_02') + keys('grass_medium_01') + keys('grass_medium_02')); WILD = set(keys('searsia_lucida') + keys('shrub_02') + keys('shrub_03') + keys('shrub_04')); SHRUB = there([key(n) for n in ('黃楊0', '杜鵑0', '黃楊1', '黃楊0', '杜鵑1', '黃楊1')]); SEDGE = there([key('書帶草%d' % i) for i in range(3)]); assert len(SEDGE) == 3 and len(SHRUB) == 6, 'bake y30 first'
+FERN = set(keys('fern_02'))
+def inside(a): return np.any([Y.rect_yard(a[:, 0], -a[:, 2], k) for k in Y.YARD] + [Y.rect(a[:, 0], -a[:, 2], 'daoxiang') < 0], 0)   # within a court; everywhere else there is mown lawn
+def off_road(a): return np.min([G.seg(a[:, 0], -a[:, 2], P) for P in Y.ROADS + Y.LINKS], 0)
+def weed(t):
+    J = json.load(open(f'{OUT}/{t}/scene.json')); raw = open(f'{OUT}/{t}/scene.bin', 'rb').read(); E = {}; n = 0
+    if not any(e['p'] in WEED | WILD for e in J['instances']): return 0
+    for e in J['instances']:
+        a = np.frombuffer(raw, '<f4', e['m'][1] * 9, e['m'][0]).reshape(-1, 9).copy()
+        if e['p'] in WEED: n += len(a); rng = np.random.default_rng(len(a)); a = a[inside(a) & (rng.uniform(size=len(a)) < .45)]; a[:, 7] = rng.uniform(.75, 1.15, len(a)); [E.setdefault(SEDGE[i], []).append(a[i::3]) for i in range(3)]   # inside the courts: cushions of 書帶草 where the weeds stood
+        elif e['p'] in FERN and t != 'y30': rng = np.random.default_rng(len(a)); a = a[inside(a) | (off_road(a) > 6) & (rng.uniform(size=len(a)) < .35)]; E.setdefault(e['p'], []).append(a)   # none by the roads
+        elif e['p'] in WILD: n += len(a); a = a[~(Y.rect_yard(a[:, 0], -a[:, 2], 'hengwu') | Y.rect_yard(a[:, 0], -a[:, 2], 'xiaoxiang'))]; a[:, 7] = np.clip(a[:, 7], .8, 1.25); h = (np.abs(a[:, 0] * 7 + a[:, 2] * 3)).astype(int) % 6; h[(Y.rect(a[:, 0], -a[:, 2], 'daoxiang') < 3) & np.isin(h, (1, 4))] = 0; [E.setdefault(SHRUB[i], []).append(a[h == i]) for i in range(6)]   # 稻香村 keeps plain green hedges; 蘅蕪苑 has no flower or tree, 「一株花木也無」, nor do any grow under the bamboo
+        else: E.setdefault(e['p'], []).append(a)
+    B = bytearray(raw); L = []
+    for p, v in E.items():
+        a = np.concatenate(v)
+        if p in SEDGE or p in SHRUB:   # nothing on the roads
+            d = np.full(len(a), 99.); [np.minimum(d, G.seg(a[:, 0], -a[:, 2], P), out=d) for P in Y.ROADS + Y.LINKS]; a = a[d > (1.4 if p in SEDGE else 2.1)]
+        if len(a): L.append(dict(p=p, m=[len(B), len(a)])); B += a.astype('<f4').tobytes()
+    J['instances'] = L
+    for name, data in (('scene.bin', bytes(B)), ('scene.json', json.dumps(J, ensure_ascii=False, separators=(',', ':')).encode())): open(f'{OUT}/{t}/{name}.new', 'wb').write(data)
+    for name in ('scene.bin', 'scene.json'): os.replace(f'{OUT}/{t}/{name}.new', f'{OUT}/{t}/{name}')
+    return n
+print('weeded', {t: n for t in tiles if (n := weed(t))})
+MOSS = set(keys('rock_moss_set_01') + keys('rock_moss_set_02'))
+def boulders(t):
+    """Brown field stones outside the courts go: lake stone takes their place."""
+    J = json.load(open(f'{OUT}/{t}/scene.json')); f = f'{OUT}/{t}/scene.bin'; n = 0; L = []; green = {key('岸葦%d' % i): key('青葦%d' % i) for i in range(2)}   # and the reeds are in leaf
+    for e in J['instances']: n += e['p'] in green; e['p'] = green.get(e['p'], e['p'])
+    with open(f, 'r+b') as h:
+        for e in J['instances']:
+            if e['p'] in FERN and t in ('y11', 'y12', 'y01', 'y02'):   # no ferns before the farm gate
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[Y.rect(a[:, 0], -a[:, 2], 'daoxiang') > 0]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
+            if e['p'] in MOSS:
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[inside(a)]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
+            if e['p'] in SHRUB:   # nor a shrub on a landing
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[np.min([np.hypot(a[:, 0] - q[0], a[:, 2] + q[1]) for q in Y.landings()], 0) > 3.5]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
+            if e['m'][1]: L.append(e)
+    if n: J['instances'] = L; open(f'{OUT}/{t}/scene.json.new', 'w').write(json.dumps(J, ensure_ascii=False, separators=(',', ':'))); os.replace(f'{OUT}/{t}/scene.json.new', f'{OUT}/{t}/scene.json')
+    return n
+print('boulders', sum(boulders(t) for t in tiles))
+for f in os.listdir(OUT + '/common'):   # bark of an early bake, still without its fine grain
+    if f.endswith('.json') and '"bark"' in (s := open(f'{OUT}/common/{f}').read()):
+        J = json.loads(s); m = J['materials'].get('bark')
+        if m and 'detail' not in m: m.update(rough=.9, detail='../common/bark_d.webp', detailN='../common/bark_dn.webp'); json.dump(J, open(f'{OUT}/common/{f}', 'w'), separators=(',', ':'))
+# stonework along the roads, on the heights of the baked floors
+from film.web import props, shore
+from film.world import zha
+floor, STAND = props.Floor(OUT, tiles), []
+for t in tiles:
+    b = open(f'{OUT}/{t}/scene.bin', 'rb').read()
+    for e in floor.J[t]['instances']:
+        far = json.load(open(f"{OUT}/common/{e['p']}.json"))['far']; a = np.frombuffer(b, '<f4', e['m'][1] * 9, e['m'][0]).reshape(-1, 9)
+        if far > 1000 or e['p'] in SHRUB: STAND.append(np.stack([a[:, 0], -a[:, 2], np.full(len(a), .45) if far > 1000 else .6 * a[:, 7]], 1))
+LAID = props.lay(floor, STAND := np.concatenate(STAND)); STAND = np.concatenate([STAND, [(o[0], o[1], .8) for k in ('石凳', '石燈') for o in LAID[k]]])
+LAID.update(shore.lay(floor, STAND, props.quat, props.frame, lambda x, y: np.min([G.seg(x, y, P) for P in Y.ROADS + Y.LINKS], 0))); floor.save(); TREES = {k: LAID.pop(k) for k in list(LAID) if k[0] == '園'}; print('trees set', {k: len(v) for k, v in TREES.items()}); shore.write(OUT, json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0'], props.key); props.write(OUT, json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']); print('stonework', {k: len(v) for k, v in LAID.items()})
+# a short lawn, and 書帶草 edging every road
 def turf(t):
     b, rng = Y.box(t), np.random.default_rng(900 + Y.TILES.index(t)); x, y = rng.uniform(b[0], b[1], 70000), rng.uniform(b[2], b[3], 70000); r = np.full(len(x), 99.)
-    for P in Y.ROADS + list(G.PATHS): r = np.minimum(r, G.seg(x, y, P))
-    patchy = .75 + .45 * np.sin(x * .9 + 1.3 * np.sin(y * .6)) * np.sin(y * 1.1 + np.sin(x * .5)); ok = (r > 1.5) & (G.water(x, y) > .3) & (rng.uniform(size=len(x)) < np.clip(1.3 - r / 12, .12, .8) * patchy)
+    for P in Y.ROADS + Y.LINKS + list(G.PATHS): r = np.minimum(r, G.seg(x, y, P))
+    ok = (r > 1.75) & (G.water(x, y) > .3) & (rng.uniform(size=len(x)) < np.clip(1.25 - r / 11, .10, .85))
     for k in G.FOOT: ok &= Y.rect(x, y, k) > (.3 if k != 'zhengmen' else -99)
-    ok &= ~((np.abs(x) < 7.2) & (y > -178) & (y < -137)) & ~Y.paved(x, y) & (Y.hollow(x, y) > .2)
-    x, y = x[ok], y[ok]; z = Y.height(x, y); n = len(x); L = read(f'{OUT}/{t}/ground_l.webp', 256).mean(-1) ** 2 * 3 / sky0; g_ = np.clip(L[((y - b[2]) / 60 * 256).astype(int).clip(0, 255), ((x - b[0]) / 60 * 256).astype(int).clip(0, 255)], .25, 1.25); a = rng.uniform(0, 6.283, n); kind = rng.integers(0, len(GR), n)
-    q = np.stack([x, z - .015, -y, 0 * x, np.sin(a / 2), 0 * x, np.cos(a / 2), rng.uniform(.8, 1.9, n), g_], 1).astype('<f4'); B, E = bytearray(), []
-    for i, p in enumerate(GR): s = q[kind == i]; E.append(dict(p=p, off=len(B), n=len(s))); B += s.tobytes()
+    q = G.PL['zhengmen']; u, v = x - q['x'], y + q['z']; ok &= ~((np.abs(u) < 7.4) & (v > -31) & (v < 11)) & ~((np.abs(u) < 34) & (v > .2) & (v < 42)) & ~Y.paved(x, y) & (Y.hollow(x, y) > .2)
+    x, y = x[ok], y[ok]; n = len(x); ex, ey = Y.edging(b, rng); m = len(ex); x, y = np.concatenate([x, ex]), np.concatenate([y, ey]); z = Y.height(x, y); L = read(f'{OUT}/{t}/ground_l.webp', 256).mean(-1) ** 2 * 3 / sky0; g_ = np.clip(L[((y - b[2]) / 60 * 256).astype(int).clip(0, 255), ((x - b[0]) / 60 * 256).astype(int).clip(0, 255)], .25, 1.25); a = rng.uniform(0, 6.283, n + m); kind = np.concatenate([rng.integers(0, len(GR), n), len(GR) + rng.integers(0, 3, m)])
+    q = np.stack([x, z - .015, -y, 0 * x, np.sin(a / 2), 0 * x, np.cos(a / 2), np.concatenate([rng.uniform(.55, .95, n), rng.uniform(.8, 1.2, m)]), g_], 1).astype('<f4'); B, E = bytearray(), []
+    for i, p in enumerate(GR + SEDGE): s = q[kind == i]; E.append(dict(p=p, off=len(B), n=len(s))); B += s.tobytes()
+    for k, v in LAID.items():
+        v = [o for o in v if b[0] <= o[0] < b[1] and b[2] <= o[1] < b[3]]
+        near = lambda x, y, w=np.linspace(0, 6.283, 13)[:-1]: np.percentile(L[((y - b[2] + 2.7 * np.sin(w)) / 60 * 256).astype(int).clip(0, 255), ((x - b[0] + 2.7 * np.cos(w)) / 60 * 256).astype(int).clip(0, 255)], 65)   # the ground is dark under the paving: take the light beside the road
+        if v: s = np.array([(o[0], o[2], -o[1], *o[3], o[4] if len(o) > 4 else 1., float(np.clip(near(o[0], o[1]), .35, 1.1))) for o in v], '<f4'); E.append(dict(p=props.key(k), off=len(B), n=len(s))); B += s.tobytes()
     open(f'{OUT}/{t}/turf.bin', 'wb').write(B); return [e for e in E if e['n']]
-sky0 = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']; from film.lib import plants; import hashlib
-GR = [p for p in (hashlib.md5(o.data.name.encode()).hexdigest()[:10] for o in plants.scan('grass_medium_01', 'large|mid|tall') + plants.scan('grass_medium_02')) if os.path.exists(f'{OUT}/common/{p}.json')]; TURF = {t: turf(t) for t in tiles}; print('turf', len(GR), 'kinds', sum(e['n'] for v in TURF.values() for e in v))
+sky0 = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))['sky0']; GR = there(keys('grass_medium_01', 'large')); TURF = {t: turf(t) for t in tiles}; print('turf', len(GR), 'kinds', sum(e['n'] for v in TURF.values() for e in v))
 # trees and other plants seen from any distance
 big, blob, T = {}, bytearray(), []
 for t in tiles:
@@ -36,6 +98,7 @@ for t in tiles:
     for e in J['instances']:
         if e['p'] not in big: big[e['p']] = (json.load(open(f"{OUT}/common/{e['p']}.json"))['far'] > 1000, [])
         if big[e['p']][0]: big[e['p']][1].append(b[e['m'][0]:e['m'][0] + e['m'][1] * 36])
+for k, v in TREES.items(): big.setdefault(key(k), (True, []))[1].append(np.array([(o[0], o[2], -o[1], *o[3], o[4], 1.) for o in v], '<f4').tobytes())
 for p, (far, L) in big.items():
     if far: b = b''.join(L); T.append(dict(p=p, off=len(blob), n=len(b) // 36)); blob += b
 open(f'{OUT}/trees.bin', 'wb').write(blob)
@@ -44,7 +107,7 @@ a, r = np.meshgrid(np.linspace(-.5, math.pi + .6, 260), np.linspace(520, 2400, 3
 _, rot, sun = DAY; az, el = math.radians(sun[0]), math.radians(sun[1])
 spots = [  # id, name, x, z, yaw, line from the novel
     ('zhengmen', '正門', 0, 169, 0, '只見迎面一帶翠嶂擋在前面。'), ('qinfang', '沁芳亭', .4, 101, 0, '白石為欄，環抱池沿，石橋三港，獸面銜吐。橋上有亭。'), ('xiaoxiang', '瀟湘館', -58, 76, 0, '只見兩邊翠竹夾路，土地下蒼苔布滿，中間羊腸一條石子漫的路。'), ('yihong', '怡紅院', 98, 53.5, math.pi, '院中點襯幾塊山石，一邊种著數本芭蕉，那一邊乃是一棵西府海棠，其勢若傘。'),
-    ('xingqin', '省親別墅', 10, -76, 0, '正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就。'), ('hengwu', '蘅蕪苑', -110.4, -85.2, .4, ''), ('daoxiang', '稻香村', -115.8, 44.5, .25, ''), ('ouxiang', '藕香榭', -29.6, -8.6, 0, ''), ('longcui', '櫳翠庵', 41, 42.5, 0, ''), ('qiushuang', '秋爽齋', 87, -14, -math.pi / 2, ''), ('zhuijin', '紫菱洲', 46, -75.5, math.pi, ''), ('liaofeng', '暖香塢', -80, -20.6, 0, ''), ('tubi', '凸碧山莊', -46, -83, .3, ''), ('jiayin', '嘉蔭堂', -26, -66.8, 0, '嘉蔭堂前月台上，焚著斗香，秉著風燭，陳獻著瓜餅及各色果品。'), ('aojing', '凹晶溪館', -34.5, -57.4, .31, '因洼而近水，故顏其額曰“凹晶溪館”。'), ('luxue', '蘆雪庵', -40, 7, 0, '一帶幾間，茅檐土壁，槿篱竹牖，推窗便可垂釣，四面都是蘆葦掩覆。'), ('dicui', '滴翠亭', 19.6, 8, 0, ''), ('zha', '沁芳閘', 150, -113, -.82, '')]
+    ('xingqin', '省親別墅', 10, -76, 0, '正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就。'), ('hengwu', '蘅蕪苑', -109.6, -72.5, 0.12, ''), ('daoxiang', '稻香村', -115.8, 44.5, .25, ''), ('ouxiang', '藕香榭', -29.6, -8.6, 0, ''), ('longcui', '櫳翠庵', 41, 42.5, 0, ''), ('qiushuang', '秋爽齋', 87, -14, -math.pi / 2, ''), ('zhuijin', '紫菱洲', 46, -75.5, math.pi, ''), ('liaofeng', '暖香塢', -80, -20.6, 0, ''), ('tubi', '凸碧山莊', -40, -72, 0.4, ''), ('jiayin', '嘉蔭堂', -26, -66.8, 0, '嘉蔭堂前月台上，焚著斗香，秉著風燭，陳獻著瓜餅及各色果品。'), ('aojing', '凹晶溪館', -27, -39.8, 0.39, '因洼而近水，故顏其額曰“凹晶溪館”。'), ('luxue', '蘆雪庵', -40, 7, 0, '一帶幾間，茅檐土壁，槿篱竹牖，推窗便可垂釣，四面都是蘆葦掩覆。'), ('dicui', '滴翠亭', 19.6, 8, 0, ''), ('zha', '沁芳閘', 151.6, -119, -1.0, '見水如晶帘一般奔入。原來這橋便是通外河之閘，引泉而入者。')]
 ROOMS = {}
 for t in tiles:
     for r in json.load(open(f'{OUT}/{t}/scene.json')).get('rooms', []): ROOMS[r['name'], round(r['at'][0]), round(r['at'][1])] = r
@@ -62,4 +125,4 @@ def lum(r):
     return round(float(s / w), 5) if w else None
 for r in ROOMS.values(): r['lum'] = lum(r); print('room', r['name'], r['lum'])
 C = json.load(open(f'{OUT}/{tiles[0]}/scene.json'))
-json.dump(dict(range=C['range'], sky0=C['sky0'], exposure=1.15, rooms=list(ROOMS.values()), haze=[40, 520, .50, .56, .60, .34], sun=C['sun'], courts=[dict(at=[PL['x'], PL['z']], rot=PL.get('rot') or 0, box=Y.YARD[k][:3]) for k in Y.YARD for PL in [G.PL[k]]], tiles={t: dict(box=Y.box(t), turf=TURF[t]) for t in tiles}, land=dict(x0=X0, y0=Y0, nx=nx, ny=ny, g=g), depth=dict(x0=X0, y0=Y0, nx=dx, ny=dy, g=d), trees=T, ridge=dict(n=x.shape[0], m=x.shape[1], p=np.round(np.stack([x, z, -y], -1), 1).ravel().tolist()), spots=[dict(id=i, name=n_, at=[x_, z_, round(w, 3)], text=s) for i, n_, x_, z_, w, s in spots]), open(f'{OUT}/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('INDEX', len(tiles), 'tiles', sum(t['n'] for t in T), 'trees')
+json.dump(dict(range=C['range'], sky0=C['sky0'], exposure=1.15, falls=[[round(float(v), 3) for v in (x, -y, -math.cos(a), math.sin(a), w, h)] for x, y, a, w, h in zha.falls()], rooms=list(ROOMS.values()), haze=[40, 520, .50, .56, .60, .34], sun=C['sun'], courts=[dict(at=[PL['x'], PL['z']], rot=PL.get('rot') or 0, box=Y.YARD[k][:3]) for k in Y.YARD for PL in [G.PL[k]]], tiles={t: dict(box=Y.box(t), turf=TURF[t]) for t in tiles}, land=dict(x0=X0, y0=Y0, nx=nx, ny=ny, g=g), depth=dict(x0=X0, y0=Y0, nx=dx, ny=dy, g=d), trees=T, ridge=dict(n=x.shape[0], m=x.shape[1], p=np.round(np.stack([x, z, -y], -1), 1).ravel().tolist()), spots=[dict(id=i, name=n_, at=[x_, z_, round(w, 3)], text=s) for i, n_, x_, z_, w, s in spots]), open(f'{OUT}/index.json', 'w'), ensure_ascii=False, separators=(',', ':')); print('INDEX', len(tiles), 'tiles', sum(t['n'] for t in T), 'trees')

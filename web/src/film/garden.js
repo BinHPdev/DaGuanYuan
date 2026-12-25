@@ -4,9 +4,11 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { baked, dome, setHaze } from './look.js';
 import { pool } from './water.js';
+import { falls } from './falls.js';
 import { unpack, SWAY, LOD, hit } from './scene.js';
 
-const IN = 30, OUT = 62, STEP = 9, HALF = 58, FAR = 42, get = async (u, k) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r[k](); };
+const IN = 30, OUT = 62, STEP = 9, HALF = 58, FAR = 42, PLAIN = [[/grass/, 17]],  // metres to the plainest version; blossom changed nearer than FAR looks dark
+   get = async (u, k) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r[k](); };
 
 export async function loadGarden(base, renderer, progress, start) {
   const I = await get(base + 'index.json', 'json'), scene = new THREE.Scene(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()); setHaze(I.haze);
@@ -44,7 +46,7 @@ export async function loadGarden(base, renderer, progress, start) {
   // ---------- plants: one set of instance buffers for the whole garden ----------
   const groups = new Map(), small = [], plain = [], M = new THREE.Matrix4(), q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), wide = new Set(I.trees.map((t) => t.p));
   const group = (p) => { if (!groups.has(p)) groups.set(p, (async () => {
-    const [J, bin] = await Promise.all([get(`${base}common/${p}.json`, 'json'), get(`${base}common/${p}.bin`, 'arrayBuffer')]), all = J.lods.flat().map((x) => x[1]).join(), tree = J.far > 1000, count = tree ? (I.trees.find((t) => t.p === p)?.n || 4000) : 7000, first = hit(LOD, all, 14), cuts = J.lods.length > 2 ? [first, FAR] : J.lods.length > 1 ? [first] : [];
+    const [J, bin] = await Promise.all([get(`${base}common/${p}.json`, 'json'), get(`${base}common/${p}.bin`, 'arrayBuffer')]), all = J.lods.flat().map((x) => x[1]).join(), tree = J.far > 1000, count = tree ? (I.trees.find((t) => t.p === p)?.n || 4000) : 7000, first = hit(LOD, all, 14), cuts = J.lods.length > 2 ? [first, hit(PLAIN, all, FAR)] : J.lods.length > 1 ? [first] : [];
     const lods = await Promise.all(J.lods.map((parts) => Promise.all(parts.map(async ([k, mn]) => {
       const g = unpack(J, bin, k), h = J.meshes[k].lo[1] + J.meshes[k].size[1], big = /island|willow|bark|searsia|bamboo|haitang|xinghua|hongmei|tree_leaf/.test(mn), m = J.materials[mn], low = /grass|weed|fern/.test(mn);
       const o = new THREE.InstancedMesh(g, await material(m, 'common/', { sway: m.leaf ? hit(SWAY, mn, 0) : 0, bend: m.leaf ? (big ? .55 : low ? .75 : 0) : 0, height: low ? -2 : h }), count);
@@ -88,7 +90,7 @@ export async function loadGarden(base, renderer, progress, start) {
   async function open(t) {
     t.state = 1; const dirn = `${t.name}/`, [J, bin] = await Promise.all([get(base + dirn + 'scene.json', 'json'), get(base + dirn + 'scene.bin', 'arrayBuffer')]), set = new THREE.Group(), own = [];
     await Promise.all(Object.entries(J.materials).filter(([k]) => J.meshes[k]).map(async ([k, m]) => { let mt; if (m.vertex) { if (!vertexMats.has(k)) vertexMats.set(k, material(m, '')); mt = await vertexMats.get(k); } else { mt = await material(m, dirn); own.push(mt); } await new Promise((ok) => uploads.push(() => {
-      if (/gauze|^(室)?paper$/.test(k)) mt.emissive = paper; const g = unpack(J, bin, k), add = (g) => { const o = new THREE.Mesh(g, mt); o.receiveShadow = true; o.castShadow = k[0] !== '室'; if (!o.castShadow) inner.push(o); o.name = k; set.add(o); return o; }, B = J.meshes[k].parts;
+      if (/gauze|^(室)?paper$/.test(k)) mt.emissive = paper; if (k === 'cloth') mt.side = THREE.DoubleSide;  /* the wine flag is one sheet */ const g = unpack(J, bin, k), add = (g) => { const o = new THREE.Mesh(g, mt); o.receiveShadow = true; o.castShadow = k[0] !== '室'; if (!o.castShadow) inner.push(o); o.name = k; set.add(o); return o; }, B = J.meshes[k].parts;
       if (!B) add(g); else for (const [at, n, x, y, z, r, few] of B) { const h = new THREE.BufferGeometry(); for (const [a, v] of Object.entries(g.attributes)) h.setAttribute(a, v); h.setIndex(g.index); h.setDrawRange(at, n); h.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), r); const o = add(h); if (few) thin.push({ o, n, few }); }  // blocks share one set of buffers
       ok(); })); }));
     for (const e of J.instances) if (!wide.has(e.p)) (await group(e.p)).lists.set(t.name, list(bin, ...e.m));
@@ -101,7 +103,7 @@ export async function loadGarden(base, renderer, progress, start) {
   /** Keep the tiles around (x, z) loaded. Resolves when those now asked for are in. A journey (go = true) keeps its goal loaded until the walker is there. */
   let goal = null; const around = (x, z, go) => { if (go) goal = [x, z]; else if (goal && Math.hypot(x - goal[0], z - goal[1]) < 8) goal = null; const y = -z, wait = []; for (const t of tiles.values()) { const d = away(t, x, y); if (t.state === 0 && d < IN) t.job = open(t); if (t.state === 1 && d < IN) wait.push(t.job); if (t.state === 2 && d > OUT && !(goal && away(t, goal[0], -goal[1]) < OUT)) close(t); } return Promise.all(wait); };
   const wet = []; for (let j = 0; j < G.ny; j += 4) for (let i = 0; i < G.nx; i += 4) if (Hz(i, j) < -.1) wet.push(new THREE.Vector3(G.x0 + i * G.g, 0, -(G.y0 + j * G.g)));
-  const water = pool(depth, I.depth, dir, small, [424, 364], [1024, 576], plain); scene.add(water);
+  const water = pool(depth, I.depth, dir, small, [424, 364], [1024, 576], plain); scene.add(water); if (I.falls?.length) scene.add(falls(I.falls, I.sky0));
   const floor = (x, z) => { const y = -z; for (const t of tiles.values()) { const [a, b, c, d] = t.box; if (x < a || x >= b || y < c || y >= d) continue; if (t.state !== 2) return -9; const w = t.walk, i = Math.floor((x - w.x0) / w.g), j = Math.floor((y - w.y0) / w.g); return i < 0 || j < 0 || i >= w.nx || j >= w.ny ? -9 : t.grid[j * w.nx + i] / 1000 - 10; } return -9; };
   let n = 0; const total = [...tiles.values()].filter((t) => away(t, start[0], -start[1]) < IN).length, watch = setInterval(() => { n = [...tiles.values()].filter((t) => t.state === 2).length; progress(.4 + .6 * n / total); }, 200); await around(start[0], start[1]); clearInterval(watch); clearInterval(pump);
   return { scene, paper, floor, around, J: { ...I, at: [0, 0], links: [], start }, rooms: I.rooms || [], tiles, cull(cam) { const c = cam.position; water.still = c.z > 147 || !wet.some((p) => (c.y > 4 || Math.hypot(p.x - c.x, p.z - c.z) < 60) && pl[0].distanceToPoint(p) > -8 && pl[1].distanceToPoint(p) > -8) || I.courts.some((k) => { const s = Math.sin(k.rot), o = Math.cos(k.rot), dx = c.x - k.at[0], dy = k.at[1] - c.z, u = dx * o + dy * s, v = dy * o - dx * s; return Math.abs(u) < k.box[0] && v > -k.box[1] && v < k.box[2]; }); for (const { o, n, few } of thin) { const b = o.geometry.boundingSphere; o.geometry.drawRange.count = b.center.distanceTo(c) - b.radius > 5 ? few : n; } for (const o of inner) { const b = o.geometry.boundingSphere; o.visible = b.center.distanceTo(c) - b.radius < 26; }  // furniture is drawn only near the house

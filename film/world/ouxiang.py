@@ -46,6 +46,14 @@ def waterhall(c, rng):
     shinei.furnish('藕香榭', c, -ix + .1, ix - .1, -iy + .1, iy - .1, F, H)
     b.build(c); arch.flush_painted(b, c); r = Builder('榭顶'); roof.hipgable(r, 12.3, 9.7, 3.0, 0, rng, .62, .42, 4); r.build(c, (0, 0, top + .16)); plaque(c, '藕香榭', (0, -3.74, top - .36), 0, 1.7, .52)
 
+def sills(c):
+    """The landings between the hall and its two galleries: 「左右有曲廊可通」."""
+    b = Builder('廊口')
+    for s in (-1, 1):
+        b.box((s * 5.93, 0, F - .06), (.96, 2.0, .10), mats.paving())
+        for e in (-1, 1): b.box((s * 5.93, e * 1.07, F - .10), (.96, .26, .22), mats.stone('grey'), bevel=.02); kit.bench(b, (s * 5.42, e * .95), (s * 6.42, e * .95), (0, e), F, 'red')
+    b.build(c)
+
 def build(coll, rng, eye):
     c = collection('藕香榭', coll); waterhall(c, rng)
     for s in (-1, 1):  # 左右曲廊，跨水接岸

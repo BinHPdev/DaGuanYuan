@@ -11,10 +11,11 @@ from film import stage
 from film.lib.core import collection, ASSETS, Builder
 from film.lib import mats, plants
 from film.web.places import PLACES, tile
+mats.WEB = True
 ARG = sys.argv[sys.argv.index('--') + 1:]; NAME = ARG[0]; P_ = PLACES.get(NAME) or tile(NAME); TILE = P_.tile
 OUT = os.path.join(ROOT, 'web/public/film', *(['yuan', NAME] if TILE else [NAME])); SHARE = '../common/' if TILE else ''; COMMON = os.path.join(OUT, SHARE); os.makedirs(OUT, exist_ok=True); os.makedirs(COMMON, exist_ok=True)  # tiles share plants, detail maps and sky
 have = lambda f: TILE and os.path.exists(os.path.join(COMMON, f)); T0 = time.time(); MEM = lambda: re.search(r'Footprint: (\S+ \S+)', os.popen(f'footprint -p {os.getpid()} 2>/dev/null').read()); log = lambda *a: print(f'EXP {time.time() - T0:5.0f}s', *a, '|', (MEM() or ['', '?'])[1], flush=True)
-DET = {'stone_white': (.55, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.42, .3), 'tile_grey': (.68, 0), 'tile_gold': (.36, 0), 'tile_green': (.36, 0), 'pebble': (.45, 0), 'glaze': (.18, 0), 'dye': (.88, 0), 'inkwash': (.92, 0), 'mirror': (.05, 0), 'gilt': (.36, 0), 'gesso': (.36, .35), 'jinzhuan': (.32, 0), 'bronze': (.42, .35), 'gauze_warm': (.85, 0), 'gauze_green': (.85, 0), 'crane_white': (.75, 0)}  # roughness, metal
+DET = {'stone_white': (.55, 0), 'stone_qingbai': (.6, 0), 'taihu': (.8, 0), 'lacquer_red': (.36, 0), 'lacquer_green': (.42, 0), 'lacquer_dark': (.45, 0), 'lacquer_gold': (.42, .3), 'tile_grey': (.68, 0), 'tile_gold': (.36, 0), 'tile_green': (.36, 0), 'pebble': (.45, 0), 'huajie': (.72, 0), 'glaze': (.18, 0), 'dye': (.88, 0), 'inkwash': (.92, 0), 'mirror': (.05, 0), 'gilt': (.36, 0), 'gesso': (.36, .35), 'jinzhuan': (.32, 0), 'bronze': (.42, .35), 'gauze_warm': (.85, 0), 'gauze_green': (.85, 0), 'crane_white': (.75, 0)}  # roughness, metal
 ATLAS = {'ashlar', 'paving', 'caihua', 'plaque', 'mouth', 'plaster', 'brick', 'rubble'}      # large faces with a pattern: textures
 base = lambda n: re.sub(r'\.\d+$', '', n)
 SKY, ROT, SUN, *TINT = P_.sky; TINT = TINT[0] if TINT else None     # same light as the film shot
@@ -173,6 +174,7 @@ for o in objs:
 protos, extra = {}, []
 for dn, L in inst.items():
     m0 = ' '.join(m.name for m in L[0].data.materials); row = next((r for r in BUDGET if re.search(r[0], m0)), None); assert row, m0
+    if re.match('黃楊|杜鵑|牡丹', dn): row = ('灌木', [('haitang', 'cards', 1e9), ('leaf', 'willow', 1e9), ('.', 'deci', 1e9)], [('haitang', 'cards', 500), ('leaf', 'willow', 1100), ('.', 'drop', 0)], 95)   # clipped shrubs: many, small, and not to be drawn like trees
     if row[0] == 'jacaranda': extra = [(o.location.copy(), o.rotation_euler.z) for o in L]; [bpy.data.objects.remove(o) for o in L]; continue
     src = L[0]; me0 = src.data; key = hashlib.md5(dn.encode()).hexdigest()[:10]; done = have(key + '.json') and not have(key + '.redo'); tall_ = row[0] in ('island_tree', 'searsia')
     if row[0].startswith('lotus'): near = me0.copy(); tmp = bpy.data.objects.new('t', near); W.objects.link(tmp); k = len(near.polygons); d = tmp.modifiers.new('d', 'DECIMATE'); d.ratio = min(1, (260 if 'petal' not in m0 else 420) / k); bpy.context.view_layer.update(); lod = [bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))]; bpy.data.objects.remove(tmp)
@@ -205,7 +207,7 @@ def face_out(me):
         if (q == l).all(): break
         l = q
     isl = l[f0]; cnt = np.zeros(len(me.edges), int); le = np.empty(len(me.loops), 'i4'); me.loops.foreach_get('edge_index', le); np.add.at(cnt, le, 1); opened = np.zeros(len(l), bool); opened[l[e[cnt != 2][:, 0]]] = True; flip = np.zeros(n, bool); score = np.zeros(n); todo = np.flatnonzero(opened[isl])  # closed solids already face out
-    up = {i for i, m in enumerate(me.materials) if m.name in ('pebble', 'paving')}; mi = np.empty(n, 'i4'); me.polygons.foreach_get('material_index', mi)
+    up = {i for i, m in enumerate(me.materials) if m.name in ('pebble', 'paving', 'huajie')}; mi = np.empty(n, 'i4'); me.polygons.foreach_get('material_index', mi)
     for i in todo:
         if mi[i] in up and abs(no[i].z) > .5: score[i] = no[i].z; continue  # cobbles crowd each other, and a road under eaves sees more room below than above: rays mislead
         for sg in (1, -1):
@@ -291,16 +293,20 @@ if not FAST:
   if TILE: far_out(FARM, A, L_); FARM = None
   del A, L_; [Vv.data.color_attributes.remove(Vv.data.color_attributes[a]) for a in ('alb', 'sky', 'bounce')]; log('vertices baked')
   # detail patches: the film material on a 2 m wall, divided by its own low frequencies, made tileable
-def tileable(a): n = a.shape[0]; x = np.abs(np.linspace(-1, 1, n)); w = np.clip((1 - np.maximum(x[:, None], x[None])) / .3, 0, 1); w = (w * w * (3 - 2 * w))[..., None]; return a * w + np.roll(a, (n // 2, n // 2), (0, 1)) * (1 - w)
+def tileable(a):
+    """Blend with a copy shifted by half, across first and then along, so that no seam is left at the middle of an edge."""
+    n = a.shape[0]; w = np.clip((1 - np.abs(np.linspace(-1, 1, n))) / .3, 0, 1); w = w * w * (3 - 2 * w)
+    for ax, k in ((1, w[None, :, None]), (0, w[:, None, None])): a = a * k + np.roll(a, n // 2, ax) * (1 - k)
+    return a
 def blur(a, s): n = a.shape[0]; f = np.fft.fftfreq(n); g = np.exp(-2 * (math.pi * s) ** 2 * (f[:, None] ** 2 + f[None] ** 2)); return np.real(np.fft.ifft2(np.fft.fft2(a, axes=(0, 1)) * g[..., None], axes=(0, 1)))
 def patch(m, flat=False):
-    me = bpy.data.meshes.new('p'); P = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)] if flat else [(0, 0, 0), (2, 0, 0), (2, 0, 2), (0, 0, 2)]; me.from_pydata(P, [], [(0, 1, 2, 3)]); me.uv_layers.new(name='u').uv.foreach_set('vector', np.array([0, 0, 1, 0, 1, 1, 0, 1], 'f4')); me.materials.append(m); me.attributes.new('tint', 'FLOAT', 'POINT').data.foreach_set('value', [.5] * 4); o = mesh_ob('p', me); o.location = (200, 200, 5); r = {}
+    me = bpy.data.meshes.new('p'); P = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)] if flat else [(0, 0, 0), (2, 0, 0), (2, 0, 2), (0, 0, 2)]; me.from_pydata(P, [], [(0, 1, 2, 3)]); me.uv_layers.new(name='u').uv.foreach_set('vector', np.array([0, 0, 1, 0, 1, 1, 0, 1], 'f4')); me.materials.append(m); [me.attributes.new(a, 'FLOAT', 'POINT').data.foreach_set('value', [v] * 4) for a, v in (('tint', .5), ('patch', 1.))]; o = mesh_ob('p', me); o.location = (200, 200, 5); r = {}
     for key, kind, ps in (('alb', 'DIFFUSE', {'COLOR'}), ('nor', 'NORMAL', None)):
         im = bpy.data.images.new('p_' + key, 1024, 1024, float_buffer=True); im.colorspace_settings.name = 'Non-Color'; t = m.node_tree; n = t.nodes.get('BAKE') or t.nodes.new('ShaderNodeTexImage'); n.name = 'BAKE'; n.image = im; [setattr(x, 'select', False) for x in t.nodes]; n.select = True; t.nodes.active = n; bake(o, kind, 4, 'IMAGE_TEXTURES', ps); r[key] = pix(im)[..., :3].copy(); bpy.data.images.remove(im)
-    bpy.data.objects.remove(o); a = tileable(r['alb']); a = a / np.maximum(blur(a, 90), 1e-4); save(np.clip(a * .5, 0, 1), SHARE + m.name + '_d'); save(np.clip(tileable(r['nor']), 0, 1), SHARE + m.name + '_dn')
+    bpy.data.objects.remove(o); a = tileable(r['alb']); k = dict(taihu=1.9).get(m.name, 1.); a = a / np.maximum(blur(a, 90), 1e-4); save(np.clip(.5 + (a - 1) * .5 * k, .04, 1), SHARE + m.name + '_d'); q = (tileable(r['nor']) * 2 - 1) * [min(k, 1.5), min(k, 1.5), 1]; save(np.clip(q / np.maximum(np.linalg.norm(q, axis=2, keepdims=True), 1e-4) * .5 + .5, 0, 1), SHARE + m.name + '_dn')   # lake stone: creases read deeper
 if not FAST:
   for n in dict.fromkeys(vn):
-    if not have(n + '_dn.webp'): patch(bpy.data.materials[n])
+    if not have(n + '_dn.webp'): patch(bpy.data.materials[n], n == 'huajie')
   if TILE and not have(GRAIN[len(SHARE):] + '_dn.webp'): patch(mats.stone('white'))
   if TILE and not have('bark_dn.webp'): patch(mats.bark())
 
@@ -399,6 +405,10 @@ for j in range(ny):
         x, y = xs[i], ys[j]
         if abs(x) > P_.reach[0] or abs(y) > P_.reach[1] or fl[j, i] < -5 and P_.reach[2] is None and not TILE: continue
         h = tree.ray_cast((x, y, P_.reach[2] or (fz[j, i] + 1.9 if fz[j, i] > -9 else gz[j, i] + 2.35 if fl[j, i] > -5 else 3.5)), (0, 0, -1)); z = max(fl[j, i], h[0].z if h[0] and h[0].z > gz[j, i] - .05 else -9)
+        near = [v for v in (fl[j, i - 1] if i else -9, fl[j - 1, i] if j else -9) if v > max(z, -5) + .2]  # the ray may have gone through the crack between two planks: a foot would not
+        for ox, oy in ((.04, 0), (0, .04)) if near else ():
+            k = tree.ray_cast((x + ox, y + oy, near[0] + 1.9), (0, 0, -1))[0]
+            if k and min(abs(k.z - v) for v in near) < .04: z = k.z; break
         if z < .3 and wet(np.array(x), np.array(y)) < .35: z = -9
         if z > -5 and any((r := tree.ray_cast((x, y, z + hh), d, .24))[0] for hh in (.55, 1.1) for d in D): z = -9
         if inn[j, i] and z > fz[j, i] + .36: z = -9  # seats and tables are not stairs

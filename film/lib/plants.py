@@ -187,6 +187,25 @@ def tuft(name, seed, n=26, H=.32, R=.035, w=.006, mat=None):
     """韭 / 稻秧: a tuft of narrow arching blades."""
     rng = np.random.default_rng(seed); a = rng.uniform(0, 6.283, n); o = np.stack([np.cos(a), np.sin(a), 0 * a], 1); b = Builder(name); v, f = _leaves(o * R * rng.uniform(0, 1, n)[:, None], o * rng.uniform(.08, .5, n)[:, None] + V(0, 0, 1), o, H * rng.uniform(.7, 1.1, n), np.full(n, w * 1.6), rng, .15, .3); b.add(v, f, mat or mats.cabbage(), np.repeat(rng.uniform(0, .8, n), 8), True); return b.build(bpy.data.collections.new('_' + name))
 
+def sedge(name, seed, n=70, H=.26):
+    """書帶草: a dense dark cushion of narrow blades that bend over to the ground, the usual edging of a garden road."""
+    rng = np.random.default_rng(seed); b = Builder(name); a = rng.uniform(0, 6.283, n); o = np.stack([np.cos(a), np.sin(a), 0 * a], 1); s = np.stack([-o[:, 1], o[:, 0], 0 * a], 1); L = H * rng.uniform(.75, 1.25, n); w = rng.uniform(.0035, .0055, n); q = rng.uniform(.35, 1.15, n); R = .05 * rng.uniform(0, 1, n)[:, None] * o; P = []
+    for t, k in ((0, .7), (.35, 1), (.68, .8), (1., .06)): c = R + o * (L * q * t ** 1.4)[:, None] + V(0, 0, 1) * (L * (t - .62 * q * t ** 2.4))[:, None] - V(0, 0, .01); P += [c - s * (w * k)[:, None], c + s * (w * k)[:, None]]
+    v = np.stack(P, 1).reshape(-1, 3); i = np.arange(n)[:, None] * 8; f = np.concatenate([i + np.array(q) for q in ([0, 1, 3, 2], [2, 3, 5, 4], [4, 5, 7, 6])]); b.add(v, f, mats.sedge(), np.repeat(rng.uniform(0, 1, n), 8), True); return b.build(bpy.data.collections.new('_' + name))
+
+def bush(name, seed, R=.55, H=.8, flower=None, blooms=60, leaves=2600, size=.045):
+    """A garden shrub kept in shape by the shears: a leafy dome, in flower if a petal material is given (杜鵑、牡丹、黃楊)."""
+    rng = np.random.default_rng(seed); b = Builder(name)
+    for _ in range(7): a, q = rng.uniform(0, 6.283), rng.uniform(.2, .6); b.tube([(0, 0, -.05), (R * q * .4 * math.cos(a), R * q * .4 * math.sin(a), H * .35), (R * q * math.cos(a), R * q * math.sin(a), H * .7)], [.014, .010, .005], mats.bark(), 5)
+    L = [(V(0, 0, H * .52), V(R, R, H * .50))] + [(V(R * .5 * math.cos(a), R * .5 * math.sin(a), H * rng.uniform(.4, .62)), V(R * .58, R * .58, H * .36)) for a in rng.uniform(0, 6.283, 5)]; n = leaves; k = rng.integers(0, len(L), n); u = unit(rng.normal(0, 1, (n, 3))); u[:, 2] = np.where(u[:, 2] < -.45, -u[:, 2], u[:, 2]); c, r = (np.stack([L[i][j] for i in k]) for j in (0, 1)); p = c + u * r * rng.uniform(.80, 1.02, n)[:, None]; m = p[:, 2] > .04; p, u = p[m], u[m]; n = len(p)
+    d = unit(u * .55 + rng.normal(0, .6, (n, 3)) + V(0, 0, .25)); v, f = _leaves(p, d, u, size * rng.uniform(.7, 1.3, n), size * .52 * rng.uniform(.8, 1.2, n), rng, .2, .5); b.add(v, f, mats.tree_leaf(), np.repeat(np.clip(.25 + .5 * (p[:, 2] / H) + rng.normal(0, .15, n), 0, 1), 8), True)
+    if flower:
+        i = rng.choice(np.flatnonzero(u[:, 2] > -.1), blooms, False)
+        for c, g in zip(p[i], u[i]):   # each bloom two rings of petals
+            e = unit(np.cross(g, V(.3, .5, .8))); h = np.cross(g, e); c = c + g * .015
+            for ring, (m, tilt, l) in enumerate(((6, .55, .036), (5, 1.1, .026))): t = np.arange(m) * 6.283 / m + ring * .5; o = np.cos(t)[:, None] * e + np.sin(t)[:, None] * h; v, f = _leaves(np.repeat(c[None], m, 0), o + g * tilt, np.repeat(g[None], m, 0), np.full(m, l * size / .045 * 1.25), np.full(m, l * size / .045 * 1.0), rng, .1, .1); b.add(v, f, flower, np.repeat(rng.uniform(0, 1, m), 8), True)
+    return b.build(bpy.data.collections.new('_' + name))
+
 def goose(coll, loc, rot=0.0, s=1.0, swim=False):
     b = Builder('鹅'); w, o = mats.plume_white(), mats.plain('goose_orange', .62, .22, .03, .5); u = np.linspace(0, 1, 13); z0 = .10 if swim else .30; b.tube(np.stack([-.30 + .52 * u, 0 * u, z0 + .06 - .03 * np.sin(u * 3.1) + .07 * (1 - u) ** 4], 1), .125 * np.sin(np.pi * np.clip(u * .88 + .08, 0, 1)) ** .7, w, 16)
     for sg in (-1, 1):
