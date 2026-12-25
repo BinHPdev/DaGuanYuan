@@ -145,16 +145,20 @@ def bamboo_bridge(coll, pts, z, rng, w=1.35, depth=1.6):
     b = Builder('竹桥'); m = mats.cane(); P = [V(*p) for p in pts]
     def pole(a, c, r):
         a, c = V(*a), V(*c); L = np.linalg.norm(c - a); n = max(2, int(L / .30)); t = np.unique(np.clip(np.concatenate([[0, 1]] + [[(k + j) / n - .5 / n + 0 for j in (-.035, 0, .035)] for k in range(1, n + 1)]), 0, 1)); rr = np.where(np.abs(((t * n + .5) % 1) - 0) < .02, r * 1.10, r); b.tube(a + (c - a) * t[:, None], rr, m, 9, rng.uniform(0, 1))
+    D = [(c - a) / np.linalg.norm(c - a) for a, c in zip(P[:-1], P[1:])]; K = [0.] + [math.tan(math.atan2(d[0] * e[1] - d[1] * e[0], d[0] * e[0] + d[1] * e[1]) / 2) for d, e in zip(D[:-1], D[1:])] + [0.]   # both decks are cut on the mitre at a fold, so that no rail runs across the way
     for i in range(len(P) - 1):
-        a, c = P[i], P[i + 1]; L = np.linalg.norm(c - a); d = (c - a) / L; s = V(-d[1], d[0]); at = lambda t, o, h: (*(a + d * t + s * o), h); e0, e1 = (-w / 2 if i else 0), L + (w / 2 if i < len(P) - 2 else 0); n = int((e1 - e0) / .064)
-        for k in range(n): t = e0 + (k + .5) * .064; h = z + .02 + .004 * rng.normal() + (.012 if i % 2 else 0); pole(at(t, -w / 2 - rng.uniform(0, .07), h), at(t + rng.normal(0, .008), w / 2 + rng.uniform(0, .07), h), .030)
-        for o in (-w / 2 + .14, w / 2 - .14): pole(at(e0, o, z - .07), at(e1, o, z - .07), .055)
+        a, d = P[i], D[i]; L = np.linalg.norm(P[i + 1] - a); s = V(-d[1], d[0]); at = lambda t, o, h: (*(a + d * t + s * o), h); lo, hi = lambda o: K[i] * o, lambda o: L - K[i + 1] * o; e0, e1 = -abs(K[i]) * w / 2, L + abs(K[i + 1]) * w / 2
+        for k in range(int((e1 - e0) / .064)):
+            t = e0 + (k + .5) * .064; h = z + .02 + .004 * rng.normal() + (.012 if i % 2 else 0); q = np.linspace(-w / 2 - rng.uniform(0, .07), w / 2 + rng.uniform(0, .07), 61); q = q[(t >= lo(q) - .02) & (t <= hi(q) + .02)]
+            if len(q) > 6: pole(at(t, q[0], h), at(t + rng.normal(0, .008), q[-1], h), .030)
+        for o in (-w / 2 + .14, w / 2 - .14): pole(at(lo(o), o, z - .07), at(hi(o), o, z - .07), .055)
         k = max(1, round(L / 1.7))
-        for j in range(k + 1):
-            for o in (-w / 2, w / 2): pole(at(L * j / k, o, -depth), at(L * j / k + rng.normal(0, .02), o, z + .95 + rng.uniform(0, .08)), .042); q = V(*at(L * j / k, o, z - .07)); b.lathe(q - V(0, 0, .05), [(.058, 0), (.062, .05), (.058, .10)], mats.plain('rope', .10, .075, .045, .95), 9)
-            pole(at(L * j / k, -w / 2 - .1, z - .16), at(L * j / k, w / 2 + .1, z - .16), .042)
+        for j in range(k + (i == len(P) - 2)):
+            T = [lo(o) + (hi(o) - lo(o)) * j / k for o in (-w / 2, w / 2)]
+            for t, o in zip(T, (-w / 2, w / 2)): pole(at(t, o, -depth), at(t + rng.normal(0, .02), o, z + .95 + rng.uniform(0, .08)), .042); q = V(*at(t, o, z - .07)); b.lathe(q - V(0, 0, .05), [(.058, 0), (.062, .05), (.058, .10)], mats.plain('rope', .10, .075, .045, .95), 9)
+            pole(at(T[0], -w / 2 - .1, z - .16), at(T[1], w / 2 + .1, z - .16), .042)
         for o in (-w / 2, w / 2):
-            for h, r in ((.48, .026), (.88, .034)): pole(at(-.05, o, z + h), at(L + .05, o, z + h), r)
+            for h, r in ((.48, .026), (.88, .034)): pole(at(lo(o) - .03, o, z + h), at(hi(o) + .03, o, z + h), r)
     return b.build(coll)
 
 def text(coll, s, loc, size, mat, rot=(math.pi / 2, 0, 0), font='Libian', vertical=False, gap=1.12, extrude=.006):

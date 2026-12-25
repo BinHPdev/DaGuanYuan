@@ -71,10 +71,17 @@ def terrace(k, a, b, o=5., court=None, at=None):
     i, j = sorted(int(np.argmin(np.hypot(*(Q - e).T))) for e in (a, b)); Q = Q[i:j + 1]; h = height(Q[:, 0], Q[:, 1]); m = np.convolve(np.pad(h if at is None else np.interp(np.linspace(0, 1, len(Q)), *at), 7, 'edge'), np.ones(15) / 15, 'valid'); e = G.sm(np.minimum(np.arange(len(Q)), np.arange(len(Q))[::-1]) / 7.); return Q, h * (1 - e) + m * e, 1.75, o, court
 SHELF += [terrace(*q) for q in ((9, (-94.4, -41.6), (-103.4, 4), 5., 'daoxiang', ((0, .22, .5, .75, 1), (3.4, 1.7, 1.6, 2.2, 2.4))), (11, (-97, 92), (-39, 128), 5., 'hengwu'), (13, (120, 103), (139.4, 113.4), 4.), (15, (139.5, 111), (135, 98), 3.), (19, (-50, -6), (-52, 11.5), 4., 'luxue'), (20, (-45.5, 59), (-48.6, 67), 3.))]
 OLD['閘'] = ROADS[17] = P_(140, 114, 147.5, 110.2, 153, 108.9, 156.6, 109.2, 158.9, 110.6, 160.1, 112.4, 160.6, 114.3, *zha.FOOT_S)   # to the steps of 沁芳閘; the old line ended in the grass
+ROADS[15] = np.concatenate([P_(140, 114, 142, 108.5, 140, 101), ROADS[15][1:]])   # leaves the landing well clear of the flight from the west; the two used to run into each other
 OLD['岸'] = P_(*zha.FOOT_N, 165.4, 138.6, 165.2, 140.4, 163.9, 141.7, 161.5, 142, 157, 140.6, 150, 138, 136, 134, 122, 129.6, 111, 124.5, 107, 119)   # and back along the north bank
+OLD['洲'] = ROADS[14] = P_(30, 79, 44, 76, 50.2, 69.8, 51.7, 66.7)   # right up to the steps of 紫菱洲
+OLD['塢'] = P_(-80, 20, -88, 19.4, -92.8, 22, -94, 30, -93.6, 42, -97, 53, -104, 60.4, -112, 64)   # from 暖香塢 to 折帶朱欄板橋: 「度過橋去，諸路可通」
+OLD['廊'] = P_(-54.4, 40.3, -57.6, 38.8, -59.4, 32, -61, 20)   # from the west gallery of 藕香榭
+OLD['翠'] = P_(38, -46, 50, -49, 64, -50, 78, -47, 91, -40)   # between 櫳翠庵 and 怡紅院
+OLD['橋'] = ROADS[10] = P_(-112, 86, -112, 88); ROADS[11] = np.concatenate([ROADS[10][1:], ROADS[11][1:]])   # from the bridge straight to the gate of 蘅蕪苑, and the round landing before it
+NEW = ('塢', '廊', '翠', '橋', '洲')
 def alley(x, y): u, v = x - PL['liaofeng']['x'], y + PL['liaofeng']['z']; return -4 < u < 11.5 and -18 < v < -11
 def clear(x, y): return min(float(G.seg(x, y, P)) for P in OLD.values()) > 1.5 and float(hollow(x, y)) > .2 and not alley(x, y)
-LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7), OLD['岸']]
+LINKS = [P_(42, -39.4, 42, -36.6), P_(98, -55, 98, -58.7), OLD['岸']] + [OLD[k] for k in NEW[:3]]
 # courts with their own soil: wall lines in local metres (half width, front, back)
 YARD = {'xiaoxiang': (13, 15, 14, 'moss'), 'yihong': (11.4, 17, 16, 'moss_dark'), 'hengwu': (11.6, 18, 15, 'moss'), 'longcui': (13.2, 5, 18, 'moss_dark'), 'qiushuang': (11, 13, 10, 'moss_dark'), 'liaofeng': (10, 11, 8.6, 'moss_dark')}
 
@@ -150,7 +157,7 @@ def landings():
     A = ROADS + LINKS; hub = []
     for i, P in enumerate(A):
         for e in (P[0], P[-1]):
-            if any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(A) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
+            if not paved(*e) and any(float(G.seg(e[0], e[1], q)) < 1.4 for j, q in enumerate(A) if j != i) and not any(np.hypot(*(e - h)) < 1. for h in hub): hub.append(e)
     return hub
 def roads(c, inside, rng):
     r = Builder('甬路'); pv, st = mats.paving(), mats.stone('grey'); hub = landings(); PATHS = ROADS + LINKS
@@ -161,8 +168,8 @@ def roads(c, inside, rng):
         others = [q for j, q in enumerate(PATHS) if j != pi]
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); step = t[1]; Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
         if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
-        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = soil(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); up = np.pad(np.maximum(0, (Z + .035 - ZC).max(1)), 4); up = np.max([up[j:len(up) - 4 + j] for j in range(5)], 0); ZC = ZC + np.convolve(up, np.ones(5) / 5, 'valid')[:, None]; zc = ZC.mean(1)  # lies on the slope, across as well as along
-        ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; near = lambda n: np.convolve(np.pad(steep.astype(float), n), np.ones(2 * n + 1), 'valid') > 0; lift = np.convolve(np.pad((np.maximum(ZC, Z + .04).max(1) - zc) * near(2), 1, 'edge'), np.ones(3) / 3, 'valid') * near(1); f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(np.interp(o, off, ZC[i])) + h)
+        d = unit(np.gradient(Q, axis=0)); S = np.stack([-d[:, 1], d[:, 0]], 1); off = np.linspace(-1.15, 1.15, 5); E = Q[:, None] + S[:, None] * off[None, :, None]; Z = soil(E[..., 0], E[..., 1]); ZC = np.stack([np.convolve(np.pad(z, 3, 'edge'), np.ones(7) / 7, 'valid') for z in Z.T], 1) + .07 + .002 * (pi % 6); up = np.pad(np.maximum(0, (Z + .055 - ZC).max(1)), 4); up = np.max([up[j:len(up) - 4 + j] for j in range(5)], 0); ZC = ZC + np.convolve(up, np.ones(5) / 5, 'valid')[:, None]; zc = ZC.mean(1)  # lies on the slope, across as well as along
+        ok = (G.water(Q[:, 0], Q[:, 1]) > 1.1) & inside(Q[:, 0], Q[:, 1]) & ~paved(Q[:, 0], Q[:, 1]); steep = np.abs(np.gradient(zc, step)) > .20; near = lambda n: np.convolve(np.pad(steep.astype(float), n), np.ones(2 * n + 1), 'valid') > 0; lift = np.convolve(np.pad((np.maximum(ZC, Z + .04).max(1) - zc) * near(2), 1, 'edge'), np.ones(3) / 3, 'valid') * near(1); f = lambda i, o, h=0.: (*(Q[i] + S[i] * o), float(np.interp(o, off, ZC[i])) + h)
         clear = lambda p: all(np.hypot(*(p - h)) > 2.5 for h in hub) and all(float(G.seg(p[0], p[1], q)) > 1.2 for q in others)  # no kerb across another road
         kerb = {q: [s[-1] > 5 and clear(Q[i] + S[i] * q * 1.24) and ok[i] and not steep[i] for i in range(len(Q))] for q in (-1, 1)}; run = lambda q, i: any(all(kerb[q][max(j, 0):j + 3]) for j in range(i - 2, i + 1))  # nor single stones left over
         for i in range(len(Q) - 1):
@@ -235,7 +242,8 @@ def plan():
     def sluice(o):
         if o[0] == 'LOTUS' or id(o) in keep or not (100 < o[2] < 182 and 100 < o[3] < 146): return False
         x, y = zha.local(o[2], o[3]); r = min(float(G.seg(o[2], o[3], OLD[k])) for k in ('閘', '岸')); tree = o[0] in ('T', 'WL', 'HT', 'PN', 'XH'); return r < (4.6 if o[0] == 'T' and o[2] > 150 else 2.9 if tree else 2.3) or max(abs(x) - 5.5, abs(y) - 13) < (2.5 if tree else .5) or tree and (math.hypot(o[2] - 154, o[3] - 115.5) < 9.5 or math.hypot(o[2] - zha.MOUND[0], o[3] - zha.MOUND[1]) < 6 or -22 < x < 0 and abs(y) < 9) or not tree and (math.hypot(o[2] - 154, o[3] - 115.5) < 5.5 or math.hypot(o[2] - zha.MOUND[0], o[3] - zha.MOUND[1]) < 3)
-    return [o for o in O if not court(o) and not road(o) and not sluice(o)]
+    crowd = lambda o: o[0] in ('T', 'PN', 'WL', 'HT', 'XH') and min(float(G.seg(o[2], o[3], OLD[k])) for k in NEW) < (3.4 if o[0] == 'T' else 2.9) or o[0] in ('RD', 'RK') and min(float(G.seg(o[2], o[3], OLD[k])) for k in NEW) < 2.4   # room for the roads laid later
+    return [o for o in O if not court(o) and not road(o) and not sluice(o) and not crowd(o)]
 
 def sources():
     memo = {}; X = {

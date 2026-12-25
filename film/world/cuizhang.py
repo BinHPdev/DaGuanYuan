@@ -6,6 +6,7 @@ from ..lib.core import Builder, V, collection, unit
 from ..lib import mats, plants, kit
 from .xiaoxiang import pebbles
 from . import hushi
+PLANE = -3.95   # the smooth face looks at the gate
 def path_x(y): return .9 + 1.7 * np.sin((y + 1.5) * .24)
 def ground(x, y): return .05 * np.sin(x * .8) * np.sin(y * .7) + (.06 + .08 * np.clip(np.maximum((np.abs(x) - 21) / 6, (y - 3.8) / 2.4), 0, 1)) * (1 - np.exp(-np.maximum(np.abs(x - path_x(y)) - .45, 0) * 1.4)) + .028 * np.maximum(y + 6, 0)
 
@@ -18,18 +19,21 @@ def cast(rng, n, o, d):
 
 def dress(c, rng, span=25, rays=230000):
     """藤蘿: leaves laid on the real rock surface by ray casting, plus trailing strands and ferns on ledges."""
-    bpy.context.view_layer.update(); x, z = rng.uniform(-span, span, rays), rng.uniform(.4, 9.5, rays); m = np.sin(x * .75 + 1.1 * np.sin(z * .6)) * .6 + np.sin(z * .9 + x * .33 + 2) * .45 + rng.normal(0, .05, rays); keep = (m > .60) & ~((np.abs(x - .9) < 2.5) & (np.abs(z - 4.0) < .95)); x, z = x[keep], z[keep]; n = len(x); o = np.stack([x, np.full(n, -9.), z], 1); d = unit(np.stack([rng.normal(0, .25, n), np.ones(n), rng.normal(-.12, .2, n)], 1)); h = cast(rng, n, o.tolist(), d.tolist()); h = h[(h[:, 2] > .35) & (h[:, 1] < 8.5) & ~((np.abs(h[:, 0] - .9) < 2.25) & (np.abs(h[:, 2] - 4.) < .72) & (h[:, 1] < -2.2))]; p, nn = h[:, :3], unit(h[:, 3:]); nn = np.where((nn[:, 1:2] > 0) & (np.abs(nn[:, 2:]) < .5), -nn, nn); k = len(p)
+    bpy.context.view_layer.update(); x, z = rng.uniform(-span, span, rays), rng.uniform(.4, 9.5, rays); m = np.sin(x * .75 + 1.1 * np.sin(z * .6)) * .6 + np.sin(z * .9 + x * .33 + 2) * .45 + rng.normal(0, .05, rays); keep = (m > .60) & ~((np.abs(x - FACE[0]) < .75) & (np.abs(z - FACE[1]) < 1.6)); x, z = x[keep], z[keep]; n = len(x); o = np.stack([x, np.full(n, -9.), z], 1); d = unit(np.stack([rng.normal(0, .25, n), np.ones(n), rng.normal(-.12, .2, n)], 1)); h = cast(rng, n, o.tolist(), d.tolist()); h = h[(h[:, 2] > .35) & (h[:, 1] < 8.5) & ~((np.abs(h[:, 0] - FACE[0]) < .75) & (np.abs(h[:, 2] - FACE[1]) < 1.6) & (h[:, 1] < -2.2)) & ~((np.abs(h[:, 0] - path_x(h[:, 1])) < 1.7) & (h[:, 1] > -4.4) & (h[:, 2] < 3.2))]; p, nn = h[:, :3], unit(h[:, 3:]); nn = np.where((nn[:, 1:2] > 0) & (np.abs(nn[:, 2:]) < .5), -nn, nn); k = len(p)
     b = Builder('藤蘿'); q = p + nn * rng.uniform(.015, .10, k)[:, None]; dd = V(0, 0, -.8) + rng.normal(0, .6, (k, 3)); dd = dd - nn * (dd * nn).sum(1)[:, None] * .8 + nn * .15; v, f = plants._leaves(q, dd, nn, rng.uniform(.05, .085, k), rng.uniform(.045, .07, k), rng, .12, .35); b.add(v, f, mats.ivy(), np.repeat(rng.uniform(0, 1, k), 8), True)
     for i in rng.choice(k, min(k, 260), False):  # trailing strands
-        if p[i, 2] < 2.2 or abs(p[i, 0] - .9) < 2.4 and p[i, 2] > 3.2 or abs(p[i, 0] - path_x(p[i, 1])) > 7 and rng.uniform() < .4: continue
+        if p[i, 2] < 2.2 or abs(p[i, 0] - path_x(p[i, 1])) < 1.7 or abs(p[i, 0] - FACE[0]) < .9 or abs(p[i, 0] - path_x(p[i, 1])) > 7 and rng.uniform() < .4: continue
         L = min(rng.uniform(.6, 2.2), p[i, 2] - 1.0); u = np.linspace(0, 1, 12); s = p[i] + nn[i] * (.12 + .10 * u[:, None]) - V(0, 0, 1) * (L * u)[:, None] + np.stack([.05 * np.sin(u * 5 + i), .03 * np.cos(u * 4), 0 * u], 1); b.tube(s, .006, mats.lacquer('raw'), 4, .5, False); m = int(L * 34); t = rng.uniform(0, 11, m).astype(int); a = rng.uniform(0, 6.283, m); v, f = plants._leaves(s[t] + rng.normal(0, .012, (m, 3)), np.stack([np.cos(a), np.sin(a), rng.uniform(-1.1, -.2, m)], 1), rng.normal(0, .4, (m, 3)) + V(0, -.4, .8), rng.uniform(.06, .11, m), rng.uniform(.045, .075, m), rng, .12, .4); b.add(v, f, mats.ivy(), np.repeat(rng.uniform(.2, 1, m), 8), True)
     b.build(c); n = 900; o = np.stack([rng.uniform(-span, span, n), rng.uniform(-3, 5, n), np.full(n, 14.)], 1); h = cast(rng, n, o.tolist(), [[0, 0, -1]] * n); F = plants.scan('fern_02') + [plants.sedge('書帶草%d' % i, i) for i in range(3)]
     for r in h[(h[:, 2] > .8) & (h[:, 5] > .55)]: plants.put(c, F[rng.integers(len(F))], (r[0], r[1], r[2] - .02), rng.uniform(0, 6.28), rng.uniform(.5, 1.1))
 
-def mirror(c, at, w, h):
-    """「山上有鏡面白石一塊，正是迎面留題處」: a slab polished flat, its rim left as it came from the hill."""
-    b = Builder('鏡面白石'); rng = np.random.default_rng(2); a = np.linspace(0, 2 * math.pi, 97)[:-1]; r = 1 + .025 * np.sin(3 * a + 1) + .02 * np.sin(5 * a) + .012 * np.sin(11 * a + 2) + rng.normal(0, .004, 96); u, v = np.sign(np.cos(a)) * np.abs(np.cos(a)) ** .42 * w * r, np.sign(np.sin(a)) * np.abs(np.sin(a)) ** .42 * h * r
-    R = np.stack([np.stack([u * k, np.full(96, d), v * k], 1) for k, d in ((1.10, .8), (1.09, .16), (1.05, .06), (1.0, .0))]); R = np.concatenate([R, R[:, :1]], 1); b.grid(R, mats.stone('grey'), .8, False, True); I = np.stack([R[-1] * [k, 1, k] for k in (1., .75, .5, .25, .004)]); b.grid(I, mats.stone('marble'), .8, False, True); b.build(c, at); kit.text(c, '曲徑通幽處', (at[0], at[1] - .014, at[2]), h * 1.12, mats.plain('cinnabar', .30, .020, .012, .7), (math.pi / 2, 0, 0))
+FACE = (3.75, 3.30, .50, 1.36)   # x, z, half width, half height of the smooth face on the hill
+def mirror(c, F):
+    """「山上有鏡面白石一塊，正是迎面留題處」: the rock itself, worn flat on one side beside the cave, with the five characters cut into it from top to bottom and filled with cinnabar that has weathered."""
+    x, z, w, h = FACE; size = .43; j = lambda v, a, n: int(np.clip(round((v - F.lo[a]) / F.d), 0, n - 1))
+    for i, ch in enumerate('曲徑通幽處'):
+        q = z + (2 - i) * size * 1.16; col = F.f[j(x, 0, F.n[0]), :, j(q, 2, F.n[2])]; k = np.flatnonzero(col < 0); y = PLANE if not len(k) else F.lo[1] + (k[0] - col[k[0]] / max(col[k[0] - 1] - col[k[0]], 1e-6)) * F.d   # the stone's own surface under each character
+        for dx, dz, dy, m in ((-.012, .012, -.012, mats.plain('刻影', .035, .030, .026, .95)), (0, 0, -.020, mats.plain('朱砂', .30, .024, .014, .85))): kit.text(c, ch, (x + dx, min(y, PLANE) + dy, q + dz), size, m, (math.pi / 2, 0, 0), extrude=.010)
 
 def flags(b, y0, y1, half, rng, path_x, ground, m):
     """石板 laid across a winding path, each a little out of true."""
@@ -43,7 +47,7 @@ def path_out(y): return np.where(np.asarray(y) < 6.5, path_x(np.minimum(y, 6.5))
 def build(coll, rng, eye=(0, -17, 1.6), near=True):
     """The hill of lake stone with what stands before it: a paved way in, beds edged with 書帶草, single peaks among pine, bamboo and flowers."""
     c = collection('翠嶂', coll); g = Builder('地'); X, Y = np.meshgrid(np.linspace(-34, 34, 260), np.linspace(-22, 34, 240), indexing='ij'); g.grid(np.stack([X, Y, ground(X, Y)], -1), mats.moss_dark()); g.build(c)
-    hill, F = hushi.screen(c, np.random.default_rng(12), path_x, (.9, 4.0, 1.85, .52)); mirror(c, (.9, -3.42, 4.0), 1.85, .52); g_ = lambda x, y: float(ground(np.array(float(x)), np.array(float(y)))); P = lambda x, y, dz=0.: (x, y, g_(x, y) + dz)
+    hill, F = hushi.screen(c, np.random.default_rng(12), path_x, FACE, PLANE); mirror(c, F); g_ = lambda x, y: float(ground(np.array(float(x)), np.array(float(y)))); P = lambda x, y, dz=0.: (x, y, g_(x, y) + dz)
     def on(x, y):  # top of the hill there
         i, j = round((x - F.lo[0]) / F.d), round((y - F.lo[1]) / F.d); k = np.flatnonzero(F.f[i, j] < 0); return F.lo[2] + k[-1] * F.d if len(k) else g_(x, y)
     b = Builder('山徑'); st = mats.stone('white'); flags(b, -10.9, -4.6, 1.15, rng, path_x, ground, st); flags(b, -4.6, 8.6, .82, rng, path_out, ground, st)

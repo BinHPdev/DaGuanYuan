@@ -40,7 +40,7 @@ def side_roads(c, rng):
         L, R_ = R + n * half, R - n * half; top = np.max([hz((R[:, 0] + n[:, 0] * u) * s, R[:, 1] + n[:, 1] * u) for u in np.linspace(-1.6, 1.6, 9)], 0); top = np.convolve(np.pad(np.maximum(top, .10), 10, 'edge'), k, 'valid') + .04; f = lambda P, h=0: np.column_stack([P[:, 0] * s, P[:, 1], top + h]); b.grid(np.stack([f(L), f(R), f(R_)]), pv, .5, False, s < 0)
         for e in (L, R_):
             i = 0
-            while i < 236: j = min(239, i + int(rng.integers(4, 7))); u = f(e)[[i, j]]; (abs(u[0, 0]) > 1.6) and b.beam(u[0], u[1] - (u[1] - u[0]) * .012, .20, .16, st, tint=rng.uniform(), bevel=.02); i = j
+            while i < 236: j = min(239, i + int(rng.integers(4, 7))); u = f(e)[[i, j]]; (abs(u[0, 0]) > 1.6 and np.hypot(*(R[[i, j]] - R[-1]).T).min() > 2.35) and b.beam(u[0], u[1] - (u[1] - u[0]) * .012, .20, .16, st, tint=rng.uniform(), bevel=.02); i = j
     arch.stairs(b, -2.0, 2.0, 6.35 + .34 * 5, .34, 0, .73, 5, mats.stone('white'), -1, .36); b.box((0, 9.2, .06), (4.8, 2.95, .165), pv); b.build(c)  # the gate stood without steps on its inner side
     for o in list(bpy.context.scene.collection.all_objects):  # nothing grows or lies on the road
         x, y = abs(o.location.x), o.location.y

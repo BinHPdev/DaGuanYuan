@@ -42,6 +42,29 @@ def weed(t):
     for name, data in (('scene.bin', bytes(B)), ('scene.json', json.dumps(J, ensure_ascii=False, separators=(',', ':')).encode())): open(f'{OUT}/{t}/{name}.new', 'wb').write(data)
     for name in ('scene.bin', 'scene.json'): os.replace(f'{OUT}/{t}/{name}.new', f'{OUT}/{t}/{name}')
     return n
+def ways():
+    """Middle lines of the paved roads as yuan.roads lays them, and the landings."""
+    L = []
+    for P in Y.ROADS + Y.LINKS:
+        s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]); t = np.linspace(0, s[-1], max(3, int(s[-1] / .6))); Q = np.stack([np.interp(t, s, P[:, i]) for i in (0, 1)], 1); k = np.ones(13) / 13
+        if len(Q) > 28: Q[6:-6] = np.stack([np.convolve(Q[:, i], k, 'valid') for i in (0, 1)], 1)
+        L.append(Q)
+    return L, Y.landings()
+def bury(t, by=.09):
+    """The ground is a lattice of 0.4 m and on uneven slopes it came up between the slabs as patches of grass: under the paving it is pressed down. Once for each baked tile."""
+    J = json.load(open(f'{OUT}/{t}/scene.json')); m = J['meshes'].get('ground')
+    if not m or m.get('buried'): return 0
+    f = open(f'{OUT}/{t}/scene.bin', 'r+b'); f.seek(m['v'][0]); v = np.frombuffer(f.read(28 * m['v'][1]), np.dtype([('p', '<u2', 4), ('r', 'u1', 20)])).copy(); q = v['p'][:, :3] / 65535 * m['size'] + m['lo']; x, y = q[:, 0], -q[:, 2]; k = np.zeros(len(q), bool); L, hub = ways()
+    for Q in L:
+        d = Q[1:] - Q[:-1]; n = (d ** 2).sum(1)
+        for a, e, w in zip(Q[:-1], d, n): u = ((x - a[0]) * e[0] + (y - a[1]) * e[1]) / w; k |= (u >= 0) & (u <= 1) & (np.hypot(x - a[0] - u * e[0], y - a[1] - u * e[1]) < 1.02)
+    for h in hub: k |= np.hypot(x - h[0], y - h[1]) < 2.4
+    k &= (G.water(x, y) > 1.75) & ~Y.paved(x, y)
+    if k.any():   # the box of the mesh is let down a little to make room
+        lo = m['lo'][1] - by; size = m['size'][1] + by; h = q[:, 1] - by * k; v['p'][:, 1] = np.clip(np.round((h - lo) / size * 65535), 0, 65535); f.seek(m['v'][0]); f.write(v.tobytes()); m['lo'][1], m['size'][1] = lo, size
+    f.close(); m['buried'] = 1; open(f'{OUT}/{t}/scene.json.new', 'w').write(json.dumps(J, ensure_ascii=False, separators=(',', ':'))); os.replace(f'{OUT}/{t}/scene.json.new', f'{OUT}/{t}/scene.json')
+    return int(k.sum())
+print('ground pressed down under the roads', {t: n for t in tiles if (n := bury(t))})
 print('weeded', {t: n for t in tiles if (n := weed(t))})
 MOSS = set(keys('rock_moss_set_01') + keys('rock_moss_set_02'))
 def boulders(t):
@@ -54,8 +77,10 @@ def boulders(t):
                 h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[Y.rect(a[:, 0], -a[:, 2], 'daoxiang') > 0]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
             if e['p'] in MOSS:
                 h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[inside(a)]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
+            if e['p'] in SEDGE:   # no tufts on the track through the fields of 稻香村, nor among the crops
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); u, v = G.local(a[:, 0], -a[:, 2], G.PL['daoxiang']); b = a[~((v < -5.5) & (v > -24) & (np.abs(u) < 19) | (v <= 9) & (v > -24) & (np.abs(u) < 1.9))]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
             if e['p'] in SHRUB:   # nor a shrub on a landing
-                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[np.min([np.hypot(a[:, 0] - q[0], a[:, 2] + q[1]) for q in Y.landings()], 0) > 3.5]; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
+                h.seek(e['m'][0]); a = np.frombuffer(h.read(e['m'][1] * 36), '<f4').reshape(-1, 9); b = a[np.min([np.hypot(a[:, 0] - q[0], a[:, 2] + q[1]) for q in Y.landings()], 0) > 3.5]; b = b[off_road(b) > 2.1] if len(b) else b; n += len(a) - len(b); h.seek(e['m'][0]); h.write(b.tobytes()); e['m'][1] = len(b)
             if e['m'][1]: L.append(e)
     if n: J['instances'] = L; open(f'{OUT}/{t}/scene.json.new', 'w').write(json.dumps(J, ensure_ascii=False, separators=(',', ':'))); os.replace(f'{OUT}/{t}/scene.json.new', f'{OUT}/{t}/scene.json')
     return n
@@ -99,6 +124,19 @@ for t in tiles:
         if e['p'] not in big: big[e['p']] = (json.load(open(f"{OUT}/common/{e['p']}.json"))['far'] > 1000, [])
         if big[e['p']][0]: big[e['p']][1].append(b[e['m'][0]:e['m'][0] + e['m'][1] * 36])
 for k, v in TREES.items(): big.setdefault(key(k), (True, []))[1].append(np.array([(o[0], o[2], -o[1], *o[3], o[4], 1.) for o in v], '<f4').tobytes())
+def headroom(p):
+    """The same willow with its strands cut at head height, for trees that stand over a road."""
+    J = json.load(open(f'{OUT}/common/{p}.json')); raw = bytearray(open(f'{OUT}/common/{p}.bin', 'rb').read()); D = np.dtype([('p', '<u2', 4), ('u', '<f4', 2), ('n', 'i1', 4), ('c', 'u1', 4), ('l', 'u1', 4)])
+    for L in J['lods']:
+        for k, mat in L:
+            m = J['meshes'][k]; v = np.frombuffer(bytes(raw[m['v'][0]:m['v'][0] + 28 * m['v'][1]]), D)['p'][:, :3] / 65535 * m['size'] + m['lo']; i = np.frombuffer(bytes(raw[m['i'][0]:m['i'][0] + 4 * m['i'][1]]), '<u4').reshape(-1, 3)
+            q = v[i].mean(1); cut = 2.75 + .45 * np.sin(q[:, 0] * 3.1 + 1.3 * np.sin(q[:, 2] * 2.3)) * np.sin(q[:, 2] * 3.7); i = i[(v[i][:, :, 1].min(1) > cut) | (np.hypot(q[:, 0], q[:, 2]) < 1.1) & (mat != 'willow_leaf')]; raw[m['i'][0]:m['i'][0] + i.size * 4] = i.astype('<u4').tobytes(); m['i'] = [m['i'][0], int(i.size)]
+    open(f'{OUT}/common/{p}h.bin', 'wb').write(raw); json.dump(J, open(f'{OUT}/common/{p}h.json', 'w'), separators=(',', ':')); return p + 'h'
+OVER = Y.ROADS + Y.LINKS + [np.array(q, float) + (G.PL['zhedai']['x'], -G.PL['zhedai']['z']) for q in [G.ZHEDAI]] + [np.array(q, float) + (G.PL['ouxiang']['x'], -G.PL['ouxiang']['z']) for q in G.GALLERIES] + [np.array([(1.5, -119.5), (0, -60)])]
+for p in [p for p, (far, L) in big.items() if far and 'willow_leaf' in json.load(open(f'{OUT}/common/{p}.json'))['materials']]:
+    a = np.frombuffer(b''.join(big[p][1]), '<f4').reshape(-1, 9); near = np.min([G.seg(a[:, 0], -a[:, 2], P) for P in OVER], 0) < 5.6 * a[:, 7]; big[p] = (True, [a[~near].tobytes()]); print('willow', p, len(a), 'over a road', int(near.sum()))
+    if near.any(): big[headroom(p)] = (True, [a[near].tobytes()])
+big = {p: q for p, q in big.items() if not q[0] or sum(map(len, q[1]))}
 for p, (far, L) in big.items():
     if far: b = b''.join(L); T.append(dict(p=p, off=len(blob), n=len(b) // 36)); blob += b
 open(f'{OUT}/trees.bin', 'wb').write(blob)
@@ -107,7 +145,7 @@ a, r = np.meshgrid(np.linspace(-.5, math.pi + .6, 260), np.linspace(520, 2400, 3
 _, rot, sun = DAY; az, el = math.radians(sun[0]), math.radians(sun[1])
 spots = [  # id, name, x, z, yaw, line from the novel
     ('zhengmen', '正門', 0, 169, 0, '只見迎面一帶翠嶂擋在前面。'), ('qinfang', '沁芳亭', .4, 101, 0, '白石為欄，環抱池沿，石橋三港，獸面銜吐。橋上有亭。'), ('xiaoxiang', '瀟湘館', -58, 76, 0, '只見兩邊翠竹夾路，土地下蒼苔布滿，中間羊腸一條石子漫的路。'), ('yihong', '怡紅院', 98, 53.5, math.pi, '院中點襯幾塊山石，一邊种著數本芭蕉，那一邊乃是一棵西府海棠，其勢若傘。'),
-    ('xingqin', '省親別墅', 10, -76, 0, '正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就。'), ('hengwu', '蘅蕪苑', -109.6, -72.5, 0.12, ''), ('daoxiang', '稻香村', -115.8, 44.5, .25, ''), ('ouxiang', '藕香榭', -29.6, -8.6, 0, ''), ('longcui', '櫳翠庵', 41, 42.5, 0, ''), ('qiushuang', '秋爽齋', 87, -14, -math.pi / 2, ''), ('zhuijin', '紫菱洲', 46, -75.5, math.pi, ''), ('liaofeng', '暖香塢', -80, -20.6, 0, ''), ('tubi', '凸碧山莊', -40, -72, 0.4, ''), ('jiayin', '嘉蔭堂', -26, -66.8, 0, '嘉蔭堂前月台上，焚著斗香，秉著風燭，陳獻著瓜餅及各色果品。'), ('aojing', '凹晶溪館', -27, -39.8, 0.39, '因洼而近水，故顏其額曰“凹晶溪館”。'), ('luxue', '蘆雪庵', -40, 7, 0, '一帶幾間，茅檐土壁，槿篱竹牖，推窗便可垂釣，四面都是蘆葦掩覆。'), ('dicui', '滴翠亭', 19.6, 8, 0, ''), ('zha', '沁芳閘', 151.6, -119, -1.0, '見水如晶帘一般奔入。原來這橋便是通外河之閘，引泉而入者。')]
+    ('xingqin', '省親別墅', 10, -76, 0, '正面現出一座玉石牌坊來，上面龍蟠螭護，玲瓏鑿就。'), ('hengwu', '蘅蕪苑', -114.1, -65.4, -0.06, ''), ('daoxiang', '稻香村', -115.8, 44.5, .25, ''), ('ouxiang', '藕香榭', -29.6, -8.6, 0, ''), ('longcui', '櫳翠庵', 41, 42.5, 0, ''), ('qiushuang', '秋爽齋', 87, -14, -math.pi / 2, ''), ('zhuijin', '紫菱洲', 46, -75.5, math.pi, ''), ('liaofeng', '暖香塢', -80, -20.6, 0, ''), ('tubi', '凸碧山莊', -40, -72, 0.4, ''), ('jiayin', '嘉蔭堂', -26, -66.8, 0, '嘉蔭堂前月台上，焚著斗香，秉著風燭，陳獻著瓜餅及各色果品。'), ('aojing', '凹晶溪館', -27, -39.8, 0.39, '因洼而近水，故顏其額曰“凹晶溪館”。'), ('luxue', '蘆雪庵', -40, 7, 0, '一帶幾間，茅檐土壁，槿篱竹牖，推窗便可垂釣，四面都是蘆葦掩覆。'), ('dicui', '滴翠亭', 19.6, 8, 0, ''), ('zha', '沁芳閘', 151.6, -119, -1.0, '見水如晶帘一般奔入。原來這橋便是通外河之閘，引泉而入者。')]
 ROOMS = {}
 for t in tiles:
     for r in json.load(open(f'{OUT}/{t}/scene.json')).get('rooms', []): ROOMS[r['name'], round(r['at'][0]), round(r['at'][1])] = r

@@ -48,15 +48,23 @@ def yard(c, w, y0, y1, rng, h=2.6, gate=True, mat=None):   # gate: True for a pl
         r = Builder('院門頂'); roof.gable(r, 5.0, 3.0, 1.05, 0, rng, True, bargeboard='dark'); r.build(c, (0, y0, 3.2))
     b.build(c)
 
+ZHEDAI = [(-3.1, -8.7), (-3.1, -5.9), (.9, -2.5), (-2.7, 1.9), (-1, 5.3), (-1, 8.7)]   # 折帶朱欄板橋, from the road of 稻香村 to the gate of 蘅蕪苑
+GALLERIES = [(-6.4, 0), (-12, 0), (-15.4, 3.4), (-22.5, 4.2), (-28, 4.2)], [(6.4, 0), (12.5, 0), (15.5, 5), (15.5, 14), (18.5, 21), (19.5, 27.4), (24.6, 28.6)]   # 藕香榭: 「左右有曲廊可通」
 def deck_bridge(c, pts, z, rng, rail='red', w=1.7):
-    b = Builder('板橋'); m = mats.lacquer(rail)
-    for p, q in zip(pts[:-1], pts[1:]):
-        p, q = V(*p), V(*q); n = np.linalg.norm(q - p); d = (q - p) / n; s = V(-d[1], d[0]); at = lambda t, o, h: (*(p + d * t + s * o), h)
-        for k in range(int(n / .24) + 1): t = min(k * .24, n); b.beam(at(t, -w / 2, z), at(t, w / 2, z), .22, .07, mats.lacquer('raw'), tint=rng.uniform())
-        for o in (-w / 2, w / 2):
-            b.beam(at(0, o, z - .12), at(n, o, z - .12), .14, .18, mats.lacquer('raw')); b.beam(at(0, o, z + .92), at(n, o, z + .92), .09, .08, m)
-            arch.lattice(b, at(0, o, 0)[:2], at(n, o, 0)[:2], z + .12, z + .80, rail, .30)
-            for k in range(max(1, round(n / 2)) + 1): t = n * k / max(1, round(n / 2)); b.beam(at(t, o, -2.), at(t, o, z + 1.08), .14, .14, m, up=(*d, 0))
+    """A plank bridge along pts. At a fold both decks are cut on the mitre and each pair of rails meets in one post."""
+    b = Builder('板橋'); m = mats.lacquer(rail); P = [V(*p) for p in pts]; D = [(q - p) / np.linalg.norm(q - p) for p, q in zip(P[:-1], P[1:])]; K = [0.]   # K: how far along the deck a fold runs per metre across
+    for d, e in zip(D[:-1], D[1:]): t = math.atan2(d[0] * e[1] - d[1] * e[0], d[0] * e[0] + d[1] * e[1]); K.append(math.tan(t / 2))
+    K.append(0.)
+    for i, (p, d) in enumerate(zip(P, D)):
+        n = np.linalg.norm(P[i + 1] - p); s = V(-d[1], d[0]); at = lambda t, o, h: (*(p + d * t + s * o), h); lo, hi = lambda o: K[i] * o, lambda o: n - K[i + 1] * o; h = w / 2
+        for t in np.arange(-abs(K[i]) * h + .12, n + abs(K[i + 1]) * h, .24):
+            o = np.linspace(-h, h, 41); k = o[(t >= lo(o) - .02) & (t <= hi(o) + .02)]
+            if len(k) > 4: b.beam(at(t, k[0], z), at(t, k[-1], z), .22, .07, mats.lacquer('raw'), tint=rng.uniform())
+        for o in (-h, h):
+            a, e = lo(o), hi(o); L = e - a; b.beam(at(a, o, z - .12), at(e, o, z - .12), .14, .18, mats.lacquer('raw')); b.beam(at(a, o, z + .92), at(e, o, z + .92), .09, .08, m)
+            if L > .5: arch.lattice(b, at(a, o, 0)[:2], at(e, o, 0)[:2], z + .12, z + .80, rail, .30)
+            r = max(1, round(L / 2))
+            for k in range(r + (i == len(D) - 1)): t = a + L * k / r; b.beam(at(t, o, -2.), at(t, o, z + 1.08), .14, .14, m, up=(*d, 0))
     b.build(c)
 
 def compounds(rng, only=None):
@@ -67,7 +75,7 @@ def compounds(rng, only=None):
     if want('qinfangting'): q = K('qinfangting'); qinfang.bridge(q, rng); qinfang.pavilion(q, qinfang.DECK + .24, rng)
     if want('xiaoxiang'): c = K('xiaoxiang'); xiaoxiang.house(c, rng); yard(c, 13, -15, 13, rng); [kit.gallery(c, (s * 7.6, -13), (s * 7.6, 2), .35, rng, 1.6, 2.6, 'green', (s > 0, s < 0)) for s in (1,)]
     if want('yihong'): c = K('yihong'); kit.hall(c, X(5, 2.55), .6, 2.1, 5.8, .62, 3.25, rng, 'red', 'red', 'step', 'hipgable', 2.35, over=1.25, plaq='怡紅快綠'); kit.hall(c, X(5, 3.3), 6.4, 7.4, 13.4, .62, 4.5, rng, 'red', 'red', 'step', 'gable', 3.4, over=1.2, seats=False, room='怡紅後'); yard(c, 12, -17, 16, rng, 2.9); [kit.gallery(c, (s * 9.6, -15), (s * 9.6, .9), .42, rng, 1.8, 2.75, 'red', (s > 0, s < 0)) for s in (-1, 1)]
-    if want('ouxiang'): c = K('ouxiang'); ouxiang.waterhall(c, rng); A = [(-6.4, 0), (-12, 0), (-15.4, 3.4), (-22.5, 4.2), (-28, 4.2)]; B = [(6.4, 0), (12.5, 0), (15.5, 5), (15.5, 14), (18.5, 21), (19.5, 27.4), (24.6, 28.6)]; [kit.gallery(c, a, b_, ouxiang.F, rng, 1.9, 2.75, 'red', (True, True), True, 1.7, 0, .55) for P in (A, B) for a, b_ in zip(P[:-1], P[1:])]; ouxiang.sills(c); kit.bamboo_bridge(c, [(-3.4, -24.5), (-3.4, -17), (2.6, -13.5), (-.9, -9), (0, -4.0)], .86, rng)
+    if want('ouxiang'): c = K('ouxiang'); ouxiang.waterhall(c, rng); A, B = GALLERIES; [kit.gallery(c, a, b_, ouxiang.F, rng, 1.9, 2.75, 'red', (True, True), True, 1.7, 0, .55) for P in (A, B) for a, b_ in zip(P[:-1], P[1:])]; ouxiang.sills(c); kit.bamboo_bridge(c, [(-3.4, -24.5), (-3.4, -17), (2.6, -13.5), (-.9, -9), (0, -4.0)], .86, rng)
     if want('daoxiang', 'luxue'): g0 = daoxiang.ground; daoxiang.ground = lambda x, y: 0 * np.asarray(x, float); h1, h2 = daoxiang.cottage('茅堂', 8.4, 4.4, rng), daoxiang.cottage('茅屋', 6.2, 3.8, rng); daoxiang.ground = g0
     if want('daoxiang'):
         c = K('daoxiang'); daoxiang.ground = lambda x, y: 0 * np.asarray(x, float); [plants.put(c, o, (x, y, .02), r) for o, x, y, r in ((h1, -2.6, 6.2, .06), (h2, -11.2, 5, .55), (h2, 7.6, 7, -.42), (h2, 1.5, 12.2, .1))]; daoxiang.mud_wall(c, [(-17.5, 3.5), (-15.5, -1.2), (-9, -2.6), (-1.6, -2.4)], rng); daoxiang.mud_wall(c, [(1.5, -2.4), (7, -2.7), (13.4, -1.4), (15.6, 4)], rng); daoxiang.well(c, (7.2, -5.1, 0), rng); daoxiang.banner(c, (2.5, -3.3, 0)); daoxiang.ground = g0
@@ -96,7 +104,7 @@ def compounds(rng, only=None):
         c = K(n); z = .35 if n == 'xingye' else 1.2; qinfang.pavilion(c, z, rng); b = Builder('亭臺'); b.box((0, 0, z / 2 - .75), (8.0, 8.0, z + 1.5), mats.ashlar()); b.box((0, 0, z - .05), (8.3, 8.3, .16), mats.stone('white'), bevel=.03); b.build(c)
         for o in [o for o in c.objects if o.name.startswith(('匾_', '字_'))]: bpy.data.objects.remove(o)
     if want('fengyao'): deck_bridge(K('fengyao'), [(-9.5, 0), (9.5, 0)], 1.35, rng, 'dark', 2.0)
-    if want('zhedai'): deck_bridge(K('zhedai'), [(-2.6, 9.5), (-2, 7), (1.6, 3.4), (.2, -3), (3.4, -7), (4.2, -9)], 1.35, rng, 'red', 1.8)
+    if want('zhedai'): deck_bridge(K('zhedai'), ZHEDAI, 1.35, rng, 'red', 1.8)
     if want('qinfangzha'): zha.sluice(K('qinfangzha'), rng)
     return C
 
@@ -109,7 +117,7 @@ def crossings(c, rng):
             if len(j) < 12 or j[0] == 0 or j[-1] == len(Q) - 1: continue
             a, b_ = Q[j[0]], Q[j[-1]]; m = (a + b_) / 2; L_ = float(np.linalg.norm(b_ - a)) + 1.4
             if L_ > 26 or any(math.hypot(m[0] - PL[k]['x'], m[1] + PL[k]['z']) < 15 for k in WET) or math.hypot(m[0] + 102, m[1] - 74) < 16: continue
-            k = max(1, round(L_ / 5)); w = L_ / k; b = Builder('平石橋'); arch.archbody(b, 1.5, -L_ / 2, L_ / 2, G0 + .28, [(w * (i - (k - 1) / 2), w * .36, .95) for i in range(k)], mats.ashlar()); b.box((0, 0, G0 + .30), (3.1, L_ + .3, .08), mats.paving()); [b.box((0, q * (L_ / 2 + .42), G0 - .12), (2.7, .62, .46), mats.stone('grey')) for q in (-1, 1)]; [arch.balustrade(b, [(q * 1.38, -L_ / 2, G0 + .32), (q * 1.38, L_ / 2, G0 + .32)], rng=rng) for q in (-1, 1)]; b.build(c, (*m, 0), math.atan2(b_[1] - a[1], b_[0] - a[0]) - math.pi / 2); n += 1
+            k = max(1, round(L_ / 5)); w = L_ / k; b = Builder('平石橋'); arch.archbody(b, 1.5, -L_ / 2, L_ / 2, G0 + .28, [(w * (i - (k - 1) / 2), w * .36, .95) for i in range(k)], mats.ashlar()); b.box((0, 0, G0 + .30), (3.1, L_ + .3, .08), mats.paving()); [b.box((0, q * (L_ / 2 + y), G0 + t - .4), (2.9, 2 * e, .8), mats.stone('grey'), bevel=.02) for q in (-1, 1) for y, e, t in ((.18, .20, .262), (.40, .34, .13))]; [arch.balustrade(b, [(q * 1.38, -L_ / 2, G0 + .32), (q * 1.38, L_ / 2, G0 + .32)], rng=rng) for q in (-1, 1)]; b.build(c, (*m, 0), math.atan2(b_[1] - a[1], b_[0] - a[0]) - math.pi / 2); n += 1
     print('crossings', n)
 
 WET = ('qinfangting', 'ouxiang', 'dicui', 'aojing', 'fengyao', 'zhedai', 'qinfangzha')

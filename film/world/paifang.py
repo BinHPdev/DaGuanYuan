@@ -16,11 +16,12 @@ def star(C, n=120):
         p = x * np.cos(A) + y * np.sin(A); q = r * r - (x * x + y * y - p * p); R = np.where(q > 0, np.maximum(R, p + np.sqrt(np.maximum(q, 0))), R)
     return np.stack([R * np.cos(A), R * np.sin(A)], 1)
 
-def slab(b, P, t, o, u, w, m, soft=.03, tint=.7):
+def slab(b, P, t, o, u, w, m, soft=.03, tint=.7, caps=True):
     """Outline P (counter-clockwise) in the plane of u, w, cut from a stone t thick, with rounded edges."""
     P = np.asarray(P, float); o, u, w = (np.asarray(a, float) for a in (o, u, w)); n = np.cross(u, w); e = unit(np.roll(P, -1, 0) - np.roll(P, 1, 0)); q = np.stack([-e[:, 1], e[:, 0]], 1); k = len(P); R = []
     for h, a in [(-1, a) for a in (0, .5, 1)] + [(1, a) for a in (1, .5, 0)]: s = 1 - math.sin(a * math.pi / 2); c = 1 - math.cos(a * math.pi / 2); Q = P + q * soft * s; R.append(o + Q[:, :1] * u + Q[:, 1:] * w + n * h * (t / 2 - soft * c))
     r = len(R); F = [[i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j] for i in range(r - 1) for j in range(k)]; b.add(np.concatenate(R), F, m, tint, True)
+    if not caps: return R
     b.add(R[-1], [list(range(k))], m, tint); b.add(R[0], [list(range(k))[::-1]], m, tint)
 
 def dish(b, o, u, w, prof, m, petals=0, tint=.7, seg=48):
@@ -47,7 +48,9 @@ def drumstone(b, x, y, s, m):
     z = np.linspace(.16, 2.44, 260); d = np.interp(z, (.16, .50, 1.1, 2.3, 2.45), (1.60, 1.36, .80, .06, .02))
     for cy, cz, r in LOBES: q = r * r - (z - cz) ** 2; d = np.where(q > 0, np.maximum(d, cy + np.sqrt(np.maximum(q, 0))), d)
     P = np.concatenate([np.stack([d, z], 1), [(-.10, 2.44), (-.10, .16)]]); g = V(0, s, 0)
-    slab(b, P, .40, (x, y, 0), g, V(0, 0, 1), m, .045); b.box((x, y + s * .90, .11), (.56, 1.98, .14), m, bevel=.04, tint=.65); b.box((x, y + s * .90, .02), (.68, 2.14, .12), m, bevel=.03, tint=.6)
+    R = slab(b, P, .40, (x, y, 0), g, V(0, 0, 1), m, .045, caps=False)
+    for q, back in ((R[0], False), (R[-1], True)): e = q[:260]; b.grid(np.stack([np.stack([e[:, 0], y - s * .055 + 0 * e[:, 1], e[:, 2]], 1), e], 1), m, .7, False, back)
+    b.box((x, y + s * .90, .11), (.56, 1.98, .14), m, bevel=.04, tint=.65); b.box((x, y + s * .90, .02), (.68, 2.14, .12), m, bevel=.03, tint=.6)
     for e in (-1, 1): dish(b, (x + e * .185, y + s * DRUM[0], DRUM[1]), V(0, e, 0), V(0, 0, 1), [(.35, 0), (.35, .05), (.33, .066), (.265, .066), (.245, .040), (.225, .040), (.205, .058), (.14, .050), (.12, .066), (.085, .080), (.062, .048), (.055, .085), (.03, .105), (.001, .110)], m, 8)
 
 def cap(b, x, y, z, r, m):
